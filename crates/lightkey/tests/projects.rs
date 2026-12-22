@@ -154,3 +154,37 @@ fn cues_for_the_start() {
         assert_eq!(unique.len(), ids(&show).len());
     }
 }
+
+#[test]
+fn groups_and_favorites_come_along() {
+    let Ok(dir) = std::env::var("LIGHTKEY_PROJECTS") else { return };
+    for f in std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "lightkeyproj")) {
+        let show = lichtwerk_lightkey::import("x", &std::fs::read(&f).unwrap()).unwrap().show;
+        assert_eq!((show.groups.len(), show.favorites.len()), (3, 9), "{f:?}");
+        assert!(show.groups.iter().all(|g| g.lights.len() > 1 && !g.name.is_empty()));
+        use lichtwerk_core::{Prop, Value};
+        assert_eq!(show.favorites[0][&Prop::Color], Value::Rgb([1.0; 3]));
+        assert_eq!(show.favorites[1][&Prop::Color], Value::Rgb([1.0, 0.0, 0.0]));
+    }
+}
+
+#[test]
+fn cues_know_the_end_and_the_lock() {
+    let Ok(dir) = std::env::var("LIGHTKEY_PROJECTS") else { return };
+    for f in std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "lightkeyproj")) {
+        let mut root: plist::Value = plist::from_bytes(&std::fs::read(&f).unwrap()).unwrap();
+        // No project at hand uses them, so switch both on for every cue.
+        for o in root.as_dictionary_mut().unwrap()["$objects".into()].as_array_mut().unwrap() {
+            if let Some(d) = o.as_dictionary_mut().filter(|d| d.contains_key("activateAtShutdown")) {
+                d.insert("activateAtShutdown".into(), true.into());
+                d.insert("requiresUnlockedApp".into(), true.into());
+            }
+        }
+        let mut bytes = vec![];
+        root.to_writer_binary(&mut bytes).unwrap();
+        let show = lichtwerk_lightkey::import("x", &bytes).unwrap().show;
+        let listed = |c: &uuid::Uuid| show.pages.iter().any(|p| p.cuelist.contains(c));
+        assert!(show.cues.values().all(|c| c.shutdown == !listed(&c.id) && c.guarded == !listed(&c.id)));
+        assert!(show.pages.iter().all(|p| p.groups.is_empty()), "the list has no groups");
+    }
+}

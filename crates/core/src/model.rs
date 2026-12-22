@@ -450,6 +450,12 @@ pub struct Cue {
     /// Goes on when the show is opened.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub startup: bool,
+    /// Lit for a moment before the show is closed, to leave lights in place.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shutdown: bool,
+    /// Cannot be switched while the app is locked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guarded: bool,
     #[serde(default, skip_serializing_if = "Modifiers::is_empty")]
     pub modifiers: Modifiers,
 }
@@ -466,6 +472,8 @@ pub struct Page {
     pub fade: f64,
     /// Cuelist order, if the page has a cuelist.
     pub cuelist: Vec<Uuid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<crate::list::CueGroup>,
     /// The cuelist starts again after its last cue.
     #[serde(default)]
     pub loops: bool,
@@ -524,6 +532,11 @@ pub struct Show {
     /// Follow the tempo and beat of music programs over Ableton Link.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub link: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<crate::several::LightGroup>,
+    /// Colours for quick use, with everything that goes into them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub favorites: Vec<Props>,
     /// What stands and hangs around the lights, from back to front.
     #[serde(default)]
     pub stage: Vec<crate::stage::StageObject>,

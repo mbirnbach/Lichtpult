@@ -6,7 +6,7 @@
 mod archive;
 
 use archive::{number, Archive, Node};
-use lichtwerk_core::{midi::{Action, Binding, Control, How}, modify::SPEEDS, motion::{Curve, Path, PathKind}, pattern::{ColorModel, Pattern}, stage::{Picture, StageObject, Thing}, *};
+use lichtwerk_core::{list::CueGroup, midi::{Action, Binding, Control, How}, modify::SPEEDS, motion::{Curve, Path, PathKind}, pattern::{ColorModel, Pattern}, stage::{Picture, StageObject, Thing}, *};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde_json::Value as J;
 use uuid::Uuid;
@@ -36,6 +36,7 @@ pub fn import(name: &str, bytes: &[u8]) -> Result<Import, Error> {
     r.profiles(&archive);
     r.universes(&archive);
     r.placements(&archive);
+    r.favorites(&archive);
     r.paths(&archive);
     if let Some(d) = archive.top("defaultsPreset") {
         r.show.defaults = r.store(d).0;
@@ -260,6 +261,12 @@ impl Reader {
 
     fn placements(&mut self, a: &Archive) {
         for stage in a.top("stages").map(Node::list).unwrap_or_default() {
+            for g in stage.get("groups").map(Node::list).unwrap_or_default() {
+                let lights: Vec<Uuid> = g.get("members").map(Node::list).unwrap_or_default().into_iter()
+                    .filter_map(|m| m.get("fixture").and_then(|f| id(f, "UUID"))).collect();
+                // Shapes can be grouped as well; there is nothing to select then.
+                let _ = self.show.group_lights(&lights, "");
+            }
             for item in stage.get("items").map(Node::list).unwrap_or_default() {
                 if item.class() != "LXFixtureStageItem" {
                     self.drawing(item);
@@ -292,6 +299,23 @@ impl Reader {
                     });
                 }
             }
+        }
+    }
+
+    fn favorites(&mut self, a: &Archive) {
+        for c in a.top("colorFavorites").map(Node::list).unwrap_or_default() {
+            let Some(packed) = c.entry("componentColor").map(Node::list).unwrap_or_default().first().and_then(|n| n.f64()) else { continue };
+            let n = |k: &str| c.entry(k).and_then(Node::f64).unwrap_or(0.0);
+            let mut f: Props = [
+                (Prop::Color, Value::Rgb(unpack_rgb(packed as u64))), (Prop::WarmWhite, Value::Num(n("warmWhite"))),
+                (Prop::CoolWhite, Value::Num(n("coolWhite"))), (Prop::Amber, Value::Num(n("amber"))), (Prop::Lime, Value::Num(n("lime"))),
+                (Prop::Ultraviolet, Value::Num(n("ultraviolet"))), (Prop::GreenSaturation, Value::Num(n("greenSaturation"))),
+                (Prop::XfadeToColor, Value::Num(c.entry("xfadeToColor").and_then(Node::f64).unwrap_or(1.0))),
+            ].into();
+            if n("colorTemperature") > 0.0 {
+                f.insert(Prop::ColorTemperature, Value::Num(n("colorTemperature")));
+            }
+            self.show.favorites.push(f);
         }
     }
 
@@ -786,7 +810,7 @@ impl Reader {
     fn pages(&mut self, a: &Archive) {
         for page in a.top("livePanels").map(Node::list).unwrap_or_default() {
             let prio = int(page, "priority") as i32;
-            let mut p = Page { name: text(page, "name"), cues: vec![], frames: vec![], buttons: vec![], cuelist: vec![], loops: false, fade: num(page, "fadeDuration").max(0.0), priority: prio, modifiers: Default::default() };
+            let mut p = Page { name: text(page, "name"), cues: vec![], frames: vec![], buttons: vec![], cuelist: vec![], groups: vec![], loops: false, fade: num(page, "fadeDuration").max(0.0), priority: prio, modifiers: Default::default() };
             // Buttons inside a frame are listed again at page level. Frames go
             // first so the second mention cannot replace the frame's priority.
             let mut items = page.get("items").map(Node::list).unwrap_or_default();
@@ -815,7 +839,7 @@ impl Reader {
                         p.loops = flag(item, "loops");
                         p.modifiers = self.modifiers(item);
                         if let Some(root) = item.get("rootCueGroup") {
-                            self.cuelist(root, [prio, int(item, "priority") as i32, 0], group, &mut p.cuelist, 0);
+                            self.cuelist(root, [prio, int(item, "priority") as i32, 0], group, &mut p, 0);
                         }
                     }
                     _ => {}
@@ -919,20 +943,25 @@ impl Reader {
         }
     }
 
-    fn cuelist(&mut self, n: Node, priority: [i32; 3], group: u32, out: &mut Vec<Uuid>, depth: usize) {
+    fn cuelist(&mut self, n: Node, priority: [i32; 3], group: u32, out: &mut Page, depth: usize) {
         if depth > MAX_DEPTH {
             return;
         }
         for c in n.get("childNodes").map(Node::list).unwrap_or_default() {
+            let (from, place) = (out.cuelist.len(), out.groups.len());
             if let Some(cue) = c.get("cue") {
                 if let Some(id) = self.cue(cue, priority, Some(group), false, true) {
                     if let Some(new) = self.show.cues.get_mut(&id) {
                         new.skip = c.get("ticked").is_some() && !flag(c, "ticked");
                     }
-                    out.push(id);
+                    out.cuelist.push(id);
                 }
             }
             self.cuelist(c, priority, group, out, depth + 1);
+            // Before the groups in it.
+            if c.get("cue").is_none() && out.cuelist.len() > from {
+                out.groups.insert(place, CueGroup { id: Uuid::new_v4(), name: text(c, "name"), cues: out.cuelist[from..].to_vec() });
+            }
         }
     }
 
@@ -985,6 +1014,8 @@ impl Reader {
             skip: false,
             // Lightkey has this for buttons only.
             startup: !listed && n.get("activateAtStartup").and_then(Node::bool).unwrap_or(false),
+            shutdown: !listed && flag(n, "activateAtShutdown"),
+            guarded: !listed && flag(n, "requiresUnlockedApp"),
             modifiers,
             level: n.get("intensity").and_then(Node::f64).unwrap_or(1.0).clamp(0.0, 1.0),
         });

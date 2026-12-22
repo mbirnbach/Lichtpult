@@ -277,7 +277,7 @@ pub fn rgb(s: &str) -> Option<[f64; 3]> {
     Some([16, 8, 0].map(|b| ((n >> b) & 255) as f64 / 255.0))
 }
 
-fn hex(c: [f64; 3]) -> String {
+pub fn hex(c: [f64; 3]) -> String {
     let [r, g, b] = c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
     format!("#{r:02x}{g:02x}{b:02x}")
 }
@@ -438,6 +438,27 @@ pub fn light(show: &Show, f: &Fixture, b: &Props) -> f64 {
     if shut { 0.0 } else { b.get(&Prop::Dimmer).and_then(Value::num).unwrap_or(0.0) }
 }
 
+/// The nearest number a light can do, by its entry in [`controls`].
+pub fn within(can: &Json, n: f64) -> f64 {
+    let range = ["degrees", "turns_per_second", "shakes_per_second", "kelvin"].iter().map(|u| &can[*u]).find(|r| r.is_array());
+    let (lo, hi) = match (range, can.as_str()) {
+        (Some(r), _) => (r[0].as_f64().unwrap_or(n), r[1].as_f64().unwrap_or(n)),
+        (None, Some("-1..1")) => (-1.0, 1.0),
+        (None, Some("0..1")) => (0.0, 1.0),
+        (None, Some("0 is off")) => (0.0, 25.0),
+        _ => return n,
+    };
+    n.clamp(lo, hi)
+}
+
+/// What can be spread over lights: key in [`controls`], name for people.
+pub const SPREADS: [(&str, &str, Prop); 17] = [
+    ("color", "Colour", Prop::Color), ("dimmer", "Dimmer", Prop::Dimmer), ("pan", "Pan", Prop::Pan), ("tilt", "Tilt", Prop::Tilt),
+    ("zoom", "Zoom", Prop::Zoom), ("focus", "Focus", Prop::Focus), ("iris", "Iris", Prop::Iris), ("frost", "Frost", Prop::Frost), ("fog", "Fog", Prop::Fog),
+    ("color_temperature", "Warm to cold", Prop::ColorTemperature), ("green", "Green", Prop::GreenSaturation), ("white_to_color", "White to colour", Prop::XfadeToColor),
+    ("warm_white", "Warm white", Prop::WarmWhite), ("cool_white", "Cool white", Prop::CoolWhite), ("amber", "Amber", Prop::Amber), ("lime", "Lime", Prop::Lime), ("uv", "UV", Prop::Ultraviolet),
+];
+
 fn live_values(e: &Engine, f: &Fixture) -> Json {
     let none = vec![];
     let beams = e.resolved().get(&f.id).unwrap_or(&none);
@@ -531,6 +552,9 @@ pub fn fixtures(e: &Engine) -> Json {
             "now": live_values(e, f),
             "manual": e.overrides.contains_key(&f.id),
         });
+        if let Some(g) = show.group_of(f.id) {
+            v["group"] = json!(g.name);
+        }
         if let Some(p) = &f.placement {
             let (x, y) = (share(p.x, x0, x1), share(p.y, y0, y1));
             // Neighbours of the same model, which is how people think of a row.
@@ -662,6 +686,10 @@ pub fn cues(show: &Show) -> Json {
                 .filter(|n| !n.starts_with('#')).collect::<Vec<_>>(),
             // Cues with the same number replace each other.
             "group": c.group,
+            // Names it stands under in the cuelist, the outer one first.
+            "list_groups": p.groups_of(c.id).map(|g| &g.name).collect::<Vec<_>>(),
+            "at_start": c.startup,
+            "at_end": c.shutdown,
             "fade_in": c.fade_in,
             "fade_out": c.fade_out,
             "fade_in_curve": fade(&c.fade_in_curve),

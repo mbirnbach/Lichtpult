@@ -60,11 +60,11 @@ fn small() -> Show {
     for (n, name, preset) in [(30, "Half", 20), (31, "Fade", 21)] {
         s.cues.insert(id(n), Cue {
             id: id(n), name: name.into(), presets: vec![id(preset)], fade_in: 0.0, fade_out: 0.0, fade_in_curve: None, fade_out_curve: None, hold: None,
-            priority: [0; 3], group: None, flash: false, sticky: false, level: 1.0, skip: false, startup: false, modifiers: Default::default(),
+            priority: [0; 3], group: None, flash: false, sticky: false, level: 1.0, skip: false, startup: false, shutdown: false, guarded: false, modifiers: Default::default(),
         });
     }
     let button = |n, x, fader| Button { cue: id(n), rect: [x, 10.0, 110.0, 120.0], fader, vertical: fader };
-    s.pages.push(Page { name: "Main".into(), cues: vec![id(30), id(31)], frames: vec![], buttons: vec![button(30, 10.0, false), button(31, 140.0, true)], fade: 0.0, cuelist: vec![], loops: false, priority: 5, modifiers: Default::default() });
+    s.pages.push(Page { name: "Main".into(), cues: vec![id(30), id(31)], frames: vec![], buttons: vec![button(30, 10.0, false), button(31, 140.0, true)], fade: 0.0, cuelist: vec![], groups: vec![], loops: false, priority: 5, modifiers: Default::default() });
     s
 }
 
@@ -1428,4 +1428,250 @@ fn go_on_after_a_restart() {
     assert!(!on(&live, 30) && !bar(&h));
     drop(h);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Five colour lights in a row and a strip below.
+fn row() -> (Show, Vec<Uuid>) {
+    let mut s = Show { name: "Row".into(), ..Show::default() };
+    let lib = patch::generic();
+    let rgb = lib.iter().find(|p| !p.per_pixel && p.modes[0].channels.iter().any(|c| c.function == Function::Color("Red".into()))).unwrap();
+    let mut ids = s.add_lights(patch::NewLights { profile: rgb.clone(), mode: 0, name: "P1".into(), count: 5, pixels: 1, universe: 1, address: 0 }).unwrap();
+    let strip = lib.iter().find(|p| p.per_pixel).unwrap();
+    ids.extend(s.add_lights(patch::NewLights { profile: strip.clone(), mode: 0, name: "Strip".into(), count: 1, pixels: 8, universe: 1, address: 100 }).unwrap());
+    for (i, f) in s.fixtures.iter_mut().enumerate() {
+        f.name = if i < 5 { format!("P{}", i + 1) } else { "Strip".into() };
+        let p = f.placement.as_mut().unwrap();
+        (p.x, p.y) = if i < 5 { (i as f64 * 30.0, 40.0) } else { (60.0, 0.0) };
+    }
+    (s, ids)
+}
+
+#[test]
+fn groups_and_quick_selection() {
+    let (s, ids) = row();
+    let (mut h, live) = harness(s);
+    let sorted = |mut v: Vec<Uuid>| { v.sort(); v };
+    let on = || sorted(live.selected());
+    click(&mut h, "P1");
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::A);
+    h.run_steps(3);
+    assert_eq!(on(), sorted(ids[..5].to_vec()), "all of one type");
+    click(&mut h, "P1");
+    h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(on(), sorted(ids[..2].to_vec()));
+    h.key_press_modifiers(Modifiers::COMMAND, Key::G);
+    h.run_steps(3);
+    assert_eq!(live.show().groups[0].name, "P");
+    // A click takes the whole group, the arrow goes on from its end.
+    click(&mut h, "P4");
+    assert_eq!(on(), [ids[3]]);
+    std::thread::sleep(Duration::from_millis(350));
+    click(&mut h, "P2");
+    assert_eq!(on(), sorted(ids[..2].to_vec()));
+    h.key_press(Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(on(), [ids[2]]);
+    h.key_press(Key::ArrowDown);
+    h.run_steps(3);
+    assert_eq!(on(), [ids[5]]);
+    click(&mut h, "Groups");
+    click(&mut h, "P");
+    assert_eq!(on().len(), 2);
+    let field = h.get_by_label("Name of the group");
+    field.focus();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.get_by_label("Name of the group").type_text("Left");
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(live.show().groups[0].name, "Left");
+}
+
+#[test]
+fn spread_and_copy_in_the_window() {
+    let (s, ids) = row();
+    let (mut h, live) = harness(s);
+    let value = |i: usize, p: Prop| live.read(|e| e.overrides.get(&ids[i]).and_then(|l| l.all.get(&p).cloned()));
+    click(&mut h, "P1");
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::A);
+    h.run_steps(3);
+    click(&mut h, "Spread");
+    assert!(live.read(|e| e.overrides.is_empty()), "opening it changes nothing");
+    click(&mut h, "Dimmer");
+    let last = h.get_by_role_and_label(Role::Slider, "Last value").rect();
+    drag(&mut h, last.left_center() + vec2(4.0, 0.0), last.right_center() - vec2(1.0, 0.0));
+    let dims: Vec<f64> = (0..5).map(|i| value(i, Prop::Dimmer).unwrap().num().unwrap()).collect();
+    assert!(dims[4] > 0.95 && dims.windows(2).all(|w| w[0] < w[1]) && (dims[2] - dims[4] / 2.0).abs() < 0.01, "{dims:?}");
+    click(&mut h, "Outside to middle");
+    assert!(value(2, Prop::Dimmer).unwrap().num() > Some(0.95) && value(4, Prop::Dimmer).unwrap().num() < Some(0.05));
+    click(&mut h, "Add a value between");
+    h.get_by_role_and_label(Role::Slider, "Between value");
+    click(&mut h, "Swap");
+    assert!(value(2, Prop::Dimmer).unwrap().num() < Some(0.05));
+    // The colour of the outer lights is what a new spread starts from.
+    live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec!["P1".into()], values: [("color".to_string(), serde_json::json!("#ff0000"))].into() }).unwrap();
+    live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec!["P5".into()], values: [("color".to_string(), serde_json::json!("#0000ff"))].into() }).unwrap();
+    std::thread::sleep(Duration::from_millis(60));
+    h.run_steps(2);
+    click(&mut h, "Outside to middle");
+    click(&mut h, "Colour");
+    click(&mut h, "Mind the gaps between lights");
+    assert_eq!(value(2, Prop::Color), Some(Value::Rgb([128.0 / 255.0, 0.0, 128.0 / 255.0])));
+    shot(&mut h, "spread");
+    click(&mut h, "Spread");
+
+    // Copy one light to another, with the keys of the system.
+    click(&mut h, "P1");
+    h.event(eframe::egui::Event::Copy);
+    h.run_steps(3);
+    click(&mut h, "P3");
+    h.event(eframe::egui::Event::Paste("x".into()));
+    h.run_steps(3);
+    assert_eq!(value(2, Prop::Color), Some(Value::Rgb([1.0, 0.0, 0.0])));
+
+    // Keep its colour, and use it on the strip.
+    // The lights show it from the next frame of the engine on.
+    std::thread::sleep(Duration::from_millis(60));
+    h.run_steps(2);
+    click(&mut h, "Add favourite");
+    assert_eq!(live.show().favorites.len(), 1);
+    click(&mut h, "Strip");
+    shot(&mut h, "favorites");
+    click(&mut h, "Favourite 1");
+    assert_eq!(value(5, Prop::Color), Some(Value::Rgb([1.0, 0.0, 0.0])));
+    h.get_by_label("Favourite 1").click_secondary();
+    h.run_steps(3);
+    click(&mut h, "Remove");
+    assert!(live.show().favorites.is_empty());
+}
+
+#[test]
+fn locked_window() {
+    let (mut h, live) = harness(small());
+    let file = std::env::temp_dir().join(format!("lichtwerk-lock-{}", std::process::id())).join("lock.json");
+    h.state_mut().as_mut().unwrap().guarded_by(Some(file.clone()));
+    click(&mut h, "Lock");
+    let fill = |h: &mut Harness<'static, Option<App>>, field: &str, text: &str| {
+        h.get_by_label(field).focus();
+        h.run_steps(2);
+        h.get_by_label(field).type_text(text);
+        h.run_steps(2);
+    };
+    fill(&mut h, "Password (can be left empty)", "secret");
+    fill(&mut h, "The same password again", "sekret");
+    fill(&mut h, "Hint, in case you forget it", "the usual");
+    click(&mut h, "Lock now");
+    h.get_by_label("The two passwords are not the same.");
+    shot(&mut h, "lock");
+    h.get_by_label("The same password again").focus();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.get_by_label("The same password again").type_text("secret");
+    h.run_steps(2);
+    click(&mut h, "Allow only the Live page");
+    click(&mut h, "Lock now");
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("secret"), "never written down");
+
+    // Cues still play, nothing else works.
+    assert!(h.query_by_label("Patch").is_none() && h.query_by_label("Design").is_none() && h.query_by_label("Palette").is_none());
+    let before = live.show();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::E);
+    h.run_steps(3);
+    assert!(h.query_by_label("Done").is_none());
+    assert!(live.edit("x", |s| { s.add_page("x"); Ok(()) }).is_err() && live.undo(false).is_err());
+    let set = lichtwerk_live::Command::SetFixtures { fixtures: vec!["L10".into()], values: [("dimmer".to_string(), serde_json::json!(1))].into() };
+    assert!(live.apply(set.clone()).is_err());
+    assert!(Arc::ptr_eq(&before, &live.show()));
+    let cue = before.cues.values().next().unwrap().name.clone();
+    live.apply(lichtwerk_live::Command::Activate { cue, fade: None }).unwrap();
+    shot(&mut h, "locked");
+
+    // The next start is locked as well.
+    let (mut h2, live2) = harness(small());
+    h2.state_mut().as_mut().unwrap().guarded_by(Some(file.clone()));
+    assert_eq!(live2.guard(), lichtwerk_live::Guard::LiveOnly);
+
+    click(&mut h, "Unlock");
+    for _ in 0..3 {
+        fill(&mut h, "Password", "guess");
+        click(&mut h, "Unlock now");
+    }
+    h.get_by_label("Hint: the usual");
+    assert!(live.edit("x", |_| Ok(())).is_err());
+    fill(&mut h, "Password", "secret");
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    live.apply(set).unwrap();
+    click(&mut h, "Patch");
+    h.state_mut().as_mut().unwrap().remove_lock();
+    assert!(!file.exists());
+    std::fs::remove_dir(file.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn page_from_the_keyboard() {
+    let (mut s, _) = row();
+    s.add_page("Main");
+    let cues: Vec<Uuid> = (0..4).map(|i| s.add_button(0, &format!("B{i}"), vec![], Some([13.0 + 200.0 * (i % 2) as f64, 7.0 + 100.0 * (i / 2) as f64])).unwrap()).collect();
+    s.cues.get_mut(&cues[1]).unwrap().flash = true;
+    s.set_button(0, cues[2], true).unwrap();
+    let list: Vec<Uuid> = (0..4).map(|i| s.add_to_cuelist(0, None, &format!("Song {i}"), vec![]).unwrap()).collect();
+    s.group_list_cues(0, &list[1..3], "Act 1").unwrap();
+    let (mut h, live) = harness(s);
+    let on = || live.read(|e| e.active_cues());
+    let press = |h: &mut Harness<'static, Option<App>>, k: Key| { h.key_press(k); h.run_steps(3); };
+    click(&mut h, "Live");
+    // With nothing picked, Space is for the list.
+    press(&mut h, Key::Space);
+    assert_eq!(on(), [list[0]]);
+    press(&mut h, Key::Space);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Space);
+    h.run_steps(3);
+    press(&mut h, Key::Space);
+    assert_eq!(on(), [list[1]]);
+    // A closed group tells what is on in it.
+    click(&mut h, "Group Act 1");
+    assert!(h.query_by_label("Song 1").is_none());
+    press(&mut h, Key::ArrowDown);
+    press(&mut h, Key::Space);
+    assert!(on().contains(&cues[0]));
+    press(&mut h, Key::ArrowRight);
+    h.key_down(Key::Space);
+    h.run_steps(3);
+    assert!(on().contains(&cues[1]), "on while held");
+    h.key_up(Key::Space);
+    h.run_steps(3);
+    assert!(!on().contains(&cues[1]));
+    press(&mut h, Key::ArrowLeft);
+    press(&mut h, Key::ArrowDown);
+    (0..3).for_each(|_| press(&mut h, Key::Plus));
+    press(&mut h, Key::Minus);
+    assert_eq!(live.read(|e| e.cue_level(cues[2])), Some(0.2));
+    shot(&mut h, "page_keys");
+    press(&mut h, Key::ArrowRight);
+    press(&mut h, Key::ArrowRight);
+    press(&mut h, Key::Space);
+    assert!(on().contains(&list[2]), "the list was picked");
+
+    // Editing: cues of the list go into a group, which gets a name.
+    click(&mut h, "Edit page");
+    click(&mut h, "Song 0");
+    h.key_down_modifiers(Modifiers::SHIFT, Key::F20);
+    h.get_by_label("Song 3").click_modifiers(Modifiers::SHIFT);
+    h.run_steps(3);
+    click(&mut h, "Put in a group");
+    let names = || live.show().pages[0].groups.iter().map(|g| g.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(), ["New group", "Act 1"]);
+    h.get_by_label("Group name").focus();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.get_by_label("Group name").type_text("Frame songs");
+    h.run_steps(2);
+    shot(&mut h, "list_groups");
+    click(&mut h, "Down");
+    assert_eq!(names(), ["Act 1", "Frame songs"]);
+    click(&mut h, "Ungroup");
+    assert_eq!((names().len(), live.show().pages[0].cuelist.len()), (1, 4));
 }

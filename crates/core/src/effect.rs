@@ -221,7 +221,7 @@ fn sine() -> Curve {
 }
 
 /// Sorts "L2" before "L10".
-fn natural(s: &str) -> Vec<(u64, String)> {
+pub(crate) fn natural(s: &str) -> Vec<(u64, String)> {
     let mut out: Vec<(u64, String)> = vec![(0, String::new())];
     let mut digits = false;
     for c in s.chars() {

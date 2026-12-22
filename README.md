@@ -52,6 +52,20 @@ Drag a preset from the palette onto the page to make a button, or onto a button 
 to that cue. "Edit page" lets you move, resize and frame buttons and change a cue's name,
 contents and fades. Buttons that touch replace each other. Everything can be undone.
 
+**Several lights at once:** "Spread" goes from one value at the first light to another at the last,
+for colour gradients or a fan of beams. Copy and paste give one light's look to others, even of
+another type. Lights you often use together can be a group: one click selects all of it, a double
+click a single light. "+" below the colours keeps one as a favourite.
+
+**Playing from the keyboard:** in the Live view, Space goes to the next cue of the list and
+Shift+Space back. Arrow keys pick a button instead, Space presses it, plus and minus move a fader,
+and Esc lets go of it. Cmd+F (Ctrl+F) or F11 fills the screen.
+
+**Locking:** "Lock" at the top keeps a show safe from slips and other people's hands, with or without
+a password. Cues still play. It can also hide everything but the Live view. If you forget the
+password, delete `lock.json` beside the settings of Lichtwerk: the lock is no protection against
+someone who can use your account.
+
 **Effects:** "New effect" in the palette lists waves, rainbows, chases, fire, circles and more. Pick
 one and it runs at once on the selected lights, or on all of them. Then set its speed (in seconds
 or on the beat), the order of the lights, colours and size.
@@ -126,13 +140,15 @@ target/debug/lichtwerk serve show.lightkeyproj --artnet 10.0.0.5     # no window
 | Sliders for speed, brightness, hue, position and more of a running cue, frame or cuelist | |
 | Colour temperature, green, warm and cool white, amber, lime and UV | |
 | Movement, colour, dimmer and pattern effects down to single LEDs, gobo and prism rotation, gobo shake, spinning colour and gobo wheels, endless pan/tilt, split wheel colours | The other 11 of Lightkey's built-in movement paths |
+| Light groups, spreading values over lights, copying between lights, favourite colours | Copying effects between lights |
 | Art-Net, sACN, Enttec DMX USB Pro and compatibles | Open DMX USB, RDM, Hue |
 | Desktop app: preview, live pages, palette, manual control, saving presets and shows, drawing effect curves, movement paths and fades, editing effects, sequences, cues, cuelists and pages, undo | Gobo bouncing |
 | Stage plan: trusses, risers, instruments, people, labels, pictures, imported from Lightkey and MVR files too | JPEG 2000 pictures and the original colours of Lightkey drawings |
 | Patching: light types from GDTF files and the Open Fixture Library, generic and hand-made ones, addresses, places on the stage, changing the type of lights in a finished show | Updating a show from a newer MVR file, writing MVR files, effect channels of imported types, gobo and colour wheels and matrices in hand-made types |
-| Cuelists by hand, by hold time or with a crossfade slider, pause, repeat | Groups of cues in a list |
+| Cuelists by hand, by hold time or with a crossfade slider, pause, repeat, groups of cues | |
 | Keys of the computer for cues, presets, pages and more | Keyboard shortcuts from Lightkey projects |
-| Going on where a show was left after a restart, cues that go on at the start | |
+| Going on where a show was left after a restart, cues for the start and the end of a show | |
+| Locking with a password, full screen, playing from the keyboard | Live view and preview in windows of their own |
 | MIDI controllers with feedback, MIDI clock, Ableton Link, Lightkey's Live Triggers | Making new Live Triggers, MIDI time code |
 | OSC for cues, sliders, presets, single lights, output and beat; AI over MCP | Starting and stopping with Ableton Link |
 

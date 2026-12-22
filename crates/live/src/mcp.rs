@@ -13,7 +13,7 @@ const MAX_BODY: usize = 1 << 20;
 
 const INTRO: &str = "Lichtwerk controls stage lighting. Start with list_fixtures to learn where every light hangs \
 and what it can do, and list_cues for looks that already exist. Prefer existing cues; use preview_cue to see a cue \
-without anyone in the room noticing. set_lights overrides cues until clear_lights; create_cue keeps such a look \
+without anyone in the room noticing. set_lights and spread_lights override cues until clear_lights; create_cue keeps such a look \
 as a button, save_preset as a building block. create_effect makes rainbows, chases and movements that run by themselves, create_sequence plays presets one after the other. modify makes a running cue faster, darker or turned without changing it. undo takes back the last change to the show, whoever made it. Changes are visible to the \
 audience at once: avoid blackouts, fast strobe and big jumps unless asked. Positions are on the drawn plan: x runs \
 from 0 (left) to 1 (right) and y from 0 (bottom) to 1 (top), as the operator sees it. list_stage tells what stands around the lights, such as trusses, drums and the audience; if it is empty, offer to add it. Whether up means higher or \
@@ -106,7 +106,7 @@ fn tools() -> Json {
         "inputSchema": { "type": "object", "properties": props, "required": required, "additionalProperties": false },
         "annotations": { "readOnlyHint": reads, "destructiveHint": matches!(name, "delete_cue" | "delete_preset" | "remove_lights" | "remove_from_stage"), "openWorldHint": false },
     });
-    let names = json!({ "type": "array", "items": { "type": "string" }, "description": "Fixture names or ids" });
+    let names = json!({ "type": "array", "items": { "type": "string" }, "description": "Names or ids of fixtures, or names of groups" });
     let presets = json!({ "type": "array", "items": { "type": "string" }, "description": "Names or ids from list_presets" });
     let preset = json!({ "type": "string", "description": "Name or id from list_presets" });
     let with = |more: Json, base: &Json| {
@@ -187,6 +187,21 @@ fn tools() -> Json {
                 "description": "Keys and ranges as in `controls` of list_fixtures, e.g. {\"dimmer\": 0.8, \"color\": \"#ff8800\", \"pan\": 30}. A gobo is a pattern in the beam; gobo_spin and prism_spin are turns per second, below 0 to the left, and 0 stops. gobo_angle and prism_angle hold still at an angle. gobo_shake shakes the gobo so many times a second. color_spin and gobo_wheel_spin turn the whole wheel, so all its colours or gobos pass by",
             },
         }), &["fixtures", "values"], false),
+        tool("spread_lights", "Spread a value over several lights by hand: the first light gets the first value, the last light the last, and those between something in between. For colour gradients, fans of beams and brightness slopes. Lights that cannot do it are passed over.", json!({
+            "fixtures": names,
+            "what": { "type": "string", "enum": view::SPREADS.iter().map(|s| s.0).collect::<Vec<_>>() },
+            "values": { "type": "array", "minItems": 2, "items": {}, "description": "Numbers as in `controls`, or colours like \"#ff8800\". A fan of beams is pan or tilt from e.g. -30 to 30" },
+            "at": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 }, "description": "Where each value belongs, 0 to 1. Equal steps if left out" },
+            "along": { "type": "object", "description": "order: left_to_right (default), top_to_bottom, name or address. mirror: from the outside to the middle. reverse. by_distance: lights further apart differ more. each_led: every LED of strips and panels instead of every light", "additionalProperties": false, "properties": {
+                "order": { "type": "string", "enum": ["left_to_right", "top_to_bottom", "name", "address"] },
+                "mirror": { "type": "boolean" }, "reverse": { "type": "boolean" }, "by_distance": { "type": "boolean" }, "each_led": { "type": "boolean" },
+            } },
+        }), &["fixtures", "what", "values"], false),
+        tool("group_lights", "Make a group of lights that people select together. Its name works wherever fixtures are asked for. A light has one group at most.", json!({
+            "fixtures": names,
+            "name": { "type": "string", "description": "Made from the names of the lights if left out" },
+            "group": { "type": "boolean", "description": "false dissolves the groups of these lights" },
+        }), &["fixtures"], false),
         tool("modify", "Change what a cue, a frame of buttons or a cuelist gives out while it runs, e.g. slower, darker, turned to the left. Give exactly one of cue, frame, cuelist. It does not switch anything on and does not change the show, unless slider is set.", json!({
             "cue": { "type": "string", "description": "Name or id" },
             "frame": { "type": "string", "description": "Name of a frame from list_cues" },
@@ -229,6 +244,8 @@ fn tools() -> Json {
             "add_set_lights": { "type": "boolean", "description": "Put the values from set_lights into the cue" },
             "fade_in": { "type": "number", "minimum": 0, "description": "Seconds" },
             "fade_out": { "type": "number", "minimum": 0, "description": "Seconds" },
+            "at_start": { "type": "boolean", "description": "Goes on when the show opens. Only for buttons" },
+            "at_end": { "type": "boolean", "description": "Lit for half a second before the show closes, so moving heads stay where it puts them. Only for buttons" },
             "fade_in_curve": how("How it fades in"),
             "fade_out_curve": how("How it fades out; in a cuelist, how it goes over to the next cue"),
         }), &["cue"], false),
@@ -475,6 +492,13 @@ fn edit(live: &Live, name: &str, a: &Json) -> Result<String, String> {
             c.fade_in = secs("fade_in")?.unwrap_or(c.fade_in);
             c.fade_out = secs("fade_out")?.unwrap_or(c.fade_out);
             fading(&a["fade_in_curve"], &mut c.fade_in_curve)?;
+            for (k, to) in [("at_start", &mut c.startup), ("at_end", &mut c.shutdown)] {
+                let listed = show.pages.iter().any(|p| p.cuelist.contains(&id));
+                match a[k].as_bool() {
+                    Some(true) if listed => return Err(format!("\"{k}\" is only for buttons")),
+                    on => *to = on.unwrap_or(*to),
+                }
+            }
             fading(&a["fade_out_curve"], &mut c.fade_out_curve)?;
             let own = a["add_set_lights"].as_bool() == Some(true);
             if c != show.cues[&id] {
@@ -804,9 +828,25 @@ fn call(live: &Live, allow: bool, name: &str, a: &Json) -> Result<Json, String> 
             commands.push(Command::Modify { of: of.id, modifier, value: value.filter(|_| a["slider"] != json!(true)) });
         }
         "show_page" => commands.push(Command::Page { page: text("page")?, fade: None }),
-        "set_lights" | "clear_lights" => {
+        "group_lights" => {
+            if !allow {
+                return Err(OFF.into());
+            }
+            let names: Vec<String> = serde_json::from_value(a["fixtures"].clone()).map_err(|_| "\"fixtures\" must be a list of names")?;
+            let ids = crate::find_fixtures(&live.show(), &names)?;
+            if a["group"] == json!(false) {
+                live.edit("Ungroup lights", |s| {
+                    s.ungroup(&ids);
+                    Ok(())
+                })?;
+                return Ok(Json::String("ungrouped".into()));
+            }
+            let name = live.edit("Group lights", |s| s.group_lights(&ids, a["name"].as_str().unwrap_or("")).map(|i| s.groups[i].name.clone()))?;
+            return Ok(Json::String(format!("group \"{name}\" of {} lights", ids.len())));
+        }
+        "set_lights" | "clear_lights" | "spread_lights" => {
             let mut c = if a.is_object() { a.clone() } else { json!({}) };
-            c["do"] = json!(if name == "set_lights" { "set_fixtures" } else { "clear_fixtures" });
+            c["do"] = json!(match name { "set_lights" => "set_fixtures", "spread_lights" => "spread", _ => "clear_fixtures" });
             commands.push(serde_json::from_value(c).map_err(|e| e.to_string())?);
         }
         "set_global" => {

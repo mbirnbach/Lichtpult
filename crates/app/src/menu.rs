@@ -5,9 +5,10 @@ use eframe::egui::{self, Key, Ui};
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Action {
     NewShow, Open, Save, SaveAs, Quit,
-    SelectAll, SelectNone, SavePreset, Clear,
+    SelectAll, SelectNone, SameType, Copy, Paste, Group, Ungroup, SavePreset, Clear,
     Design, Live, Patch, MoreLights, Palette, Connections,
     Blackout, Freeze, Blind, DropBlind, Always,
+    Lock, RemoveLock, FullScreen,
     Midi, Undo, Redo, NewCue, Duplicate, Delete, EditPage, NewPage,
 }
 
@@ -22,6 +23,8 @@ pub const MENU: &[(&str, &[Item])] = &[
         (Action::Save, "Save", Some((false, Key::S))),
         (Action::Connections, "Connections", Some((false, Key::Comma))),
         (Action::Midi, "MIDI and keys", Some((true, Key::M))),
+        (Action::Lock, "Lock or unlock", None),
+        (Action::RemoveLock, "Remove the password", None),
         (Action::Quit, "Quit", Some((false, Key::Q))),
     ]),
     ("Edit", &[
@@ -31,6 +34,9 @@ pub const MENU: &[(&str, &[Item])] = &[
         (Action::Delete, "Delete", None),
         (Action::SelectAll, "Select all", Some((false, Key::A))),
         (Action::SelectNone, "Select none", None),
+        (Action::SameType, "Select all lights of this type", Some((true, Key::A))),
+        (Action::Copy, "Copy values of a light", None),
+        (Action::Paste, "Paste values to lights", None),
     ]),
     ("Cues", &[
         (Action::EditPage, "Edit page on or off", Some((false, Key::E))),
@@ -39,6 +45,8 @@ pub const MENU: &[(&str, &[Item])] = &[
     ]),
     ("Lights", &[
         (Action::SavePreset, "Save as preset…", Some((false, Key::P))),
+        (Action::Group, "Group lights", Some((false, Key::G))),
+        (Action::Ungroup, "Ungroup lights", Some((true, Key::G))),
         (Action::Clear, "Clear values set by hand", Some((false, Key::Backspace))),
         (Action::Blackout, "Blackout on or off", None),
         (Action::Freeze, "Freeze on or off", None),
@@ -51,6 +59,7 @@ pub const MENU: &[(&str, &[Item])] = &[
         (Action::Live, "Live", Some((false, Key::L))),
         (Action::Patch, "Patch", Some((false, Key::T))),
         (Action::Palette, "Show or hide palette", None),
+        (Action::FullScreen, "Full screen on or off", Some((false, Key::F))),
         (Action::Always, "Always bring back what was on, yes or no", None),
     ]),
 ];
@@ -85,7 +94,7 @@ impl Bar {
         let code = |k: Key| Some(match k {
             Key::O => Code::KeyO, Key::S => Code::KeyS, Key::Q => Code::KeyQ, Key::A => Code::KeyA, Key::P => Code::KeyP,
             Key::Z => Code::KeyZ, Key::M => Code::KeyM, Key::T => Code::KeyT, Key::E => Code::KeyE, Key::N => Code::KeyN,
-            Key::D => Code::KeyD, Key::B => Code::KeyB, Key::L => Code::KeyL, Key::Comma => Code::Comma, Key::Backspace => Code::Backspace,
+            Key::D => Code::KeyD, Key::B => Code::KeyB, Key::G => Code::KeyG, Key::F => Code::KeyF, Key::L => Code::KeyL, Key::Comma => Code::Comma, Key::Backspace => Code::Backspace,
             _ => return None,
         });
         let item = |(a, label, key): &Item| {

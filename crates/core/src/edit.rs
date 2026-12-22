@@ -65,7 +65,7 @@ impl Frame {
 
 impl Page {
     pub fn new(name: String) -> Page {
-        Page { name, cues: vec![], frames: vec![], buttons: vec![], fade: 0.0, cuelist: vec![], loops: false, priority: 5, modifiers: Default::default() }
+        Page { name, cues: vec![], frames: vec![], buttons: vec![], fade: 0.0, cuelist: vec![], groups: vec![], loops: false, priority: 5, modifiers: Default::default() }
     }
 
     /// A spot that touches nothing, as far left as possible.
@@ -146,7 +146,7 @@ impl Show {
         let name = self.cue_name(name);
         self.cues.insert(id, Cue {
             id, name, presets, fade_in: fade, fade_out: fade, fade_in_curve: None, fade_out_curve: None, hold: None, priority,
-            group: None, flash: false, sticky: false, level: 1.0, skip: false, startup: false, modifiers: Default::default(),
+            group: None, flash: false, sticky: false, level: 1.0, skip: false, startup: false, shutdown: false, guarded: false, modifiers: Default::default(),
         });
         id
     }
@@ -176,7 +176,13 @@ impl Show {
         if let Some(c) = self.cues.get_mut(&id) {
             c.group = group;
         }
-        self.pages[page].cuelist.insert(at, id);
+        let p = &mut self.pages[page];
+        // Below a cue of a group, it belongs to that group too.
+        if let Some(above) = after.filter(|a| p.cuelist.contains(a)) {
+            p.groups.iter_mut().filter(|g| g.cues.contains(&above)).for_each(|g| g.cues.push(id));
+        }
+        p.cuelist.insert(at, id);
+        p.tidy_groups();
         Ok(id)
     }
 
@@ -269,6 +275,7 @@ impl Show {
         for p in &mut self.pages {
             p.cues.retain(|c| !ids.contains(c));
             p.cuelist.retain(|c| !ids.contains(c));
+            p.tidy_groups();
             p.buttons.retain(|b| !ids.contains(&b.cue));
             p.frames.iter_mut().for_each(|f| f.cues.retain(|c| !ids.contains(c)));
         }
@@ -307,18 +314,9 @@ impl Show {
             (c.fade_in_curve, c.fade_out_curve) = (old.fade_in_curve, old.fade_out_curve);
             c.priority[2] = old.priority[2];
             c.modifiers = old.modifiers.copy();
+            (c.shutdown, c.guarded) = (old.shutdown, old.guarded);
         }
         Ok(new)
-    }
-
-    /// Moves a cue up (negative) or down in its cuelist.
-    pub fn move_in_cuelist(&mut self, page: usize, id: Uuid, by: isize) -> Result<(), String> {
-        let list = &mut self.page_mut(page)?.cuelist;
-        let at = list.iter().position(|c| *c == id).ok_or("the cue is not in this cuelist")?;
-        let to = at.saturating_add_signed(by).min(list.len() - 1);
-        let c = list.remove(at);
-        list.insert(to, c);
-        Ok(())
     }
 
     /// Frames buttons that are not in a frame yet; without any, adds an empty frame.

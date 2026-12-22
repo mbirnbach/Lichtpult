@@ -1,8 +1,8 @@
 //! The preview: every fixture on the plan with the light it gives.
 
-use crate::{app::STEP, theme::*, things::{self, Hold}};
+use crate::{app::{Ask, STEP}, theme::*, things::{self, Hold}};
 use eframe::egui::*;
-use lichtwerk_core::{stage::{StageObject, Thing, THINGS}, Engine, Fixture, Function, Prop, Show, Value};
+use lichtwerk_core::{several::LightGroup, stage::{StageObject, Thing, THINGS}, Engine, Fixture, Function, Prop, Show, Value};
 use lichtwerk_live::view;
 use std::collections::BTreeSet;
 use uuid::Uuid;
@@ -76,12 +76,15 @@ pub struct Done {
     pub add: Option<(Thing, (f64, f64))>,
     pub copy: bool,
     pub remove: bool,
+    /// Chosen in the menu of a light, for the selected ones.
+    pub ask: Option<Ask>,
 }
 
-/// Draws the plan. Click selects, Shift or Cmd adds, dragging draws a box.
+/// Draws the plan. Click selects a light with its group, a double click the
+/// light alone; Shift or Cmd adds, dragging draws a box.
 /// With `arrange`, dragging a light moves the selected ones; the result is
 /// where they were put. It can also pick one of the things around the lights.
-pub fn show(ui: &mut Ui, lamps: &[Lamp], objects: &[StageObject], selected: &mut BTreeSet<Uuid>, picked: &mut Option<Uuid>, drag: &mut Option<Pos2>, arrange: bool) -> Done {
+pub fn show(ui: &mut Ui, lamps: &[Lamp], objects: &[StageObject], groups: &[LightGroup], selected: &mut BTreeSet<Uuid>, picked: &mut Option<Uuid>, drag: &mut Option<Pos2>, arrange: bool) -> Done {
     let mut done = Done::default();
     let (rect, area) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     let p = ui.painter_at(rect);
@@ -186,7 +189,8 @@ pub fn show(ui: &mut Ui, lamps: &[Lamp], objects: &[StageObject], selected: &mut
             None => glow(&p, at, size * 4.5, c, level * 0.5),
         }
     }
-    let mut hit = None;
+    let group = |id: Uuid| groups.iter().find(|g| g.lights.contains(&id)).map_or(vec![id], |g| g.lights.clone());
+    let mut hit: Option<Vec<Uuid>> = None;
     for l in lamps {
         let at = place(l.at);
         let strip = l.dots.iter().fold(Rect::NOTHING, |r, d| r.union(Rect::from_center_size(place(*d), Vec2::splat(4.0))));
@@ -194,11 +198,27 @@ pub fn show(ui: &mut Ui, lamps: &[Lamp], objects: &[StageObject], selected: &mut
         let r = ui.interact(body, ui.scope_id().with(l.id), if arrange { Sense::click_and_drag() } else { Sense::click() });
         r.widget_info(|| WidgetInfo::selected(Role::Button, true, selected.contains(&l.id), &l.name));
         if r.clicked() {
-            hit = Some(l.id);
+            hit = Some(if r.double_clicked() { vec![l.id] } else { group(l.id) });
         }
+        if r.secondary_clicked() && !selected.contains(&l.id) {
+            *selected = group(l.id).into_iter().collect();
+        }
+        r.context_menu(|ui| {
+            for (label, a) in [("Copy values", Ask::Copy), ("Paste values", Ask::Paste), ("Clear values set by hand", Ask::Clear)] {
+                if ui.button(label).clicked() {
+                    done.ask = Some(a);
+                }
+            }
+            ui.separator();
+            for (label, a) in [("Select all of this type", Ask::SameType), ("Group", Ask::Group), ("Ungroup", Ask::Ungroup)] {
+                if ui.button(label).clicked() {
+                    done.ask = Some(a);
+                }
+            }
+        });
         if arrange && r.drag_started() {
             if !selected.contains(&l.id) {
-                *selected = [l.id].into();
+                *selected = group(l.id).into_iter().collect();
             }
             if let Some(from) = ui.input(|i| i.pointer.press_origin()) {
                 ui.data_mut(|d| d.insert_temp(held, (l.id, from)));
@@ -300,14 +320,14 @@ pub fn show(ui: &mut Ui, lamps: &[Lamp], objects: &[StageObject], selected: &mut
     }
 
     let add = ui.input(|i| i.modifiers.shift || i.modifiers.command);
-    if let Some(id) = hit {
+    if let Some(ids) = hit {
         *picked = None;
-        if add {
-            if !selected.remove(&id) {
-                selected.insert(id);
-            }
+        if !add {
+            *selected = ids.into_iter().collect();
+        } else if ids.iter().all(|i| selected.contains(i)) {
+            selected.retain(|i| !ids.contains(i));
         } else {
-            *selected = [id].into();
+            selected.extend(ids);
         }
     } else if area.clicked() && !add {
         selected.clear();
@@ -332,7 +352,7 @@ pub fn show(ui: &mut Ui, lamps: &[Lamp], objects: &[StageObject], selected: &mut
             if !add {
                 selected.clear();
             }
-            selected.extend(lamps.iter().filter(|l| r.contains(place(l.at))).map(|l| l.id));
+            selected.extend(lamps.iter().filter(|l| r.contains(place(l.at))).flat_map(|l| group(l.id)));
             *picked = None;
             *drag = None;
         }

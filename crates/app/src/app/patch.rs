@@ -254,6 +254,9 @@ impl App {
 
     /// Adds the light types of these files to the library.
     pub fn take_types(&mut self, files: &[PathBuf]) {
+        if self.refuse() {
+            return;
+        }
         let (mut new, mut problems): (Vec<Profile>, Vec<String>) = (vec![], vec![]);
         for f in files {
             let found = if holds_types(f) {

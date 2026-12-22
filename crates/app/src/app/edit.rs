@@ -10,6 +10,8 @@ use lichtwerk_live::Place;
 pub enum Draft {
     Cue { cue: Cue, fader: Option<bool> },
     Frame { at: usize, name: String, modifiers: Sliders },
+    /// Cues of the list that stand together.
+    Group { id: Uuid, name: String },
     /// `loops` only if there is a cuelist.
     Page { at: usize, name: String, fade: f64, loops: Option<bool>, modifiers: Sliders },
 }
@@ -18,6 +20,7 @@ impl Draft {
     fn same_thing(&self, o: &Draft) -> bool {
         match (self, o) {
             (Draft::Cue { cue: a, .. }, Draft::Cue { cue: b, .. }) => a.id == b.id,
+            (Draft::Group { id: a, .. }, Draft::Group { id: b, .. }) => a == b,
             (Draft::Frame { at: a, .. }, Draft::Frame { at: b, .. }) | (Draft::Page { at: a, .. }, Draft::Page { at: b, .. }) => a == b,
             _ => false,
         }
@@ -33,6 +36,7 @@ pub struct Editor {
     /// Selected cues of the page.
     pub cues: BTreeSet<Uuid>,
     pub frame: Option<usize>,
+    pub group: Option<Uuid>,
     pub draft: Option<Draft>,
     /// What is being dragged, and from where on the page.
     drag: Option<(What, Pos2)>,
@@ -56,7 +60,7 @@ fn on_grid(p: Pos2) -> [f64; 2] {
     [(step(p.x - 5.0) + 5.0).max(5.0), (step(p.y - 7.0) + 7.0).max(7.0)]
 }
 
-const MARK: Color32 = Color32::from_rgb(120, 200, 255);
+pub const MARK: Color32 = Color32::from_rgb(120, 200, 255);
 
 pub fn preset_name(show: &Show, p: &Uuid) -> String {
     show.presets.get(p).map_or(String::new(), |p| if p.name.starts_with(OWN) { "Values set by hand".into() } else { p.name.clone() })
@@ -71,6 +75,7 @@ impl App {
             return Some(Draft::Frame { at: f, name: page.frames.get(f)?.name.clone(), modifiers: page.frames[f].modifiers.clone() });
         }
         match self.editor.cues.len() {
+            0 if let Some(g) = page.groups.iter().find(|g| Some(g.id) == self.editor.group) => Some(Draft::Group { id: g.id, name: g.name.clone() }),
             0 => Some(Draft::Page { at, name: page.name.clone(), fade: page.fade, loops: (!page.cuelist.is_empty()).then_some(page.loops), modifiers: page.modifiers.clone() }),
             1 => {
                 let cue = show.cues.get(self.editor.cues.first()?)?.clone();
@@ -149,6 +154,12 @@ impl App {
                     s.set_modifiers(modifiers.clone())
                 })
             }
+            Draft::Group { id, name } => {
+                if self.show.pages.iter().flat_map(|p| &p.groups).find(|g| g.id == *id).is_none_or(|g| g.name == *name) {
+                    return;
+                }
+                self.live.edit("Rename group", |s| s.rename_cue_group(*id, name))
+            }
             Draft::Page { at, name, fade, loops, modifiers } => {
                 let loops = loops.unwrap_or(false);
                 let Some(p) = self.show.pages.get(*at).filter(|p| p.name != *name || p.fade != *fade || p.loops != loops || p.modifiers != *modifiers) else { return };
@@ -166,6 +177,9 @@ impl App {
     }
 
     pub fn set_editing(&mut self, on: bool) {
+        if on && self.refuse() {
+            return;
+        }
         self.flush();
         self.editor = Editor { on, ..Editor::default() };
         if on {
@@ -175,7 +189,9 @@ impl App {
 
     pub fn select_cue(&mut self, id: Uuid) {
         self.set_editing(true);
-        self.editor.cues = [id].into();
+        if self.editor.on {
+            self.editor.cues = [id].into();
+        }
     }
 
     pub fn new_cue(&mut self, name: &str, presets: Option<Vec<Uuid>>, place: Place) {
@@ -215,6 +231,10 @@ impl App {
         }
         let cues: Vec<Uuid> = std::mem::take(&mut self.editor.cues).into_iter().collect();
         if cues.is_empty() {
+            if let Some(g) = self.editor.group.take() {
+                let r = self.live.edit("Remove group", |s| s.dissolve_cue_group(g));
+                self.edited(r, "Group removed. Its cues are still there.");
+            }
             return;
         }
         let what = if cues.len() == 1 { "Delete cue".into() } else { format!("Delete {} cues", cues.len()) };
@@ -397,8 +417,32 @@ impl App {
             if !page.cuelist.is_empty() {
                 let right = places.iter().map(|p| p.1.right()).chain(frames.iter().map(|f| put(origin, f).right())).fold(origin.x, f32::max);
                 let left = right + if right > origin.x { 14.0 } else { 0.0 };
-                for (i, cue) in page.cuelist.iter().filter_map(|c| show.cues.get(c)).enumerate() {
-                    let r = Rect::from_min_size(pos2(left, origin.y + 3.0 + i as f32 * 28.0), vec2(410.0, 27.0));
+                let closed = self.closed.clone();
+                for (i, row) in page.rows(|g| closed.contains(&g)).into_iter().enumerate() {
+                    let line = |depth: usize| {
+                        let x = depth as f32 * 14.0;
+                        Rect::from_min_size(pos2(left + x, origin.y + 3.0 + i as f32 * 28.0), vec2(410.0 - x, 27.0))
+                    };
+                    let (cue, r) = match row {
+                        Row::Cue { cue, depth } => (cue, line(depth)),
+                        Row::Group { group, depth } => {
+                            let r = line(depth);
+                            let k = self.group_row(ui, r, group, None);
+                            list = Some(list.map_or(r, |l: Rect| l.union(r)));
+                            if k.clicked() {
+                                if k.interact_pointer_pos().is_some_and(|p| p.x < r.left() + 24.0) {
+                                    self.open_or_close(group.id);
+                                } else {
+                                    (self.editor.frame, self.editor.cues, self.editor.group) = (None, BTreeSet::new(), Some(group.id));
+                                }
+                            }
+                            if self.editor.group == Some(group.id) && self.editor.cues.is_empty() && self.editor.frame.is_none() {
+                                ui.painter().rect_stroke(r.shrink(0.75), 4, Stroke::new(2.0, MARK), StrokeKind::Inside);
+                            }
+                            continue;
+                        }
+                    };
+                    let Some(cue) = show.cues.get(&cue) else { continue };
                     places.push((cue.id, r));
                     self.object(ui, r, cue, false, shift, &mut None);
                     label_in(ui, r.shrink2(vec2(10.0, 0.0)), &times(cue), DIM, Align2::RIGHT_CENTER);
@@ -468,7 +512,7 @@ impl App {
         }
         let choose = k.clicked() || (k.drag_started() || k.secondary_clicked()) && !marked;
         if choose {
-            self.editor.frame = None;
+            (self.editor.frame, self.editor.group) = (None, None);
             if !shift {
                 self.editor.cues = [cue.id].into();
             } else if marked {
@@ -489,6 +533,17 @@ impl App {
             }
             self.midi_menu(ui, Job::Cue { cue: cue.id, how: How::Toggle });
         });
+    }
+
+    /// Cues of the list under a common name.
+    pub fn new_group(&mut self) {
+        self.flush();
+        let page = self.live.page();
+        let cues: Vec<Uuid> = self.editor.cues.iter().copied().collect();
+        let r = self.live.edit("New group", |s| s.group_list_cues(page, &cues, ""));
+        if let Some(g) = self.edited(r, "") {
+            (self.editor.frame, self.editor.cues, self.editor.group) = (None, BTreeSet::new(), Some(g));
+        }
     }
 
     pub fn new_frame(&mut self) {
@@ -520,8 +575,13 @@ impl App {
             None => {
                 let n = self.editor.cues.len();
                 ui.strong(format!("{n} cues selected"));
-                if ui.button("Put in a frame").clicked() {
-                    self.new_frame();
+                let list = show.pages.get(self.live.page()).map_or(&[][..], |p| &p.cuelist);
+                if !self.editor.cues.iter().any(|c| list.contains(c)) {
+                    if ui.button("Put in a frame").clicked() {
+                        self.new_frame();
+                    }
+                } else if self.editor.cues.iter().all(|c| list.contains(c)) && ui.button("Put in a group").clicked() {
+                    self.new_group();
                 }
                 if ui.button("Duplicate").clicked() {
                     self.duplicate_selected();
@@ -529,6 +589,22 @@ impl App {
                 if ui.button("Delete").clicked() {
                     self.delete_selected();
                 }
+            }
+            Some(Draft::Group { id, name }) => {
+                ui.strong("Group of cues");
+                field(ui, "Group name", name);
+                ui.label(RichText::new("Keeps the list tidy. The cues play in the same order as without it.").color(DIM));
+                ui.horizontal(|ui| {
+                    for (label, down) in [("Up", false), ("Down", true)] {
+                        if ui.button(label).clicked() {
+                            let r = self.live.edit("Move group", |s| s.move_cue_group(*id, down));
+                            self.edited(r, "");
+                        }
+                    }
+                    if ui.button("Ungroup").clicked() {
+                        self.delete_selected();
+                    }
+                });
             }
             Some(Draft::Frame { name, modifiers, .. }) => {
                 ui.strong("Frame");
@@ -656,6 +732,8 @@ impl App {
                 ui.checkbox(&mut cue.flash, "On only while held");
             }
             ui.checkbox(&mut cue.startup, "Goes on when the show opens");
+            ui.checkbox(&mut cue.shutdown, "Lit briefly when the show closes").on_hover_text("For half a second, then all goes dark. Moving heads stay where this cue puts them.");
+            ui.checkbox(&mut cue.guarded, "Not while Lichtwerk is locked").on_hover_text("Nobody can switch it on or off until it is unlocked");
         }
         if fader.is_some() && cue.group.is_some() {
             ui.label(RichText::new("Touches other buttons, so only one of them can be on.").color(DIM));

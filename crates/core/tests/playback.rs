@@ -84,7 +84,7 @@ fn add(s: &mut Show, n: u128, body: PresetBody, priority: i32, group: Option<u32
         flash: false,
         sticky: false,
         level: 1.0,
-        skip: false, startup: false, modifiers: Default::default(),
+        skip: false, startup: false, shutdown: false, guarded: false, modifiers: Default::default(),
     });
     id
 }

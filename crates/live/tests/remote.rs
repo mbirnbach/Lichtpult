@@ -35,13 +35,13 @@ fn show() -> Show {
     for (n, name, preset) in [(30, "Front Lights", 20), (31, "Back", 21), (40, "001 Intro", 21), (41, "002 Verse", 22)] {
         s.cues.insert(id(n), Cue {
             id: id(n), name: name.into(), presets: vec![id(preset)], fade_in: 0.0, fade_out: 0.0, fade_in_curve: None, fade_out_curve: None, hold: None,
-            priority: [0; 3], group: (n >= 40).then_some(1), flash: false, sticky: false, level: 1.0, skip: false, startup: false, modifiers: Default::default(),
+            priority: [0; 3], group: (n >= 40).then_some(1), flash: false, sticky: false, level: 1.0, skip: false, startup: false, shutdown: false, guarded: false, modifiers: Default::default(),
         });
     }
     s.palette = vec![PaletteNode::Group {
         name: "Movers".into(), exclusive: true, children: vec![PaletteNode::Preset(id(20)), PaletteNode::Preset(id(21))],
     }];
-    let page = |name: &str, cues: Vec<Uuid>, frames, cuelist| Page { name: name.into(), cues, frames, buttons: vec![], fade: 0.0, cuelist, loops: false, priority: 5, modifiers: Default::default() };
+    let page = |name: &str, cues: Vec<Uuid>, frames, cuelist| Page { name: name.into(), cues, frames, buttons: vec![], fade: 0.0, cuelist, groups: vec![], loops: false, priority: 5, modifiers: Default::default() };
     s.pages = vec![
         page("Main Page", vec![id(30), id(31)], vec![Frame { name: "Wash".into(), cues: vec![id(30), id(31)], rect: [0.0; 4], priority: 5, modifiers: Default::default() }], vec![]),
         page("Songs", vec![], vec![], vec![id(40), id(41)]),
@@ -132,7 +132,7 @@ fn assistant_session() {
     };
     assert_eq!(rpc("initialize", json!({ "protocolVersion": "2025-06-18" }))["protocolVersion"], "2025-06-18");
     assert_eq!(http(to, "", r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).0, 202);
-    assert_eq!(rpc("tools/list", json!({}))["tools"].as_array().unwrap().len(), 31);
+    assert_eq!(rpc("tools/list", json!({}))["tools"].as_array().unwrap().len(), 33);
 
     let rig: Json = serde_json::from_str(&call("list_fixtures", json!({})).0).unwrap();
     assert_eq!(rig[1]["position"]["order_in_model"], "2 of 3 from the left");
@@ -842,5 +842,125 @@ fn snapshot_and_back() {
     live.apply(Command::Blind { on: true, keep: true }).unwrap();
     live.apply(Command::Master { level: 0.1 }).unwrap();
     assert_eq!(live.snapshot().master, 0.8);
+    live.stop();
+}
+
+#[test]
+fn spread_group_and_paste() {
+    let mut s = show();
+    let strip = patch::generic().into_iter().find(|p| p.per_pixel).unwrap();
+    let led = s.add_lights(patch::NewLights { profile: strip, mode: 0, name: "Strip".into(), count: 1, pixels: 5, universe: 1, address: 100 }).unwrap()[0];
+    let (live, _) = Live::start(Arc::new(s));
+    let call = |name: &str, args: Json| mcp::rpc(&live, true, &json!({ "id": 1, "method": "tools/call", "params": { "name": name, "arguments": args } })).unwrap()["result"].clone();
+    let ok = |name: &str, args: Json| { let r = call(name, args); assert_eq!(r["isError"], false, "{r}"); };
+    let hand = |id: Uuid| live.read(|e| e.overrides.get(&id).cloned()).unwrap_or_default();
+    let dim = |n: u128| hand(id(n)).all.get(&Prop::Dimmer).and_then(Value::num);
+
+    ok("group_lights", json!({ "fixtures": ["L0", "L1", "L2"], "name": "Row" }));
+    ok("spread_lights", json!({ "fixtures": ["row"], "what": "dimmer", "values": [0, 1] }));
+    assert_eq!([10, 11, 12].map(dim), [Some(0.0), Some(0.5), Some(1.0)]);
+    ok("spread_lights", json!({ "fixtures": ["Row"], "what": "dimmer", "values": [0.2, 0.8], "along": { "mirror": true } }));
+    assert_eq!([10, 11, 12].map(dim), [Some(0.2), Some(0.8), Some(0.2)]);
+    assert!(call("list_fixtures", json!({}))["content"][0]["text"].as_str().unwrap().contains("\"group\":\"Row\""));
+
+    // Down to single LEDs; lights without colour are passed over.
+    ok("spread_lights", json!({ "fixtures": ["Row", "Strip"], "what": "color", "values": ["#ff0000", "#0000ff"], "along": { "each_led": true } }));
+    let look = hand(led);
+    assert_eq!((look.beams[&0][&Prop::Color].clone(), look.beams[&2][&Prop::Color].clone()), (Value::Rgb([1.0, 0.0, 0.0]), Value::Rgb([128.0 / 255.0, 0.0, 128.0 / 255.0])));
+    // A new colour for the whole light replaces those of its LEDs.
+    ok("set_lights", json!({ "fixtures": ["Strip"], "values": { "color": "#00ff00" } }));
+    assert!(hand(led).beams.is_empty());
+
+    for bad in [
+        json!({ "fixtures": ["Row"], "what": "color", "values": ["#ff0000", "#0000ff"] }), json!({ "fixtures": ["Row"], "what": "dimmer", "values": [1] }),
+        json!({ "fixtures": ["Row"], "what": "dimmer", "values": [0, "x"] }), json!({ "fixtures": ["Row"], "what": "dimmer", "values": [0, 1], "at": [0, 7] }),
+        json!({ "fixtures": ["Nobody"], "what": "dimmer", "values": [0, 1] }),
+    ] {
+        assert_eq!(call("spread_lights", bad.clone())["isError"], true, "{bad}");
+    }
+
+    // What an effect or cue does can be copied, not only what was set by hand.
+    live.apply(Command::ClearFixtures { fixtures: vec![] }).unwrap();
+    live.apply(Command::Activate { cue: "Front Lights".into(), fade: Some(0.0) }).unwrap();
+    std::thread::sleep(Duration::from_millis(80));
+    let (look, beams) = live.copy_light(id(10)).unwrap();
+    live.apply(Command::Paste { fixtures: vec![id(12), led], look, beams }).unwrap();
+    assert_eq!((dim(12), hand(led).all[&Prop::Dimmer].num()), (Some(1.0), Some(1.0)));
+    ok("group_lights", json!({ "fixtures": ["L1"], "group": false }));
+    assert!(live.show().groups.is_empty());
+    live.stop();
+}
+
+#[test]
+fn the_end_of_a_show() {
+    struct Tape(Arc<std::sync::Mutex<Vec<[u8; 512]>>>);
+    impl lichtwerk_output::Output for Tape {
+        fn send(&mut self, _: u16, dmx: &[u8; 512]) -> std::io::Result<()> {
+            self.0.lock().unwrap().push(*dmx);
+            Ok(())
+        }
+    }
+    let head = patch::generic().into_iter().find(|p| {
+        let has = |f: Function| p.modes[0].channels.iter().any(|c| c.function == f);
+        has(Function::Pan) && has(Function::Dimmer)
+    }).unwrap();
+    let at = |f: Function| head.modes[0].channels.iter().find(|c| c.function == f).unwrap().offset as usize;
+    let (pan, dim) = (at(Function::Pan), at(Function::Dimmer));
+    let mut s = Show::default();
+    s.add_page("Main");
+    let light = s.add_lights(patch::NewLights { profile: head.clone(), mode: 0, name: "Head".into(), count: 1, pixels: 1, universe: 1, address: 0 }).unwrap()[0];
+    let mut look = |name: &str, dimmer: f64, pan: f64| {
+        let p = Uuid::new_v4();
+        let all = [(Prop::Dimmer, Value::Num(dimmer)), (Prop::Pan, Value::Num(pan))].into();
+        s.presets.insert(p, Preset { name: name.into(), body: PresetBody::Look { look: [(light, FixtureLook { all, beams: Default::default() })].into(), effects: vec![] } });
+        s.add_button(0, name, vec![p], None).unwrap()
+    };
+    let (play, home) = (look("Play", 1.0, -90.0), look("Home", 0.5, 90.0));
+    s.cues.get_mut(&home).unwrap().shutdown = true;
+    s.cues.get_mut(&home).unwrap().guarded = true;
+
+    let (live, thread) = Live::start(Arc::new(s));
+    let tape = Arc::new(std::sync::Mutex::new(vec![]));
+    live.add_output("tape".into(), Box::new(Tape(tape.clone())));
+    live.apply(Command::Activate { cue: play.to_string(), fade: Some(0.0) }).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    // Another show opens: the old one ends as it should, and nothing of it comes after.
+    let other = Show::clone(&live.show());
+    live.load(Arc::new(other));
+    let end = |from: usize| {
+        let t = tape.lock().unwrap();
+        let first = from + t[from..].iter().position(|f| f[dim] == 127).unwrap_or_else(|| panic!("the last cue is not lit: {:?}", t[from..].iter().map(|f| (f[dim], f[pan])).collect::<Vec<_>>()));
+        let dark = first + t[first..].iter().position(|f| f[dim] == 0).unwrap();
+        assert!((18..=20).contains(&(dark - first)), "for half a second: {}", dark - first);
+        assert_eq!(t[dark][pan], t[first][pan], "dark, but still in place");
+        assert_ne!(t[dark][pan], 0);
+        assert!(t[dark..].iter().all(|f| f[dim] == 0));
+        t.len()
+    };
+    std::thread::sleep(Duration::from_millis(60));
+    let from = end(0);
+    live.stop();
+    thread.join().unwrap();
+    end(from);
+
+    // The lock: cues play, but not the one that is kept.
+    let (live, _) = Live::start(live.show());
+    let hand = || Command::SetFixtures { fixtures: vec!["Head".into()], values: [("dimmer".to_string(), json!(1))].into() };
+    live.set_guard(lichtwerk_live::Guard::NoEdits);
+    live.apply(Command::Toggle { cue: "Play".into(), fade: None }).unwrap();
+    for c in [Command::Toggle { cue: "home".into(), fade: None }, Command::CueLevel { cue: home.to_string(), level: 1.0 }] {
+        assert!(live.apply(c).unwrap_err().contains("locked"));
+    }
+    live.apply(hand()).unwrap();
+    assert!(live.save_preset("x").is_err() && live.new_cue(0, "x", None, lichtwerk_live::Place::Button(None)).is_err());
+    let r = mcp::rpc(&live, true, &json!({ "id": 1, "method": "tools/call", "params": { "name": "delete_cue", "arguments": { "cue": "Play" } } })).unwrap();
+    assert!(r["result"]["isError"] == true && r.to_string().contains("locked"), "{r}");
+    live.set_guard(lichtwerk_live::Guard::LiveOnly);
+    assert!(live.apply(hand()).is_err());
+    live.apply(Command::Master { level: 0.5 }).unwrap();
+    live.set_guard(lichtwerk_live::Guard::Open);
+    let r = mcp::rpc(&live, true, &json!({ "id": 1, "method": "tools/call", "params": { "name": "edit_cue", "arguments": { "cue": "Play", "at_start": true, "at_end": true } } })).unwrap();
+    assert_eq!(r["result"]["isError"], false, "{r}");
+    assert!(live.show().cues[&play].startup && live.show().cues[&play].shutdown);
     live.stop();
 }

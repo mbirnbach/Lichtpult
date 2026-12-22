@@ -9,6 +9,7 @@ pub mod view;
 
 use library::Library;
 use lichtwerk_core::*;
+use lichtwerk_core::several::{between, Along};
 use lichtwerk_output::Output;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
@@ -52,6 +53,12 @@ pub enum Command {
     Modify { of: Uuid, modifier: Modifier, value: Option<f64> },
     /// The beat, or with `downbeat` the bar, begins now.
     Sync { downbeat: bool },
+    /// Spreads a value over lights: the first gets the first of `values`, the
+    /// last the last, those between something in between. `at` places the
+    /// values elsewhere than in equal steps, from 0 to 1.
+    Spread { fixtures: Vec<String>, what: String, values: Vec<Json>, at: Option<Vec<f64>>, #[serde(default)] along: Along },
+    /// Gives lights the values of another one with `beams` LEDs, as far as they can.
+    Paste { fixtures: Vec<Uuid>, look: FixtureLook, beams: u16 },
     /// Values as they are inside a show, by hand.
     SetProps { fixtures: Vec<Uuid>, props: Props },
     ClearProps { fixtures: Vec<Uuid>, props: Vec<Prop> },
@@ -208,7 +215,21 @@ pub struct Live {
     started: Instant,
     outputs: Mutex<Vec<Out>>,
     stop: AtomicBool,
+    guard: Mutex<Guard>,
 }
+
+/// What people may do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Guard {
+    #[default]
+    Open,
+    /// Everything but changing the show.
+    NoEdits,
+    /// Only what the Live page offers.
+    LiveOnly,
+}
+
+const LOCKED: &str = "Lichtwerk is locked";
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     // A panic in one client must not take the lights down.
@@ -242,6 +263,7 @@ impl Live {
             started: Instant::now(),
             outputs: Mutex::default(),
             stop: AtomicBool::new(false),
+            guard: Mutex::default(),
         });
         let l = live.clone();
         let thread = std::thread::spawn(move || {
@@ -249,6 +271,8 @@ impl Live {
             let mut next = Instant::now();
             let mut sent: Vec<u16> = vec![];
             while !l.stop.load(Ordering::Relaxed) {
+                // Always locked before the engine.
+                let mut outs = lock(&l.outputs);
                 let mut frame = {
                     let mut e = lock(&l.engine);
                     let now = l.now();
@@ -270,13 +294,13 @@ impl Live {
                     frame.entry(*u).or_insert([0; 512]);
                 }
                 sent = now;
-                lock(&l.outputs).iter_mut().for_each(|o| o.send(&frame));
+                outs.iter_mut().for_each(|o| o.send(&frame));
+                drop(outs);
                 next = (next + period).max(Instant::now());
                 std::thread::sleep(next.saturating_duration_since(Instant::now()));
             }
             *lock(&l.shared) = Shared::default();
-            let dark = l.dark();
-            lock(&l.outputs).iter_mut().for_each(|o| o.send(&dark));
+            l.farewell(&mut lock(&l.outputs));
         });
         (live, thread)
     }
@@ -284,6 +308,27 @@ impl Live {
     /// All channels at 0, so a rig is not left holding its last look.
     fn dark(&self) -> engine::DmxFrame {
         lock(&self.engine).show().universes.iter().map(|u| (u.number, [0; 512])).collect()
+    }
+
+    /// The end of a show: cues meant for it are lit for half a second, then all
+    /// is dark. With such cues lights stay where those put them, so moving
+    /// heads do not swing off to the end of their travel.
+    fn farewell(&self, outs: &mut [Out]) {
+        let show = self.show();
+        let last: Vec<Uuid> = show.cues.values().filter(|c| c.shutdown).map(|c| c.id).collect();
+        if last.is_empty() || outs.is_empty() {
+            let dark = self.dark();
+            return outs.iter_mut().for_each(|o| o.send(&dark));
+        }
+        // Nothing else that is on has a say any more.
+        let mut e = Engine::new(show);
+        last.iter().for_each(|c| { e.activate(*c, 0.0, Some(0.0)); });
+        for i in 0..=20 {
+            e.blackout = i == 20;
+            let frame = e.tick(i as f64 * 0.025);
+            outs.iter_mut().for_each(|o| o.send(&frame));
+            std::thread::sleep(Duration::from_millis(if i < 20 { 25 } else { 0 }));
+        }
     }
 
     pub fn add_output(&self, name: String, output: BoxedOutput) {
@@ -305,16 +350,15 @@ impl Live {
 
     /// Opens another show. Outputs and tempo stay.
     pub fn load(&self, show: Arc<Show>) {
-        let dark = self.dark();
+        // Held until the new show is in place, so no frame of the old one comes after its end.
+        let mut outs = lock(&self.outputs);
+        self.farewell(&mut outs);
         let mut e = lock(&self.engine);
         let mut new = Engine::new(show);
         new.set_tempo(e.bpm, self.now(), true);
         *e = new;
         *lock(&self.session) = Session::default();
         *lock(&self.blind) = None;
-        drop(e);
-        // Universes the new show does not use would keep their last look.
-        lock(&self.outputs).iter_mut().for_each(|o| o.send(&dark));
     }
 
     /// Changes the show between two frames. `what` names the step for undo.
@@ -329,6 +373,7 @@ impl Live {
         change: impl FnOnce(&mut Show, &Engine) -> Result<R, String>,
         after: impl FnOnce(&mut Engine, &Show, &R, f64) -> Result<(), String>,
     ) -> Result<R, String> {
+        self.may_edit()?;
         let now = self.now();
         let mut e = lock(&self.engine);
         let mut s = lock(&self.session);
@@ -350,6 +395,7 @@ impl Live {
 
     /// Takes back the last edit, or with `redo` brings it back. Says which.
     pub fn undo(&self, redo: bool) -> Result<String, String> {
+        self.may_edit()?;
         let now = self.now();
         let mut e = lock(&self.engine);
         let mut s = lock(&self.session);
@@ -363,6 +409,39 @@ impl Live {
             e.overrides = step.by_hand;
         }
         Ok(step.what)
+    }
+
+    pub fn guard(&self) -> Guard {
+        *lock(&self.guard)
+    }
+
+    pub fn set_guard(&self, g: Guard) {
+        *lock(&self.guard) = g;
+    }
+
+    fn may_edit(&self) -> Result<(), String> {
+        if self.guard() == Guard::Open { Ok(()) } else { Err(LOCKED.into()) }
+    }
+
+    /// Is this command allowed while the app is locked?
+    fn may(&self, c: &Command) -> Result<(), String> {
+        use Command::*;
+        let guard = self.guard();
+        if guard == Guard::Open {
+            return Ok(());
+        }
+        let design = matches!(c, Spread { .. } | Paste { .. } | SetProps { .. } | ClearProps { .. } | SetFixtures { .. } | ClearFixtures { .. }
+            | TogglePreset { .. } | PresetOn { .. } | PresetOff { .. });
+        if design && guard == Guard::LiveOnly {
+            return Err(LOCKED.into());
+        }
+        let show = self.show();
+        let kept = |id: Uuid| show.cues.get(&id).filter(|c| c.guarded).map(|c| &c.name);
+        let cue = match c {
+            Activate { cue, .. } | Deactivate { cue, .. } | Toggle { cue, .. } | CueLevel { cue, .. } => kept(find_cue(&show, cue)?),
+            _ => None,
+        };
+        cue.map_or(Ok(()), |name| Err(format!("{LOCKED}, and {name} with it")))
     }
 
     /// What undo and redo would do.
@@ -528,7 +607,7 @@ impl Live {
     /// Switches on the cues that are meant to be on from the start.
     pub fn startup(&self) {
         for c in self.show().cues.values().filter(|c| c.startup) {
-            let _ = self.apply(Command::Activate { cue: c.id.to_string(), fade: None });
+            let _ = self.perform(Command::Activate { cue: c.id.to_string(), fade: None });
         }
     }
 
@@ -546,6 +625,24 @@ impl Live {
 
     pub fn is_blind(&self) -> bool {
         lock(&self.blind).is_some()
+    }
+
+    /// What a light does now, to give to others: what was set by hand, or else
+    /// everything. With it, how many LEDs it has.
+    pub fn copy_light(&self, id: Uuid) -> Option<(FixtureLook, u16)> {
+        let e = lock(&self.engine);
+        let show = e.show();
+        let beams = show.beam_count(show.fixtures.iter().find(|f| f.id == id)?);
+        let look = e.overrides.get(&id).cloned().or_else(|| {
+            let now = e.resolved().get(&id)?;
+            let first = now.first()?.clone();
+            Some(if now.iter().all(|b| *b == first) {
+                FixtureLook { all: first, beams: BTreeMap::new() }
+            } else {
+                FixtureLook { all: Props::new(), beams: now.iter().enumerate().map(|(i, b)| (i as u16, b.clone())).collect() }
+            })
+        })?;
+        Some((look, beams))
     }
 
     /// Tells other programs which lights "selected" means.
@@ -664,6 +761,11 @@ impl Live {
     }
 
     pub fn apply(&self, c: Command) -> Result<String, String> {
+        self.may(&c)?;
+        self.perform(c)
+    }
+
+    fn perform(&self, c: Command) -> Result<String, String> {
         let now = self.now();
         let mut e = lock(&self.engine);
         let mut s = lock(&self.session);
@@ -869,13 +971,75 @@ impl Live {
                 lock(&self.shared).offer(&e, now);
                 "beat set".into()
             }
+            Command::Spread { fixtures, what, values, at, along } => {
+                let mut ids = find_fixtures(&show, &fixtures)?;
+                // Lights that cannot do it are passed over and take no place.
+                ids.retain(|id| show.fixtures.iter().any(|f| f.id == *id && view::controls(&show, f).get(&what).is_some()));
+                let n = values.len();
+                if n < 2 {
+                    return Err("give at least two values to spread between".into());
+                }
+                let at = at.unwrap_or_else(|| (0..n).map(|i| i as f64 / (n - 1) as f64).collect());
+                if at.len() != n || at.iter().any(|a| !(0.0..=1.0).contains(a)) {
+                    return Err("\"at\" needs a place from 0 to 1 for each value".into());
+                }
+                let values: Vec<Value> = values.iter().map(|v| match (v.as_f64(), v.as_str().and_then(view::rgb)) {
+                    (Some(n), _) if what != "color" => Ok(Value::Num(n)),
+                    (_, Some(c)) if what == "color" => Ok(Value::Rgb(c)),
+                    _ => Err(if what == "color" { "colors must look like #ff8800" } else { "only numbers and colors can be spread" }),
+                }).collect::<Result<_, _>>()?;
+                let stops: Vec<_> = at.into_iter().zip(values).collect();
+                let mut set = vec![];
+                for (id, beam, t) in show.along(&ids, along) {
+                    let Some(fx) = show.fixtures.iter().find(|f| f.id == id) else { continue };
+                    let can = view::controls(&show, fx);
+                    let (Some(can), Some(v)) = (can.get(&what), between(&stops, t)) else { continue };
+                    let v = match v {
+                        Value::Num(n) => json!(view::within(can, n)),
+                        Value::Rgb(c) => json!(view::hex(c)),
+                        Value::State(s) => json!(s),
+                    };
+                    set.push((id, beam, view::parse_values(&show, fx, &[(what.clone(), v)].into())?));
+                }
+                if set.is_empty() {
+                    return Err(format!("none of these lights has \"{what}\""));
+                }
+                let n = set.len();
+                for (id, beam, props) in set {
+                    let look = e.overrides.entry(id).or_default();
+                    match beam {
+                        Some(b) => {
+                            props.keys().for_each(|p| drop(look.all.remove(p)));
+                            look.beams.entry(b).or_default().extend(props);
+                        }
+                        None => for_all(look, props),
+                    }
+                }
+                format!("spread over {n}")
+            }
+            Command::Paste { fixtures, look, beams } => {
+                let mut n = 0;
+                for f in show.fixtures.iter().filter(|f| fixtures.contains(&f.id)) {
+                    let fit = show.fit(&look, beams, f);
+                    if fit.all.is_empty() && fit.beams.is_empty() {
+                        continue;
+                    }
+                    n += 1;
+                    let new: Look = [(f.id, fit)].into();
+                    merge(&mut e.overrides, &new);
+                }
+                if n == 0 {
+                    return Err("these lights can do none of it".into());
+                }
+                format!("{n} fixture(s) set")
+            }
             Command::SetProps { fixtures, props } => {
                 if props.values().any(|v| v.num().is_some_and(|n| !n.is_finite())) {
                     return Err("that is not a number".into());
                 }
                 let mut n = 0;
                 for f in show.fixtures.iter().filter(|f| fixtures.contains(&f.id)) {
-                    e.overrides.entry(f.id).or_default().all.extend(props.clone());
+                    for_all(e.overrides.entry(f.id).or_default(), props.clone());
                     n += 1;
                 }
                 format!("{n} fixture(s) set")
@@ -954,7 +1118,7 @@ impl Live {
                     set.push((*id, view::parse_values(&show, fx, &values)?));
                 }
                 for (id, props) in set {
-                    e.overrides.entry(id).or_default().all.extend(props);
+                    for_all(e.overrides.entry(id).or_default(), props);
                 }
                 format!("{} fixture(s) set", ids.len())
             }
@@ -1071,7 +1235,18 @@ fn merge(look: &mut Look, new: &Look) {
             old.beams.values_mut().for_each(|b| drop(b.remove(p)));
             old.all.insert(p.clone(), v.clone());
         }
+        for (b, new) in &new.beams {
+            // The other LEDs keep what they had together.
+            old.beams.entry(*b).or_default().extend(new.clone());
+        }
     }
+}
+
+/// Sets the whole light, whatever its LEDs had one by one.
+fn for_all(look: &mut FixtureLook, props: Props) {
+    look.beams.values_mut().for_each(|b| b.retain(|p, _| !props.contains_key(p)));
+    look.beams.retain(|_, b| !b.is_empty());
+    look.all.extend(props);
 }
 
 /// A preset takes over from the values set by hand.
@@ -1156,13 +1331,19 @@ pub fn find_cue(show: &Show, key: &str) -> Result<Uuid, String> {
     }
 }
 
+/// By name or id. The name of a group stands for all its lights.
 pub fn find_fixtures(show: &Show, keys: &[String]) -> Result<Vec<Uuid>, String> {
-    keys.iter().map(|k| {
-        show.fixtures.iter()
-            .find(|f| f.name.eq_ignore_ascii_case(k.trim()) || f.id.to_string() == *k)
-            .map(|f| f.id)
-            .ok_or_else(|| format!("no fixture named \"{k}\""))
-    }).collect()
+    let mut out = vec![];
+    for k in keys {
+        let one = show.fixtures.iter().find(|f| f.name.eq_ignore_ascii_case(k.trim()) || f.id.to_string() == *k).map(|f| vec![f.id]);
+        let group = || show.groups.iter().find(|g| g.name.eq_ignore_ascii_case(k.trim())).map(|g| g.lights.clone());
+        for id in one.or_else(group).ok_or_else(|| format!("no fixture or group named \"{k}\""))? {
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Presets of the palette, by id or name.

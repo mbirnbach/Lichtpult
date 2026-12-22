@@ -425,6 +425,7 @@ impl Show {
     pub fn remove_lights(&mut self, ids: &[Uuid]) {
         self.fixtures.retain(|f| !ids.contains(&f.id));
         self.defaults.retain(|f, _| !ids.contains(f));
+        self.leave_groups(ids);
         for p in self.presets.values_mut() {
             if let PresetBody::Look { look, effects } = &mut p.body {
                 look.retain(|f, _| !ids.contains(f));

@@ -1,0 +1,396 @@
+//! Several lights at once: groups, spreading values, copying, favourite colours.
+
+use super::*;
+use lichtwerk_core::several::{Along, Order};
+use serde_json::Value as Json;
+
+/// A value being spread over the selected lights.
+pub struct Spread {
+    what: &'static str,
+    along: Along,
+    /// Place from 0 to 1, and a number or a colour.
+    stops: Vec<(f64, Json)>,
+    lights: BTreeSet<Uuid>,
+}
+
+/// What a click in a light's menu asks for.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Ask { Copy, Paste, SameType, Group, Ungroup, Clear }
+
+fn color(v: &Json) -> Color32 {
+    v.as_str().map_or(Color32::WHITE, hex)
+}
+
+fn text(c: Color32) -> Json {
+    json!(format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b()))
+}
+
+impl App {
+    /// The group that is selected as a whole.
+    fn chosen_group(&self) -> Option<usize> {
+        self.show.groups.iter().position(|g| g.lights.len() == self.selected.len() && g.lights.iter().all(|l| self.selected.contains(l)))
+    }
+
+    pub fn ask(&mut self, a: Ask) {
+        match a {
+            Ask::Copy => self.copy_values(),
+            Ask::Paste => self.paste_values(),
+            Ask::SameType => self.select_same_type(),
+            Ask::Group => self.group_selected(),
+            Ask::Ungroup => self.ungroup_selected(),
+            Ask::Clear => self.run(Command::ClearFixtures { fixtures: self.selected.iter().map(|l| l.to_string()).collect() }),
+        }
+    }
+
+    pub fn group_selected(&mut self) {
+        self.flush();
+        let ids: Vec<Uuid> = self.selected.iter().copied().collect();
+        let r = self.live.edit("Group lights", |s| s.group_lights(&ids, "").map(|i| s.groups[i].name.clone()));
+        if let Some(name) = self.edited(r, "") {
+            self.tell(format!("Group \"{name}\": one click now selects all of it, a double click a single light"), false);
+        }
+    }
+
+    pub fn ungroup_selected(&mut self) {
+        self.flush();
+        let ids: Vec<Uuid> = self.selected.iter().copied().filter(|l| self.show.group_of(*l).is_some()).collect();
+        if ids.is_empty() {
+            return self.tell("These lights are in no group".into(), false);
+        }
+        let r = self.live.edit("Ungroup lights", |s| {
+            s.ungroup(&ids);
+            Ok(())
+        });
+        self.edited(r, "");
+    }
+
+    pub fn select_same_type(&mut self) {
+        let types: BTreeSet<Uuid> = self.show.fixtures.iter().filter(|f| self.selected.contains(&f.id)).map(|f| f.profile).collect();
+        if types.is_empty() {
+            return self.tell("Select a light first".into(), false);
+        }
+        self.selected = self.show.fixtures.iter().filter(|f| types.contains(&f.profile)).map(|f| f.id).collect();
+        self.live.select(self.selected.iter().copied().collect());
+    }
+
+    pub fn copy_values(&mut self) {
+        let show = self.show.clone();
+        let Some(f) = show.fixtures.iter().find(|f| self.selected.contains(&f.id)) else {
+            return self.tell("Select the light to copy from first".into(), false);
+        };
+        if let Some(c) = self.live.copy_light(f.id) {
+            self.copied = Some(c);
+            self.tell(format!("Copied what {} does. Select other lights and paste.", f.name), false);
+        }
+    }
+
+    pub fn paste_values(&mut self) {
+        let Some((look, beams)) = self.copied.clone() else {
+            return self.tell("Copy the values of a light first".into(), false);
+        };
+        if self.selected.is_empty() {
+            return self.tell("Select the lights to paste to first".into(), false);
+        }
+        self.run(Command::Paste { fixtures: self.selected.iter().copied().collect(), look, beams });
+    }
+
+    /// Next to the tabs: what is selected, and what can be done with it.
+    pub fn selection_bar(&mut self, ui: &mut Ui) {
+        let n = self.selected.len();
+        let count = match n {
+            0 => "No lights selected".to_string(),
+            1 => "1 light selected".to_string(),
+            n => format!("{n} lights selected"),
+        };
+        match self.chosen_group() {
+            // A group goes by its name, which can be changed right here.
+            Some(g) => {
+                let id = Id::unique(("group name", g));
+                let mut name = ui.data(|d| d.get_temp::<String>(id)).unwrap_or(self.show.groups[g].name.clone());
+                let r = ui.add(TextEdit::singleline(&mut name).desired_width(110.0)).on_hover_text("Name of this group");
+                r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Name of the group"));
+                if r.has_focus() {
+                    ui.data_mut(|d| d.insert_temp(id, name));
+                } else if r.lost_focus() {
+                    ui.data_mut(|d| d.remove::<String>(id));
+                    if name != self.show.groups[g].name && !ui.input(|i| i.key_pressed(Key::Escape)) {
+                        let r = self.live.edit("Rename group", |s| s.rename_group(g, &name));
+                        self.edited(r, "");
+                    }
+                }
+                ui.label(RichText::new(format!("{n} lights")).color(DIM));
+            }
+            None => {
+                ui.label(RichText::new(count).color(DIM));
+            }
+        }
+        let groups = self.show.clone();
+        ui.menu_button("Groups", |ui| {
+            for g in &groups.groups {
+                if ui.button(&g.name).clicked() {
+                    self.selected = g.lights.iter().copied().collect();
+                    self.live.select(g.lights.clone());
+                }
+            }
+            if !groups.groups.is_empty() {
+                ui.separator();
+            }
+            if ui.add_enabled(n > 1, egui::Button::new("Group selected lights")).clicked() {
+                self.group_selected();
+            }
+            let any = self.selected.iter().any(|l| groups.group_of(*l).is_some());
+            if ui.add_enabled(any, egui::Button::new("Ungroup")).clicked() {
+                self.ungroup_selected();
+            }
+        });
+        if self.tab == Tab::Design && n > 0 {
+            if ui.button("Copy").on_hover_text("Take what this light does, to give it to others").clicked() {
+                self.copy_values();
+            }
+            if ui.add_enabled(self.copied.is_some(), egui::Button::new("Paste")).clicked() {
+                self.paste_values();
+            }
+            let on = self.spread.is_some();
+            if ui.selectable_label(on, "Spread").on_hover_text("From one value at the first light to another at the last, such as a colour gradient or a fan of beams").clicked() {
+                self.spread = if on { None } else { Some(Spread { what: "", along: Along::default(), stops: vec![], lights: BTreeSet::new() }) };
+            }
+        }
+    }
+
+    /// Starts from what the outer lights do now, so an earlier spread can be changed.
+    fn stops_from_now(&self, what: &str, along: Along) -> Vec<(f64, Json)> {
+        let Some(prop) = view::SPREADS.iter().find(|s| s.0 == what).map(|s| s.2.clone()) else { return vec![] };
+        let lights: Vec<Uuid> = self.show.fixtures.iter()
+            .filter(|f| self.selected.contains(&f.id) && view::controls(&self.show, f).get(what).is_some()).map(|f| f.id).collect();
+        let mut places = self.show.along(&lights, along);
+        places.sort_by(|a, b| a.2.total_cmp(&b.2));
+        let at = |(id, beam, _): &(Uuid, Option<u16>, f64)| self.live.read(|e| {
+            let p = e.resolved().get(id)?.get(beam.unwrap_or(0) as usize)?;
+            if what == "color" { view::color_of(p).map(|c| json!(c)) } else { p.get(&prop)?.num().map(|n| json!(n)) }
+        });
+        let usual = || match what { "color" => json!("#ffffff"), "iris" | "white_to_color" => json!(1.0), "color_temperature" => json!(5600.0), _ => json!(0.0) };
+        [(0.0, places.first()), (1.0, places.last())].map(|(t, p)| (t, p.and_then(at).unwrap_or_else(usual))).into()
+    }
+
+    /// Takes the place of the cards while a value is spread.
+    pub fn spread_panel(&mut self, ui: &mut Ui) {
+        let Some(mut s) = self.spread.take() else { return };
+        let show = self.show.clone();
+        let lights: Vec<&Fixture> = show.fixtures.iter().filter(|f| self.selected.contains(&f.id)).collect();
+        let can: Vec<Json> = lights.iter().map(|f| view::controls(&show, f)).collect();
+        let choices: Vec<_> = view::SPREADS.iter().filter(|x| can.iter().any(|c| c.get(x.0).is_some())).collect();
+        let leds = lights.iter().any(|f| show.beam_count(f) > 1);
+        if !leds && lights.len() < 2 {
+            ui.centered_and_justified(|ui| ui.label(RichText::new("Select at least two lights to spread a value over them.").color(DIM)));
+            self.spread = Some(s);
+            return;
+        }
+        let mut fresh = s.lights != self.selected;
+        if fresh {
+            s.along.each_led = leds && lights.len() == 1;
+        }
+        if !choices.iter().any(|c| c.0 == s.what) {
+            s.what = choices.first().map_or("", |c| c.0);
+            fresh = true;
+        }
+        let mut changed = false;
+        ScrollArea::horizontal().id_salt("spread").auto_shrink(false).show(ui, |ui| ui.horizontal_top(|ui| {
+            let h = (ui.available_height() - 6.0).max(120.0) - 16.0;
+            panel(FRAME).show(ui, |ui| {
+                ui.set_width(270.0);
+                ui.set_height(h);
+                ui.vertical(|ui| {
+                    ui.label("What to spread");
+                    ui.horizontal_wrapped(|ui| {
+                        for (key, label, _) in &choices {
+                            if ui.selectable_label(s.what == *key, *label).clicked() && s.what != *key {
+                                s.what = key;
+                                fresh = true;
+                            }
+                        }
+                    });
+                });
+            });
+            let before = s.along;
+            panel(FRAME).show(ui, |ui| {
+                ui.set_width(230.0);
+                ui.set_height(h);
+                ui.vertical(|ui| {
+                    ui.label("From which light to which");
+                    for (o, label) in [(Order::LeftToRight, "Left to right"), (Order::TopToBottom, "Top to bottom"), (Order::Name, "By name"), (Order::Address, "By address")] {
+                        ui.radio_value(&mut s.along.order, o, label);
+                    }
+                    ui.add_space(4.0);
+                    ui.checkbox(&mut s.along.mirror, "Outside to middle");
+                    ui.checkbox(&mut s.along.reverse, "The other way round");
+                    ui.add_enabled_ui(matches!(s.along.order, Order::LeftToRight | Order::TopToBottom), |ui| {
+                        ui.checkbox(&mut s.along.by_distance, "Mind the gaps between lights").on_hover_text("Lights further apart differ more, instead of equal steps");
+                    });
+                    if leds {
+                        ui.checkbox(&mut s.along.each_led, "Every LED by itself");
+                    }
+                });
+            });
+            // Another order keeps the values.
+            changed |= before != s.along && !fresh;
+            if fresh {
+                s.stops = self.stops_from_now(s.what, s.along);
+            }
+            // The widest range any of the lights has; the others go as far as they can.
+            let ends = can.iter().filter_map(|c| c.get(s.what)).map(|c| (view::within(c, f64::MIN), view::within(c, f64::MAX)))
+                .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))).unwrap_or((0.0, 1.0));
+            let unit = match s.what { "pan" | "tilt" | "zoom" => "°", "color_temperature" => " K", _ => "" };
+            panel(FRAME).show(ui, |ui| {
+                ui.set_width(430.0);
+                ui.set_height(h);
+                ui.vertical(|ui| {
+                    ui.label("Values");
+                    let last = s.stops.len().saturating_sub(1);
+                    let mut gone = None;
+                    for i in 0..s.stops.len() {
+                        let name = if i == 0 { "First".to_string() } else if i == last { "Last".into() } else if last == 2 { "Between".into() } else { format!("Between {i}") };
+                        ui.horizontal(|ui| {
+                            ui.scope(|ui| {
+                                ui.set_width(74.0);
+                                ui.label(&name);
+                            });
+                            let v = &mut s.stops[i].1;
+                            if s.what == "color" {
+                                let c = color(v);
+                                let mut c = [c.r(), c.g(), c.b()];
+                                ui.spacing_mut().interact_size.x = 60.0;
+                                let r = ui.color_edit_button_srgb(&mut c);
+                                r.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{name} colour")));
+                                if r.changed() {
+                                    *v = text(Color32::from_rgb(c[0], c[1], c[2]));
+                                    changed = true;
+                                }
+                            } else {
+                                let mut n = v.as_f64().unwrap_or(0.0);
+                                ui.spacing_mut().slider_width = 150.0;
+                                let r = ui.add(Slider::new(&mut n, ends.0..=ends.1).suffix(unit).max_decimals(if ends.1 > 1.0 { 0 } else { 2 }));
+                                r.widget_info(|| WidgetInfo::slider(true, n, format!("{name} value")));
+                                if r.changed() {
+                                    *v = json!(n);
+                                    changed = true;
+                                }
+                            }
+                            if i > 0 && i < last {
+                                let mut at = s.stops[i].0 * 100.0;
+                                let (lo, hi) = (s.stops[i - 1].0 * 100.0, s.stops[i + 1].0 * 100.0);
+                                if ui.add(DragValue::new(&mut at).range(lo..=hi).suffix(" %").max_decimals(0)).on_hover_text("How far along the lights").changed() {
+                                    s.stops[i].0 = at / 100.0;
+                                    changed = true;
+                                }
+                                if ui.small_button("Remove").clicked() {
+                                    gone = Some(i);
+                                }
+                            }
+                        });
+                    }
+                    if let Some(i) = gone {
+                        s.stops.remove(i);
+                        changed = true;
+                    }
+                    ui.horizontal(|ui| {
+                        if s.stops.len() < 8 && ui.button("Add a value between").clicked() {
+                            let (a, b) = (&s.stops[last - 1], &s.stops[last]);
+                            // It starts where the light is already, so nothing jumps.
+                            let v = match (a.1.as_f64(), b.1.as_f64()) {
+                                (Some(a), Some(b)) => json!((a + b) / 2.0),
+                                _ => text(mix(color(&a.1), color(&b.1), 0.5)),
+                            };
+                            s.stops.insert(last, ((a.0 + b.0) / 2.0, v));
+                        }
+                        if ui.button("Swap").on_hover_text("Turn the values round").clicked() {
+                            s.stops.reverse();
+                            s.stops.iter_mut().for_each(|x| x.0 = 1.0 - x.0);
+                            changed = true;
+                        }
+                    });
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("The lights follow as you change something. Save the result as a preset or cue.").color(DIM));
+                });
+            });
+        }));
+        s.lights = self.selected.clone();
+        if changed {
+            self.run(Command::Spread {
+                fixtures: self.selected.iter().map(|l| l.to_string()).collect(), what: s.what.into(),
+                values: s.stops.iter().map(|x| x.1.clone()).collect(), at: Some(s.stops.iter().map(|x| x.0).collect()), along: s.along,
+            });
+        }
+        self.spread = Some(s);
+    }
+
+    /// Swatches below the colour picker.
+    pub fn favorites(&mut self, ui: &mut Ui, now: &Props) {
+        let show = self.show.clone();
+        let (mut use_it, mut gone) = (None, None);
+        ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
+        ui.horizontal_wrapped(|ui| {
+            for (i, f) in show.favorites.iter().enumerate() {
+                let c = view::color_of(f).map_or(Color32::WHITE, |c| hex(&c));
+                let (r, k) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
+                k.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Favourite {}", i + 1)));
+                ui.painter().rect(r, 4, c, Stroke::new(if k.hovered() { 2.0 } else { 1.0 }, if k.hovered() { Color32::WHITE } else { DIM }), StrokeKind::Inside);
+                if k.clicked() {
+                    use_it = Some(f.clone());
+                }
+                k.context_menu(|ui| {
+                    if ui.button("Remove").clicked() {
+                        gone = Some(i);
+                    }
+                });
+            }
+            let k = ui.add(egui::Button::new("+").min_size(Vec2::splat(18.0)).small()).on_hover_text("Keep this colour as a favourite");
+            k.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Add favourite"));
+            if k.clicked() {
+                // With everything that goes into it, also what is not used, so
+                // that it looks the same whatever was set before.
+                let mut new: Props = view::EMITTERS.iter().map(|e| (e.1.clone(), Value::Num(0.0))).collect();
+                new.extend([(Prop::GreenSaturation, Value::Num(0.0)), (Prop::XfadeToColor, Value::Num(1.0))]);
+                let keep: Vec<Prop> = new.keys().cloned().chain([Prop::ColorTemperature]).collect();
+                new.extend(now.iter().filter(|(p, _)| keep.contains(p)).map(|(p, v)| (p.clone(), v.clone())));
+                let c = view::color_of(now).and_then(|c| view::rgb(&c)).unwrap_or([1.0; 3]);
+                new.insert(Prop::Color, Value::Rgb(c));
+                let r = self.live.edit("Add favourite colour", |s| {
+                    if s.favorites.contains(&new) {
+                        return Err("this colour is a favourite already".into());
+                    }
+                    s.favorites.push(new);
+                    Ok(())
+                });
+                self.edited(r, "");
+            }
+        });
+        if let Some(i) = gone {
+            let r = self.live.edit("Remove favourite colour", |s| {
+                if i < s.favorites.len() {
+                    s.favorites.remove(i);
+                }
+                Ok(())
+            });
+            self.edited(r, "");
+        }
+        if let Some(all) = use_it {
+            self.run(Command::Paste { fixtures: self.selected.iter().copied().collect(), look: FixtureLook { all, beams: Default::default() }, beams: 1 });
+        }
+    }
+
+    /// The nearest light in a direction becomes the selected one, or joins.
+    pub fn step_selection(&mut self, x: f64, y: f64, join: bool) {
+        let at = |f: &Fixture| f.placement.as_ref().map(|p| (p.x, p.y));
+        let on: Vec<(f64, f64)> = self.show.fixtures.iter().filter(|f| self.selected.contains(&f.id)).filter_map(at).collect();
+        // The outermost of the selected ones is where it goes on from.
+        let Some(from) = on.into_iter().max_by(|a, b| (a.0 * x + a.1 * y).total_cmp(&(b.0 * x + b.1 * y))) else { return };
+        let next = page::nearest(from, self.show.fixtures.iter().filter(|f| !self.selected.contains(&f.id)).filter_map(|f| Some((f.id, at(f)?))), (x, y));
+        if let Some(id) = next {
+            if !join {
+                self.selected.clear();
+            }
+            self.selected.insert(id);
+            self.live.select(self.selected.iter().copied().collect());
+        }
+    }
+}

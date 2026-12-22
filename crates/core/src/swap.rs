@@ -262,7 +262,7 @@ fn paint_over(props: &mut Props, from: Paint, to: Paint) {
 }
 
 /// What a light cannot do of a value, in words, unless it asks for nothing.
-fn missing(profile: &Profile, mode: &Mode, prop: &Prop, value: &Value) -> Option<&'static str> {
+pub(crate) fn missing(profile: &Profile, mode: &Mode, prop: &Prop, value: &Value) -> Option<&'static str> {
     let has = |f: &dyn Fn(&Function) -> bool| mode.channels.iter().any(|c| f(&c.function));
     let number = value.num().unwrap_or(0.0);
     let state = |f: Function| match value {

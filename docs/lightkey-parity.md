@@ -10,19 +10,26 @@ real show first.
 - [x] Keyboard shortcuts for cues, also while held
 - [x] Coming back after a restart: which cues, sliders and master were on; cues that go on at
   the start
-- [ ] Groups of cues in a list; cues that go on when the show closes
-- [ ] Operating the Live page with arrow keys; importing Lightkey's own keyboard shortcuts (no
-  project at hand has any)
-- [ ] Locking the window against slips
-- [ ] Live page and preview in windows of their own, full screen
+- [x] Groups of cues in a list, also inside each other
+- [x] Cues that are lit for half a second when the show closes
+- [x] Operating buttons, faders and the list of the Live page with the keyboard
+- [ ] Moving the sliders of cues and typing exact values with the keyboard
+- [x] Locking with a password, also down to the Live page only; buttons that need unlocking
+- [ ] Unlocking with Touch ID or Apple Watch
+- [x] Full screen
+- [ ] Live page and preview in windows of their own
+- [ ] Importing Lightkey's own keyboard shortcuts (no project at hand has any)
 
 ## Making looks
 
-- [ ] Fanning: spreading a value over the selected lights
-- [ ] Copying values and effects from one light to others
-- [ ] Favourite colours
+- [x] Fanning: spreading a value over the selected lights or their LEDs (the result is kept, not
+  the spread itself, so opening it again starts from the outer lights)
+- [x] Copying values from one light to others, also to other types
+- [ ] Copying effects from one light to others
+- [x] Favourite colours, imported too
 - [ ] Setting single LEDs of a light by hand
-- [ ] Groups of lights; selecting all of one type or in one area
+- [x] Groups of lights, imported too; selecting all of one type, in one area or with arrow keys
+- [ ] Selecting lights by typing their name
 - [ ] Default values per light
 - [ ] Movement speed, frost pulses and all shutter pulses by hand
 - [ ] Gobo bouncing, and 11 of the 14 built-in movement paths

@@ -185,8 +185,19 @@ Presets store `colorTemperature` in Kelvin, `greenSaturation` and `xfadeToColor`
 colour). No project at hand has a light with such a channel; `LXColorTemperatureCapability` and
 the like are assumed names.
 
+## Groups and favourite colours
+
+`LXStage.groups` lists `LXCanvasItemGroup`s, whose `members` are the stage items. They have no
+names; the import makes them from the names of the lights.
+
+The top-level `colorFavorites` lists dictionaries with `componentColor` (packed like other
+colours), `warmWhite`, `coolWhite`, `amber`, `lime`, `ultraviolet`, `colorTemperature` (0 when
+unused), `greenSaturation` and `xfadeToColor`.
+
 ## Cues at the start
 
-`activateAtStartup` and `activateAtShutdown` on `LXCue` are flags. `keyBindingsCategory` has the
+`activateAtStartup`, `activateAtShutdown` and `requiresUnlockedApp` on `LXCue` are flags. In a
+cuelist, an entry of `childNodes` without a `cue` is taken for a group with a `name`; no project at
+hand has one. `keyBindingsCategory` has the
 same shape as the MIDI bindings; the projects at hand have none in it, so how a key is stored
 is unknown.

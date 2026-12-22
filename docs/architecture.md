@@ -108,6 +108,16 @@ thread, so a slow window does not disturb the output.
 - **A crossfade by hand is an ordinary crossfade whose progress comes from the slider** instead
   of the clock. Any other action on one of the two cues takes over from where it stands.
   Hardware faders must first come to an end of their travel, so the lights never jump.
+- **A spread is a tool, not a thing.** It sets ordinary values by hand and is not stored. Places
+  along the lights count, not lights: those above each other get the same value. Lights that
+  cannot do it take no place. The window and AI use the same command.
+- **Values set for a whole light replace those of its single LEDs**, so what was set last shows.
+- **Groups in a cuelist are only names around neighbours.** `Page.cuelist` stays the one order
+  that everything plays by; `Page.groups` lists which cues stand together.
+- **The end of a show has its own engine** with nothing on but the cues meant for it. After half
+  a second it goes to blackout instead of zeros, so moving heads keep their place. Outputs are
+  locked before the engine, always in this order.
+- **The lock sits in `Live`**, below the window, MIDI, OSC and AI, so none of them gets around it.
 - **What was on is written down once a second** if it changed, per show file, in `last.json`
   beside the light library. It is offered when the show is opened again and never comes back
   unasked, unless the user chose "Always". It is not part of the show.

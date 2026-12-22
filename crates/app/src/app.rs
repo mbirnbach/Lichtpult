@@ -1,6 +1,7 @@
 use crate::{menu::{self, Action}, stage, theme::*};
 use eframe::egui::{self, ecolor::Hsva, *, Modifiers};
 use lichtwerk_core::*;
+use lichtwerk_core::list::Row;
 use lichtwerk_core::midi::{Action as Job, How};
 use lichtwerk_core::modify::MODIFIERS;
 use lichtwerk_live::{mcp, midi::Midi, osc, view, Command, Live};
@@ -15,15 +16,19 @@ use std::{
 use uuid::Uuid;
 
 mod edit;
+mod guard;
 mod keys;
 mod last;
 mod midi;
 mod more;
 mod scenery;
+mod page;
 mod patch;
 mod preset;
+mod several;
 
 pub use patch::STEP;
+pub use several::Ask;
 
 #[derive(PartialEq, Clone, Copy)]
 enum Tab { Design, Live, Patch, Preset }
@@ -67,6 +72,15 @@ pub struct App {
     /// Keys held down and what they switched on.
     keys_down: Vec<(Key, Job)>,
     last: last::Last,
+    /// Values of a light, and how many LEDs it has.
+    copied: Option<(FixtureLook, u16)>,
+    spread: Option<several::Spread>,
+    lock: guard::Lock,
+    /// What the keys act on in the Live page, and did that just change?
+    spot: Option<page::Spot>,
+    spot_moved: bool,
+    /// Groups of cues that show only their name.
+    closed: BTreeSet<Uuid>,
     midi: Arc<lichtwerk_live::midi::Midi>,
     midi_open: bool,
     icon: TextureHandle,
@@ -133,7 +147,7 @@ impl App {
             icon: ctx.load_texture("icon", pixels, smooth),
             file: None, saved: show.clone(), editor: Default::default(), patch: Default::default(), more: Default::default(), studio: Default::default(), step_from_hand: false, aimed: None, asking: None, quitting: false, naming: None, menu: if remote { menu::Bar::install() } else { None },
             live, engine: Some(engine), show: show.clone(), colors: BTreeMap::new(), warnings: vec![], tab: Tab::Live,
-            selected: BTreeSet::new(), drag: None, flashing: None, keys_down: vec![], last: Default::default(), midi, midi_open: false, learning: None, picked: Hsva::new(0.0, 0.0, 1.0, 1.0),
+            selected: BTreeSet::new(), drag: None, flashing: None, keys_down: vec![], last: Default::default(), copied: None, spread: None, lock: Default::default(), spot: None, spot_moved: false, closed: BTreeSet::new(), midi, midi_open: false, learning: None, picked: Hsva::new(0.0, 0.0, 1.0, 1.0),
             palette_open: true, settings_open: false, notes_open: false, message: None, protocol: Protocol::ArtNet,
             address: String::new(), ports: vec![], port: String::new(), ai_allowed, remote: services,
         };
@@ -193,6 +207,11 @@ impl App {
 
     /// Runs `next`, asking first if work would be lost.
     fn leave(&mut self, ctx: &Context, next: Next) {
+        // The first show can be opened by anyone, or a locked app would be of no use.
+        let playing = !self.show.fixtures.is_empty() || !self.show.pages.is_empty();
+        if !matches!(next, Next::Quit) && playing && self.refuse() {
+            return;
+        }
         self.flush();
         if self.unsaved() {
             self.asking = Some(next);
@@ -249,7 +268,20 @@ impl App {
     }
 
     fn act(&mut self, ctx: &Context, a: Action) {
+        use Action::*;
+        let edits = matches!(a, Undo | Redo | EditPage | NewCue | NewPage | Duplicate | Delete | SavePreset | Patch | Group | Ungroup | Midi | Always | MoreLights | RemoveLock)
+            && !(a == RemoveLock && self.is_locked());
+        let design = matches!(a, Design | Clear | Copy | Paste | Palette | SelectAll | SameType);
+        if (edits || design && self.live_only()) && self.refuse() {
+            return;
+        }
         match a {
+            Action::Lock => self.toggle_lock(),
+            Action::RemoveLock => self.remove_lock(),
+            Action::FullScreen => {
+                let on = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!on));
+            }
             Action::MoreLights => self.more_lights(),
             Action::NewShow => self.leave(ctx, Next::New),
             Action::Open => self.leave(ctx, Next::Pick),
@@ -308,6 +340,11 @@ impl App {
             }
             Action::Palette => self.palette_open = !self.palette_open,
             Action::Connections => self.connect_window(),
+            Action::Copy => self.copy_values(),
+            Action::Paste => self.paste_values(),
+            Action::Group => self.group_selected(),
+            Action::Ungroup => self.ungroup_selected(),
+            Action::SameType => self.select_same_type(),
             Action::Always => self.toggle_always(),
             Action::Midi => self.midi_open = !self.midi_open,
             Action::Blackout => {
@@ -330,11 +367,15 @@ impl App {
     }
 
     fn connect_window(&mut self) {
+        if self.refuse() {
+            return;
+        }
         self.settings_open = !self.settings_open;
         self.ports = lichtwerk_output::serial_ports();
     }
 
     fn dialogs(&mut self, ctx: &Context) {
+        self.lock_window(ctx);
         self.more_window(ctx);
         if let Some(mut name) = self.naming.take() {
             let mut keep = true;
@@ -442,8 +483,14 @@ impl App {
                 ui.label(RichText::new(text).small().color(c));
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.toggle_value(&mut self.palette_open, "Palette");
-                if ui.button("Connections").clicked() {
+                let (locked, live_only) = (self.is_locked(), self.live_only());
+                if ui.selectable_label(locked, if locked { "Unlock" } else { "Lock" }).on_hover_text("Play the show without changing it by accident").clicked() {
+                    self.toggle_lock();
+                }
+                if !live_only {
+                    ui.toggle_value(&mut self.palette_open, "Palette");
+                }
+                if ui.add_enabled(!locked, egui::Button::new("Connections")).clicked() {
                     self.connect_window();
                 }
                 if !self.warnings.is_empty() {
@@ -468,10 +515,10 @@ impl App {
                 if r.changed() {
                     self.run(Command::Blind { on: blind, keep: true });
                 }
-                if ui.add_enabled(manual > 0, egui::Button::new("Clear")).on_hover_text("Give the lights back to the cues").clicked() {
+                if ui.add_enabled(manual > 0 && !live_only, egui::Button::new("Clear")).on_hover_text("Give the lights back to the cues").clicked() {
                     self.run(Command::ClearFixtures { fixtures: vec![] });
                 }
-                if ui.add_enabled(manual > 0, egui::Button::new("Save as preset")).clicked() {
+                if ui.add_enabled(manual > 0 && !locked, egui::Button::new("Save as preset")).clicked() {
                     self.naming = Some(String::new());
                 }
                 let text = match (&self.message, manual) {
@@ -569,12 +616,19 @@ impl App {
                 } else {
                     self.cue_key(ui, r, cue, active.contains(&b.cue));
                 }
+                if self.spot == Some(page::Spot::Cue(b.cue)) {
+                    self.mark_spot(ui, r);
+                }
             }
             if !page.cuelist.is_empty() {
                 let left = area.right() + if area.width() > 0.0 { 14.0 } else { 0.0 };
                 let mut list = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(pos2(left, origin.y + 3.0), vec2(420.0, 9999.0))));
                 self.cuelist(&mut list, page, &active);
-                area = area.union(list.min_rect());
+                let whole = list.min_rect();
+                area = area.union(whole.expand(4.0));
+                if self.spot == Some(page::Spot::List) {
+                    self.mark_spot(ui, whole);
+                }
             }
             self.drop_preset(ui, origin, whole.union(area), &places, None);
             ui.allocate_rect(area, Sense::hover());
@@ -707,8 +761,21 @@ impl App {
             self.run(Command::Crossfade { level, back: ui.input(|i| i.modifiers.shift), pick_up: false });
         }
         let show = self.show.clone();
-        for cue in page.cuelist.iter().filter_map(|c| show.cues.get(c)) {
-            let (r, _) = ui.allocate_exact_size(vec2(410.0, 28.0), Sense::hover());
+        let closed = self.closed.clone();
+        for row in page.rows(|g| closed.contains(&g)) {
+            let (whole, _) = ui.allocate_exact_size(vec2(410.0, 28.0), Sense::hover());
+            let (cue, depth) = match row {
+                Row::Group { group, depth } => {
+                    let on = group.cues.iter().find(|c| active.contains(c)).and_then(|c| show.cues.get(c)).map(|c| c.name.as_str());
+                    if self.group_row(ui, whole.with_min_x(whole.left() + depth as f32 * 14.0), group, on).clicked() {
+                        self.open_or_close(group.id);
+                    }
+                    continue;
+                }
+                Row::Cue { cue, depth } => (cue, depth),
+            };
+            let Some(cue) = show.cues.get(&cue) else { continue };
+            let r = whole.with_min_x(whole.left() + depth as f32 * 14.0);
             let on = active.contains(&cue.id);
             let k = key(ui, r, &cue.name, &self.colors[&cue.id], on);
             if let Some((held, all)) = state.filter(|s| s.cue == cue.id).and_then(|s| s.hold) {
@@ -733,6 +800,9 @@ impl App {
             ui.centered_and_justified(|ui| ui.label(RichText::new("Select lights in the preview to change them.").color(DIM)));
             return;
         };
+        if self.spread.is_some() {
+            return self.spread_panel(ui);
+        }
         // Offer what the first light can do; the rest take what they have.
         let can = view::controls(&show, first);
         let has = |k: &str| can.get(k).is_some();
@@ -787,6 +857,7 @@ impl App {
                             }
                         });
                     }
+                    self.favorites(ui, &now);
                 });
             }
             if has("color_spin") {
@@ -909,7 +980,7 @@ impl App {
 
     fn edit_bar(&mut self, ui: &mut Ui) {
         if !self.editor.on {
-            if ui.button("Edit page").on_hover_text("Arrange buttons and change cues").clicked() {
+            if ui.add_enabled(!self.is_locked(), egui::Button::new("Edit page")).on_hover_text("Arrange buttons and change cues").clicked() {
                 self.set_editing(true);
             }
             return;
@@ -1164,7 +1235,7 @@ impl App {
                 self.act(ctx, a);
             }
         }
-        if ctx.text_edit_focused() || self.more.open || self.describing() || self.learning.is_some() || self.asking.is_some() || self.naming.is_some() {
+        if ctx.text_edit_focused() || self.more.open || self.describing() || self.learning.is_some() || self.asking.is_some() || self.naming.is_some() || self.asks_password() {
             return;
         }
         // Keys of the show come before our own.
@@ -1178,6 +1249,31 @@ impl App {
         }
         if pressed(Key::B) {
             self.act(ctx, Action::Blackout);
+        }
+        if ctx.input(|i| i.key_pressed(Key::F11)) && !used.iter().any(|u| u == "F11") {
+            self.act(ctx, Action::FullScreen);
+        }
+        if self.tab == Tab::Live && !self.editor.on {
+            self.page_keys(ctx, &used);
+        }
+        if self.tab == Tab::Design && !self.selected.is_empty() {
+            for (k, x, y) in [(Key::ArrowLeft, -1.0, 0.0), (Key::ArrowRight, 1.0, 0.0), (Key::ArrowUp, 0.0, 1.0), (Key::ArrowDown, 0.0, -1.0)] {
+                if ctx.input(|i| i.key_pressed(k) && !i.modifiers.command && !i.modifiers.alt) {
+                    self.step_selection(x, y, ctx.input(|i| i.modifiers.shift));
+                }
+            }
+        }
+        // The system turns Cmd+C and Cmd+V into these.
+        if !self.editor.on {
+            let (copy, paste) = ctx.input(|i| (i.events.contains(&Event::Copy), i.events.iter().any(|e| matches!(e, Event::Paste(_)))));
+            if copy && !self.selected.is_empty() {
+                self.copy_values();
+                // An empty clipboard would swallow the paste.
+                ctx.copy_text("Lichtwerk light".into());
+            }
+            if paste && self.copied.is_some() {
+                self.paste_values();
+            }
         }
         if self.tab == Tab::Patch && !self.selected.is_empty() {
             if pressed(Key::Delete) || pressed(Key::Backspace) {
@@ -1214,8 +1310,8 @@ impl App {
             // Escape also ends typing, which must not be lost.
             self.flush();
             self.selected.clear();
-            self.patch.picked = None;
-            (self.editor.frame, self.editor.cues) = (None, BTreeSet::new());
+            (self.patch.picked, self.spot) = (None, None);
+            (self.editor.frame, self.editor.group, self.editor.cues) = (None, None, BTreeSet::new());
         }
     }
 
@@ -1257,7 +1353,7 @@ impl App {
         let manual = lamps.iter().filter(|l| l.manual).count();
         Panel::top("toolbar").exact_size(46.0).frame(egui::Frame::NONE.fill(BAR).inner_margin(Margin::symmetric(12, 0)))
             .show(ui, |ui| self.toolbar(ui, manual));
-        if self.palette_open {
+        if self.palette_open && !self.live_only() {
             Panel::right("palette").default_size(240.0).frame(egui::Frame::NONE.fill(PANEL).inner_margin(10))
                 .show(ui, |ui| self.palette(ui));
         }
@@ -1266,9 +1362,11 @@ impl App {
                 Panel::left("master").exact_size(76.0).show_separator_line(false).frame(egui::Frame::NONE.inner_margin(Margin { right: 10, ..Margin::ZERO }))
                     .show(ui, |ui| self.master(ui));
                 ui.horizontal(|ui| {
-                    ui.selectable_value(&mut self.tab, Tab::Design, "Design");
+                    if !self.live_only() {
+                        ui.selectable_value(&mut self.tab, Tab::Design, "Design");
+                    }
                     ui.selectable_value(&mut self.tab, Tab::Live, "Live");
-                    if ui.selectable_label(self.tab == Tab::Patch, "Patch").on_hover_text("Add lights, set addresses, place them").clicked() {
+                    if !self.is_locked() && ui.selectable_label(self.tab == Tab::Patch, "Patch").on_hover_text("Add lights, set addresses, place them").clicked() {
                         self.act(&ctx, Action::Patch);
                     }
                     if let Some(t) = self.studio_title() {
@@ -1292,11 +1390,7 @@ impl App {
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.edit_bar(ui));
                     } else {
-                        ui.label(RichText::new(match self.selected.len() {
-                            0 => "No lights selected".to_string(),
-                            1 => "1 light selected".to_string(),
-                            n => format!("{n} lights selected"),
-                        }).color(DIM));
+                        self.selection_bar(ui);
                     }
                 });
                 if self.tab == Tab::Live && self.editor.on && !self.show.pages.is_empty() {
@@ -1328,15 +1422,17 @@ impl App {
                 });
             });
         }
+        let mut asked = None;
         CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
             let area = ui.max_rect();
             let things = self.scenery();
             let mut picked = self.patch.picked;
-            let done = stage::show(ui, &lamps, &things, &mut selected, &mut picked, &mut self.drag, self.tab == Tab::Patch);
+            let done = stage::show(ui, &lamps, &things, &self.show.groups, &mut selected, &mut picked, &mut self.drag, self.tab == Tab::Patch);
             if picked != self.patch.picked || selected != before {
                 self.flush();
                 self.patch.picked = picked;
             }
+            asked = done.ask;
             if !done.moved.is_empty() {
                 self.move_lights(&done.moved);
             }
@@ -1357,6 +1453,10 @@ impl App {
                 self.start_view(ui, area);
             }
         });
+        if self.live_only() {
+            selected.clear();
+            asked = None;
+        }
         // Picking lights means the user wants to change them.
         if selected != before && !selected.is_empty() && !matches!(self.tab, Tab::Patch | Tab::Preset) {
             self.tab = Tab::Design;
@@ -1364,6 +1464,9 @@ impl App {
         self.selected = selected;
         if self.selected != before {
             self.live.select(self.selected.iter().copied().collect());
+        }
+        if let Some(a) = asked {
+            self.ask(a);
         }
         self.connections(&ctx);
         self.midi_window(&ctx);

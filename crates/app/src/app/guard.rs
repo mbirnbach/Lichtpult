@@ -1,0 +1,228 @@
+//! Locking the window against slips and curious hands. This is no safe: who
+//! can delete the file on the disk can also take the lock away.
+
+use super::*;
+use lichtwerk_live::Guard;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+const ROUNDS: u32 = if cfg!(debug_assertions) { 1_000 } else { 200_000 };
+
+/// As kept on the disk.
+#[derive(Clone, Serialize, Deserialize)]
+struct Kept {
+    salt: String,
+    rounds: u32,
+    hash: String,
+    #[serde(default)]
+    hint: String,
+    /// Only the Live page can be used.
+    #[serde(default)]
+    live_only: bool,
+}
+
+/// PBKDF2 with HMAC-SHA-256, one block, as hexadecimal digits.
+fn hash(password: &str, salt: &str, rounds: u32) -> String {
+    let mut key = [0u8; 64];
+    let p = password.as_bytes();
+    if p.len() > 64 { key[..32].copy_from_slice(&Sha256::digest(p)) } else { key[..p.len()].copy_from_slice(p) }
+    let start = |pad: u8| Sha256::new_with_prefix(key.map(|b| b ^ pad));
+    let (inner, outer) = (start(0x36), start(0x5c));
+    let mac = |m: &[u8]| -> [u8; 32] { outer.clone().chain_update(inner.clone().chain_update(m).finalize()).finalize().into() };
+    let mut u = mac(&[salt.as_bytes(), &[0, 0, 0, 1]].concat());
+    let mut out = u;
+    for _ in 1..rounds {
+        u = mac(&u);
+        out.iter_mut().zip(u).for_each(|(o, u)| *o ^= u);
+    }
+    out.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind { Set, Unlock, Remove }
+
+struct Dialog {
+    kind: Kind,
+    password: String,
+    again: String,
+    hint: String,
+    live_only: bool,
+    wrong: u32,
+    problem: String,
+}
+
+#[derive(Default)]
+pub struct Lock {
+    /// None forgets the password when the app closes.
+    file: Option<PathBuf>,
+    kept: Option<Kept>,
+    dialog: Option<Dialog>,
+}
+
+impl App {
+    /// With a password set, the app starts locked.
+    pub fn guarded_by(&mut self, file: Option<PathBuf>) {
+        self.lock.kept = file.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice(&b).ok());
+        self.lock.file = file;
+        if self.lock.kept.is_some() {
+            self.lock_now();
+        }
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.live.guard() != Guard::Open
+    }
+
+    pub fn live_only(&self) -> bool {
+        self.live.guard() == Guard::LiveOnly
+    }
+
+    pub fn asks_password(&self) -> bool {
+        self.lock.dialog.is_some()
+    }
+
+    /// Says so if something cannot be done now.
+    pub fn refuse(&mut self) -> bool {
+        if self.is_locked() {
+            self.tell("Locked. Click Unlock first.".into(), true);
+        }
+        self.is_locked()
+    }
+
+    fn lock_now(&mut self) {
+        // What is being typed still counts.
+        self.set_editing(false);
+        self.close_studio();
+        (self.settings_open, self.midi_open, self.more.open, self.learning, self.spread, self.naming) = (false, false, false, None, None, None);
+        self.midi.learn(false);
+        let live_only = self.lock.kept.as_ref().is_some_and(|k| k.live_only);
+        self.live.set_guard(if live_only { Guard::LiveOnly } else { Guard::NoEdits });
+        if live_only || self.tab == Tab::Patch {
+            self.tab = Tab::Live;
+        }
+        self.selected.clear();
+        self.live.select(vec![]);
+    }
+
+    fn keep_lock(&mut self, kept: Option<Kept>) {
+        let done = match (&self.lock.file, &kept) {
+            (None, _) => Ok(()),
+            (Some(f), Some(k)) => f.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(f, serde_json::to_vec(k).unwrap_or_default())),
+            (Some(f), None) if f.exists() => std::fs::remove_file(f),
+            _ => Ok(()),
+        };
+        self.lock.kept = kept;
+        if let Err(e) = done {
+            self.tell(format!("The password holds only until the app closes: {e}"), true);
+        }
+    }
+
+    pub fn toggle_lock(&mut self) {
+        let kind = if self.is_locked() { Kind::Unlock } else { Kind::Set };
+        match (&self.lock.kept, kind) {
+            (Some(_), Kind::Set) => self.lock_now(),
+            (Some(k), _) if k.hash == hash("", &k.salt, k.rounds) => {
+                // Without a password it only guards against slips.
+                self.keep_lock(None);
+                self.live.set_guard(Guard::Open);
+            }
+            _ => self.open_lock(kind),
+        }
+    }
+
+    pub fn remove_lock(&mut self) {
+        match (&self.lock.kept, self.is_locked()) {
+            (None, _) => self.tell("There is no password to remove".into(), false),
+            (Some(_), true) => self.open_lock(Kind::Remove),
+            (Some(_), false) => {
+                self.keep_lock(None);
+                self.tell("Password removed".into(), false);
+            }
+        }
+    }
+
+    fn open_lock(&mut self, kind: Kind) {
+        self.lock.dialog = Some(Dialog { kind, password: String::new(), again: String::new(), hint: String::new(), live_only: false, wrong: 0, problem: String::new() });
+    }
+
+    pub fn lock_window(&mut self, ctx: &Context) {
+        let Some(mut d) = self.lock.dialog.take() else { return };
+        let (mut go, mut cancel) = (false, false);
+        let r = Modal::new(Id::unique("lock")).show(ctx, |ui| {
+            ui.set_width(330.0);
+            let secret = |ui: &mut Ui, label: &str, text: &mut String| {
+                let r = ui.add(TextEdit::singleline(text).password(true).hint_text(label).desired_width(f32::INFINITY));
+                r.widget_info(|| WidgetInfo::labeled(Role::PasswordInput, true, label));
+                r
+            };
+            let enter = |ui: &Ui, r: &Response| r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if d.kind == Kind::Set {
+                ui.strong("Lock Lichtwerk");
+                ui.label(RichText::new("Cues can still be played, but nobody can change the show until it is unlocked.").color(DIM));
+                secret(ui, "Password (can be left empty)", &mut d.password);
+                let again = secret(ui, "The same password again", &mut d.again);
+                go |= enter(ui, &again);
+                edit::field(ui, "Hint, in case you forget it", &mut d.hint);
+                ui.checkbox(&mut d.live_only, "Allow only the Live page").on_hover_text("Also locks the Design tab and the palette, so only the buttons you made can be used");
+            } else {
+                ui.strong(if d.kind == Kind::Unlock { "Unlock Lichtwerk" } else { "Remove the password" });
+                let r = secret(ui, "Password", &mut d.password);
+                go |= enter(ui, &r);
+                if !go && d.password.is_empty() {
+                    r.request_focus();
+                }
+                let hint = self.lock.kept.as_ref().map_or("", |k| k.hint.as_str());
+                if d.wrong >= 3 && !hint.is_empty() {
+                    ui.label(format!("Hint: {hint}"));
+                }
+            }
+            if !d.problem.is_empty() {
+                ui.label(RichText::new(&d.problem).color(ALERT));
+            }
+            ui.horizontal(|ui| {
+                go |= ui.button(match d.kind { Kind::Set => "Lock now", Kind::Unlock => "Unlock now", Kind::Remove => "Remove" }).clicked();
+                cancel = ui.button("Cancel").clicked();
+            });
+        });
+        if go && self.answer(&mut d) || cancel || r.should_close() {
+            return;
+        }
+        self.lock.dialog = Some(d);
+    }
+
+    /// Is the dialog done?
+    fn answer(&mut self, d: &mut Dialog) -> bool {
+        if d.kind == Kind::Set {
+            if d.password != d.again {
+                d.problem = "The two passwords are not the same.".into();
+                return false;
+            }
+            let salt = Uuid::new_v4().to_string();
+            let hash = hash(&d.password, &salt, ROUNDS);
+            self.keep_lock(Some(Kept { salt, rounds: ROUNDS, hash, hint: d.hint.trim().into(), live_only: d.live_only }));
+            self.lock_now();
+            return true;
+        }
+        let right = self.lock.kept.as_ref().is_none_or(|k| hash(&d.password, &k.salt, k.rounds) == k.hash);
+        if !right {
+            d.wrong += 1;
+            d.password.clear();
+            d.problem = "That is not the password.".into();
+            return false;
+        }
+        self.live.set_guard(Guard::Open);
+        if d.kind == Kind::Remove {
+            self.keep_lock(None);
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn known_hashes() {
+    // The published test values for this method.
+    assert_eq!(hash("password", "salt", 1), "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b");
+    assert_eq!(hash("password", "salt", 2), "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43");
+    assert_ne!(hash(&"x".repeat(65), "salt", 1), hash(&"x".repeat(64), "salt", 1));
+}
