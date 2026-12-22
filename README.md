@@ -35,6 +35,10 @@ audience, text labels or your own picture behind the lights. Drag things where t
 the white dots to resize and turn them; a right-click on the plan adds something right there. AI
 assistants see the same stage: which truss a light hangs on, and what is next to it.
 
+**With a stage plan:** programs like Vectorworks, Capture, grandMA3 or Depence export MVR files. Open one
+or drop it on the window, and the lights hang where they were planned, with their types, addresses
+and heights, along with trusses, screens and stage parts. It opens as a new show.
+
 **With a Lightkey project:** open a `.lightkeyproj` file or drop it on the window.
 
 Click cues in the Live view, or select lights in the preview to set them by hand. "Save as preset" keeps what you set;
@@ -122,8 +126,8 @@ target/debug/lichtwerk serve show.lightkeyproj --artnet 10.0.0.5     # no window
 | Movement, colour, dimmer and pattern effects down to single LEDs, gobo and prism rotation, endless pan/tilt, split wheel colours | The other 11 of Lightkey's built-in movement paths |
 | Art-Net, sACN, Enttec DMX USB Pro and compatibles | Open DMX USB, RDM, Hue |
 | Desktop app: preview, live pages, palette, manual control, saving presets and shows, drawing effect curves, movement paths and fades, editing effects, sequences, cues, cuelists and pages, undo | Gobo shake and wheel spin |
-| Stage plan: trusses, risers, instruments, people, labels, pictures, imported from Lightkey too | JPEG 2000 pictures and the original colours of Lightkey drawings |
-| Patching: light types from GDTF files and the Open Fixture Library, generic and hand-made ones, addresses, places on the stage | Positions from MVR files, effect channels of imported types, gobo and colour wheels and matrices in hand-made types |
+| Stage plan: trusses, risers, instruments, people, labels, pictures, imported from Lightkey and MVR files too | JPEG 2000 pictures and the original colours of Lightkey drawings |
+| Patching: light types from GDTF files and the Open Fixture Library, generic and hand-made ones, addresses, places on the stage | Updating a show from a newer MVR file, writing MVR files, effect channels of imported types, gobo and colour wheels and matrices in hand-made types |
 | Cuelists by hand or by hold time, pause, repeat | |
 | MIDI controllers with feedback, MIDI clock, Ableton Link, Lightkey's Live Triggers | Making new Live Triggers, MIDI time code |
 | OSC, AI over MCP | Starting and stopping with Ableton Link, cue modifiers over OSC |

@@ -18,7 +18,7 @@ thread, so a slow window does not disturb the output.
 |---|---|
 | `core` | Show model, engine, value-to-DMX rendering. No I/O, no clock. |
 | `lightkey` | Reads `.lightkeyproj` into the show model. |
-| `ofl` | Reads light types of the Open Fixture Library and GDTF files. |
+| `ofl` | Reads light types of the Open Fixture Library and GDTF files, and stage plans in MVR files. |
 | `output` | DMX protocols. |
 | `live` | Runs the engine at 40 frames/s on its own thread. Commands, MIDI, OSC, MCP. |
 | `link` | Ableton Link, with Ableton's library (GPL). |
@@ -51,6 +51,10 @@ thread, so a slow window does not disturb the output.
   of that library, so one place decides what a channel does. Functions that depend on another
   channel count as they are while that one rests; if nothing happens then, the first case counts.
   LEDs that no channel tells apart become one beam, numbered by where they are.
+- **MVR plans keep their scale.** 25 plan units are a metre, more if lights would cover each other.
+  Trusses and stage parts become our own things, as large as the box around their 3D model. A head
+  points at pan 0 where a positive tilt in the GDTF file takes its beam; this follows from the
+  specification and has not been checked against a real rig.
 - **A maker's file beats the download.** GDTF types have ids of version 8, those of the library
   version 5. The same light from the download does not replace a GDTF one.
 - **Ableton Link follows, it does not lead.** While others take part, tempo commands are refused, so

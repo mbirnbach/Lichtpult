@@ -11,7 +11,18 @@ use serde_json::{json, Value as Json};
 use std::{collections::{BTreeMap, BTreeSet}, io::Read};
 use uuid::Uuid;
 
-pub fn read(bytes: &[u8]) -> Result<Profile, String> {
+/// A light type, and what else a stage plan needs to know about it.
+pub(super) struct Light {
+    pub profile: Profile,
+    /// Name of each mode, and the first channel of each part with an address
+    /// of its own, by the number of its break.
+    pub starts: Vec<(String, Vec<(i64, u16)>)>,
+    /// More DMX turns it against the direction the file counts in.
+    pub pan_back: bool,
+    pub tilt_back: bool,
+}
+
+pub(super) fn read(bytes: &[u8]) -> Result<Light, String> {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| format!("cannot open the GDTF file: {e}"))?;
     let mut text = String::new();
     zip.by_name("description.xml").map_err(|_| "there is no light in this GDTF file")?
@@ -19,7 +30,7 @@ pub fn read(bytes: &[u8]) -> Result<Profile, String> {
     import(&text)
 }
 
-fn import(text: &str) -> Result<Profile, String> {
+fn import(text: &str) -> Result<Light, String> {
     let doc = Document::parse(text.trim_start_matches('\u{feff}')).map_err(|e| format!("not a GDTF file: {e}"))?;
     let light = doc.descendants().find(|n| n.has_tag_name("FixtureType")).ok_or("not a GDTF file")?;
     let word = |k: &str| light.attribute(k).map(str::trim).filter(|s| !s.is_empty());
@@ -46,7 +57,7 @@ fn import(text: &str) -> Result<Profile, String> {
         })).collect();
         modes.push(r.build(Some(name.to_string()), &slots, &[], (10.0, 60.0)));
         (resting, pan, tilt) = (r.resting, r.pan, r.tilt);
-        split |= p.split;
+        split |= p.starts.len() > 1;
     }
     let mut comments: Vec<String> = word("Description").filter(|d| d.len() < 400).map(|d| if d.ends_with(['.', '!', '?']) { d.into() } else { format!("{d}.") }).into_iter().collect();
     if !resting.is_empty() {
@@ -61,7 +72,13 @@ fn import(text: &str) -> Result<Profile, String> {
     // The same file gives the same id on every computer. Version 8 tells
     // these from the ones of the Open Fixture Library.
     let id = Uuid::new_v5(&Uuid::NAMESPACE_URL, format!("gdtf{EDITION}{text}").as_bytes());
-    Ok(Profile {
+    let back = |axis: &str| {
+        let num = |f: &Node, k: &str| f.attribute(k).and_then(|v| v.trim().parse::<f64>().ok());
+        all(light, "ChannelFunction").find(|f| attribute(*f) == axis)
+            .is_some_and(|f| num(&f, "PhysicalFrom").zip(num(&f, "PhysicalTo")).is_some_and(|(a, b)| a > b))
+    };
+    let starts = parts.iter().map(|(name, p)| (name.to_string(), p.starts.clone())).collect();
+    let profile = Profile {
         id: uuid::Builder::from_bytes(id.into_bytes()).with_version(uuid::Version::Custom).into_uuid(),
         manufacturer: word("Manufacturer").unwrap_or_default().into(),
         name: name.into(),
@@ -72,14 +89,15 @@ fn import(text: &str) -> Result<Profile, String> {
         columns: widest,
         rings: vec![],
         modes,
-    })
+    };
+    Ok(Light { profile, starts, pan_back: back("Pan"), tilt_back: back("Tilt") })
 }
 
-fn all<'a, 'd>(n: Node<'a, 'd>, tag: &'static str) -> impl Iterator<Item = Node<'a, 'd>> {
+pub(super) fn all<'a, 'd>(n: Node<'a, 'd>, tag: &'static str) -> impl Iterator<Item = Node<'a, 'd>> {
     n.descendants().filter(move |n| n.has_tag_name(tag))
 }
 
-fn kids<'a, 'd>(n: Node<'a, 'd>, tag: &'static str) -> impl Iterator<Item = Node<'a, 'd>> {
+pub(super) fn kids<'a, 'd>(n: Node<'a, 'd>, tag: &'static str) -> impl Iterator<Item = Node<'a, 'd>> {
     n.children().filter(move |n| n.has_tag_name(tag))
 }
 
@@ -111,9 +129,9 @@ struct Part {
     beams: std::ops::Range<usize>,
 }
 
-type Matrix = [[f64; 4]; 4];
+pub(super) type Matrix = [[f64; 4]; 4];
 
-const HERE: Matrix = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
+pub(super) const HERE: Matrix = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
 
 /// "{1,0,0,0}{0,1,0,0}{0,0,1,0}{0,0,0,1}", the place in the last column.
 fn matrix(s: Option<&str>) -> Matrix {
@@ -124,7 +142,7 @@ fn matrix(s: Option<&str>) -> Matrix {
     std::array::from_fn(|r| std::array::from_fn(|c| n[r * 4 + c]))
 }
 
-fn times(a: &Matrix, b: &Matrix) -> Matrix {
+pub(super) fn times(a: &Matrix, b: &Matrix) -> Matrix {
     std::array::from_fn(|r| std::array::from_fn(|c| (0..4).map(|k| a[r][k] * b[k][c]).sum()))
 }
 
@@ -137,7 +155,8 @@ struct Parts {
     wheels: Json,
     cells: usize,
     columns: u16,
-    split: bool,
+    /// First channel of each break.
+    starts: Vec<(i64, u16)>,
 }
 
 /// A stretch of a channel, on the 8-bit scale.
@@ -283,7 +302,7 @@ impl<'a, 'd> File<'a, 'd> {
                 slots[(start(*b) + a - 1) as usize].get_or_insert_with(|| (*i, byte, mine.clone()));
             }
         }
-        Ok(Parts { channels, slots, wheels: self.wheels_of(&list), cells: cells.len(), columns, split: size.len() > 1 })
+        Ok(Parts { channels, slots, wheels: self.wheels_of(&list), cells: cells.len(), columns, starts: size.keys().map(|b| (*b, start(*b) as u16)).collect() })
     }
 
     /// Name, resting value and bytes of every channel.

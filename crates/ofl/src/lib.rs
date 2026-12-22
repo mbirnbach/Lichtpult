@@ -5,6 +5,10 @@
 //! drive rest at the default the file gives, and are listed in the comments.
 
 mod gdtf;
+mod model;
+mod mvr;
+
+pub use mvr::stage;
 
 use lichtwerk_core::*;
 use serde_json::{Map, Value as Json};
@@ -815,7 +819,7 @@ pub fn read(bytes: &[u8]) -> Result<Found, String> {
         // macOS adds a shadow of every file.
         if name == "description.xml" {
             drop(f);
-            return gdtf::read(bytes).map(|p| Found { types: vec![p], problems: vec![] });
+            return gdtf::read(bytes).map(|l| Found { types: vec![l.profile], problems: vec![] });
         }
         let inner = name.to_lowercase().ends_with(".gdtf");
         if !(name.ends_with(".json") || inner) || name.contains("__MACOSX") {
@@ -825,7 +829,7 @@ pub fn read(bytes: &[u8]) -> Result<Found, String> {
         if inner {
             if f.take(4 * LARGEST).read_to_end(&mut data).is_ok() {
                 match gdtf::read(&data) {
-                    Ok(p) => out.types.push(p),
+                    Ok(l) => out.types.push(l.profile),
                     Err(e) => out.problems.push(format!("{name}: {e}")),
                 }
             }

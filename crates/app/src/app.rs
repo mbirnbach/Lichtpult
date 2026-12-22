@@ -83,7 +83,7 @@ pub struct App {
 /// Light types from makers or the Open Fixture Library rather than a show?
 fn holds_types(path: &Path) -> bool {
     match path.extension().and_then(|e| e.to_str()) {
-        Some("zip" | "gdtf" | "mvr") => true,
+        Some("zip" | "gdtf") => true,
         Some("json") => std::fs::read(path).is_ok_and(|b| lichtwerk_ofl::is_light_type(&b)),
         _ => false,
     }
@@ -95,6 +95,9 @@ pub fn load(path: &Path) -> Result<(Show, Vec<String>), String> {
         return serde_json::from_slice(&bytes).map(|s| (s, vec![])).map_err(|e| format!("Not a Lichtwerk show: {e}"));
     }
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mvr")) {
+        return lichtwerk_ofl::stage(&name, &bytes);
+    }
     lichtwerk_lightkey::import(&name, &bytes).map(|i| (i.show, i.warnings)).map_err(|e| format!("Cannot open this file: {e}"))
 }
 
@@ -188,7 +191,7 @@ impl App {
         }
         match next {
             Next::Pick => {
-                if let Some(f) = rfd::FileDialog::new().add_filter("Shows", &["lightkeyproj", "json"]).pick_file() {
+                if let Some(f) = rfd::FileDialog::new().add_filter("Shows", &["lightkeyproj", "json", "mvr"]).pick_file() {
                     self.open(&f);
                 }
             }

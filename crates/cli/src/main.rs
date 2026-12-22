@@ -123,6 +123,9 @@ fn load(path: &Path) -> Result<(Show, Vec<String>)> {
         return Ok((serde_json::from_slice(&bytes)?, vec![]));
     }
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mvr")) {
+        return lichtwerk_ofl::stage(&name, &bytes).map_err(|e| anyhow::anyhow!(e));
+    }
     let i = lichtwerk_lightkey::import(&name, &bytes)?;
     Ok((i.show, i.warnings))
 }

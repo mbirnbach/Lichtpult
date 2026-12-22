@@ -1148,3 +1148,18 @@ fn follow_ableton_link() {
     click(&mut h, "Follow Ableton Link");
     assert!(!live.show().link);
 }
+
+#[test]
+fn open_a_stage_plan() {
+    let (mut h, live) = harness(small());
+    let plan = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ofl/tests/files/stage.mvr");
+    // For the library only its light types count; the show stays.
+    h.state_mut().as_mut().unwrap().take_types(&[plan.clone()]);
+    h.run_steps(3);
+    assert_eq!((live.show().name.as_str(), live.library().types().len()), ("Small", 2));
+    h.state_mut().as_mut().unwrap().open(&plan);
+    h.run_steps(3);
+    let show = live.show();
+    assert_eq!((show.name.as_str(), show.fixtures.len(), show.stage.len()), ("stage", 6, 3));
+    shot(&mut h, "mvr");
+}
