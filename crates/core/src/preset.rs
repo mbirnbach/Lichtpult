@@ -47,7 +47,8 @@ fn check(show: &Show, name: &str, body: &PresetBody) -> Result<(), String> {
                     return Err("a step must last longer than 0 beats".into());
                 }
             }
-            s.fade_curve.as_ref().map_or(Ok(()), |c| c.check_fade())?;
+            crate::feature::Curves::new(&s.fade_curve, &s.fade_parts).check()?;
+            s.steps.iter().filter_map(|st| st.fade_curve.as_ref()).try_for_each(|c| c.check_fade())?;
             if !time(s.hold) || !time(s.fade) {
                 return Err("times must be between 0 and 3600 seconds".into());
             }
@@ -84,14 +85,14 @@ impl Sequence {
         Sequence {
             steps: steps.into_iter().map(Step::new).collect(),
             hold: 1.0, fade: 0.5, time_scale: 1.0, beat_multiplier: None, repeat: 0, reversed: false, autoreverse: false,
-            random: false, freeze_at_end: false, smooth_moves: false, even_speed: false, fade_curve: None,
+            random: false, freeze_at_end: false, smooth_moves: false, even_speed: false, fade_curve: None, fade_parts: vec![],
         }
     }
 }
 
 impl Step {
     pub fn new(preset: Uuid) -> Step {
-        Step { preset, hold: None, fade: None, beats: 1.0 }
+        Step { preset, hold: None, fade: None, beats: 1.0, fade_curve: None }
     }
 }
 

@@ -147,6 +147,10 @@ A cue's `fadeInConfigurationData` and `fadeOutConfigurationData` are nested plis
 `segmentTypes`, as in curve effects. Fade-in curves go from 0 to 1, fade-out curves from 1 to 0. How
 Lightkey bends the first and last curved segment was not measured; we let them go on in their direction.
 
+Items with criteria follow the manual; no file at hand has one, nor a curve in a sequence or step. The
+names of the features are those of the presets (`Intensity`, `PanTilt`, `Shutter`, ...). For sequences
+`fadeConfigurationData` and `crossfadeConfigurationData` are tried, which are guesses.
+
 ## Drawings on the stage
 
 `LXStage.items` also holds the drawings, from back to front, each with `center`, `unrotatedSize` and

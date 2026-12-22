@@ -65,6 +65,8 @@ thread, so a slow window does not disturb the output.
   on: the older of two sessions wins, and one made at program start pulled the music to our tempo.
 - **Link is a crate of its own, `crates/link`**, because Ableton's library is under GPL-2.0-or-later.
   `live` only knows the trait `BeatSource`. Building it needs CMake, a C++ compiler and libclang.
+- **Curves for some values or lights: the first that fits counts.** A fade cut short keeps where each
+  value was, so nothing jumps when a cue is switched off halfway in.
 - **Fade curves store progress, from 0 to 1.** Fading out uses the same direction, so Lightkey's
   fade-out curves are turned over on import. In a cuelist the cue being left gives both time and
   curve. `Curve::once` is for fades and `Curve::at` for effects, which join up with the next round.
@@ -111,6 +113,10 @@ thread, so a slow window does not disturb the output.
 - **A spread is a tool, not a thing.** It sets ordinary values by hand and is not stored. Places
   along the lights count, not lights: those above each other get the same value. Lights that
   cannot do it take no place. The window and AI use the same command.
+- **An LED is what can change by itself.** Beams on the same channels count as one, numbered from 1.
+  A value the LEDs share, such as one dimmer for all, goes to the whole light, and the answer says so.
+- **Swinging gobos are ours, not the light's.** Hardly any light has a channel for it, so the engine
+  tells it to turn half a turn one way, then the other. A light that can do it alone does.
 - **Values set for a whole light replace those of its single LEDs**, so what was set last shows.
 - **Groups in a cuelist are only names around neighbours.** `Page.cuelist` stays the one order
   that everything plays by; `Page.groups` lists which cues stand together.

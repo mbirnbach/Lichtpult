@@ -2,7 +2,7 @@
 //! defaults, then active cues from low to high priority (newest wins a tie),
 //! then manual overrides.
 
-use crate::{model::*, modify::{Modifier, Modifiers, Together}, motion::{spline, Curve, Path, PathKind}, pattern::{curve_color, gradient, scramble, Clock, Pattern}, render::render_fixture};
+use crate::{feature::Curves, model::*, modify::{Modifier, Modifiers, Together}, motion::{spline, Path, PathKind}, pattern::{curve_color, gradient, scramble, Clock, Pattern}, render::render_fixture};
 use std::{borrow::Cow, collections::{BTreeMap, HashMap}, sync::Arc};
 use uuid::Uuid;
 
@@ -10,32 +10,70 @@ pub type DmxFrame = BTreeMap<u16, [u8; 512]>;
 
 #[derive(Clone, Debug)]
 struct Fade {
-    from: f64,
+    from: Frozen,
     to: f64,
     start: f64,
     secs: f64,
-    curve: Option<Curve>,
+    curves: Arc<Curves>,
     /// How far a slider has taken it, 0..1. Time does nothing then.
     by_hand: Option<f64>,
 }
 
-impl Fade {
-    fn level(&self, now: f64) -> f64 {
-        if let Some(x) = self.by_hand {
-            return self.from + (self.to - self.from) * x;
-        }
-        if self.secs <= 0.0 || now >= self.start + self.secs {
-            return self.to;
-        }
-        self.from + (self.to - self.from) * eased(&self.curve, ((now - self.start) / self.secs).clamp(0.0, 1.0))
-    }
-    fn done(&self, now: f64) -> bool {
-        self.by_hand.is_none() && now >= self.start + self.secs
+/// How far a fade was when it was cut short. With several curves that
+/// differs between lights and values.
+#[derive(Clone, Debug)]
+struct Frozen {
+    level: f64,
+    of: Option<(Arc<Fade>, f64)>,
+}
+
+impl From<f64> for Frozen {
+    fn from(level: f64) -> Frozen {
+        Frozen { level, of: None }
     }
 }
 
-fn eased(curve: &Option<Curve>, x: f64) -> f64 {
-    curve.as_ref().map_or(x, |c| c.once(x))
+impl Frozen {
+    fn at(&self, light: Uuid, p: &Prop) -> f64 {
+        self.of.as_ref().map_or(self.level, |(f, when)| f.level_of(*when, light, p))
+    }
+
+    fn depth(&self) -> usize {
+        self.of.as_ref().map_or(0, |(f, _)| 1 + f.from.depth())
+    }
+}
+
+impl Fade {
+    fn level(&self, now: f64) -> f64 {
+        let x = self.gone(now).unwrap_or_else(|x| self.curves.overall(x));
+        self.from.level + (self.to - self.from.level) * x
+    }
+
+    /// The same for one value of one light.
+    fn level_of(&self, now: f64, light: Uuid, p: &Prop) -> f64 {
+        let x = self.gone(now).unwrap_or_else(|x| self.curves.at(light, p, x));
+        let from = self.from.at(light, p);
+        from + (self.to - from) * x
+    }
+
+    /// How much of it is over, 0..1. `Err` if that still goes along a curve.
+    fn gone(&self, now: f64) -> Result<f64, f64> {
+        match self.by_hand {
+            Some(x) => Ok(x),
+            None if self.secs <= 0.0 || now >= self.start + self.secs => Ok(1.0),
+            None => Err(((now - self.start) / self.secs).clamp(0.0, 1.0)),
+        }
+    }
+
+    fn freeze(&self, now: f64) -> Frozen {
+        // Someone hammering a button must not pile them up.
+        let same = (self.curves.parts.is_empty() && self.from.of.is_none()) || self.done(now) || self.from.depth() > 4;
+        Frozen { level: self.level(now), of: (!same).then(|| (Arc::new(self.clone()), now)) }
+    }
+
+    fn done(&self, now: f64) -> bool {
+        self.by_hand.is_none() && now >= self.start + self.secs
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -51,7 +89,7 @@ struct Layer {
     /// Being crossfaded out by the layer with this `order`. Properties the
     /// newcomer also defines are held at the given level underneath it, so
     /// the crossfade does not dip through the defaults.
-    replaced_by: Option<(u64, f64)>,
+    replaced_by: Option<(u64, Frozen)>,
     /// How many seconds its sequences and effects are ahead of the clock.
     ahead: Ahead,
 }
@@ -191,12 +229,12 @@ impl Engine {
         if !self.show.presets.contains_key(&id) {
             return false;
         }
-        let mut from = 0.0;
+        let mut from = Frozen::from(0.0);
         if let Some(i) = self.layers.iter().position(|l| l.preset && l.cue == id) {
             if !self.layers[i].leaving() {
                 return true;
             }
-            from = self.layers.remove(i).fade.level(now);
+            from = self.layers.remove(i).fade.freeze(now);
         }
         self.layers.push(Layer {
             cue: id,
@@ -204,7 +242,7 @@ impl Engine {
             priority: [i32::MAX; 3],
             order: self.next_order,
             started: now,
-            fade: Fade { from, to: 1.0, start: now, secs: fade.max(0.0), curve: None, by_hand: None },
+            fade: Fade { from, to: 1.0, start: now, secs: fade.max(0.0), curves: Arc::default(), by_hand: None },
             level: 1.0,
             replaced_by: None,
             ahead: Ahead { at: now, ..Ahead::default() },
@@ -267,43 +305,44 @@ impl Engine {
     }
 
     fn fade_out(&mut self, id: Uuid, preset: bool, now: f64, secs: f64) {
-        let curve = if preset { None } else { self.show.cues.get(&id).and_then(|c| c.fade_out_curve.clone()) };
+        let curves = Arc::new(self.show.cues.get(&id).filter(|_| !preset).map(Cue::fading_out).unwrap_or_default());
         for l in self.layers.iter_mut().filter(|l| l.preset == preset && l.cue == id && !l.leaving()) {
-            l.fade = Fade { from: l.fade.level(now), to: 0.0, start: now, secs: secs.max(0.0), curve: curve.clone(), by_hand: None };
+            l.fade = Fade { from: l.fade.freeze(now), to: 0.0, start: now, secs: secs.max(0.0), curves: curves.clone(), by_hand: None };
         }
     }
 
     /// Activates a cue. `fade` overrides the cue's own fade-in time.
     /// Returns false if there is no such cue.
     pub fn activate(&mut self, id: Uuid, now: f64, fade: Option<f64>) -> bool {
-        let curve = self.show.cues.get(&id).and_then(|c| c.fade_in_curve.clone());
-        self.activate_with(id, now, fade, curve)
+        let curves = self.show.cues.get(&id).map(Cue::fading_in).unwrap_or_default();
+        self.activate_with(id, now, fade, curves)
     }
 
-    /// `activate` along another curve than the cue's own.
-    pub fn activate_with(&mut self, id: Uuid, now: f64, fade: Option<f64>, curve: Option<Curve>) -> bool {
+    /// `activate` along other curves than the cue's own.
+    pub fn activate_with(&mut self, id: Uuid, now: f64, fade: Option<f64>, curves: Curves) -> bool {
         let show = self.show.clone();
         let Some(cue) = show.cues.get(&id) else { return false };
         let secs = fade.unwrap_or_else(|| cue.fade_in * self.fade_scale(id)).max(0.0);
         let order = self.next_order;
         self.next_order += 1;
+        let curves = Arc::new(curves);
 
         // Re-triggering a cue that is fading out picks up from its current level.
-        let mut from = 0.0;
+        let mut from = Frozen::from(0.0);
         if let Some(i) = self.layers.iter().position(|l| !l.preset && l.cue == id) {
             if !self.layers[i].leaving() {
                 return true;
             }
-            from = self.layers.remove(i).fade.level(now);
+            from = self.layers.remove(i).fade.freeze(now);
         }
         for l in &mut self.layers {
             let same_group = cue.group.is_some()
                 && show.cues.get(&l.cue).is_some_and(|c| c.group == cue.group);
             if same_group {
-                let level = l.fade.level(now);
-                let held = l.replaced_by.map_or(level, |(_, held)| held);
+                let from = l.fade.freeze(now);
+                let held = l.replaced_by.take().map_or_else(|| from.clone(), |(_, held)| held);
                 l.replaced_by = Some((order, held));
-                l.fade = Fade { from: level, to: 0.0, start: now, secs, curve: curve.clone(), by_hand: None };
+                l.fade = Fade { from, to: 0.0, start: now, secs, curves: curves.clone(), by_hand: None };
                 // Never let the outgoing cue sit on top of its successor.
                 l.priority = l.priority.min(cue.priority);
             }
@@ -314,7 +353,7 @@ impl Engine {
             priority: cue.priority,
             order,
             started: now,
-            fade: Fade { from, to: 1.0, start: now, secs, curve, by_hand: None },
+            fade: Fade { from, to: 1.0, start: now, secs, curves, by_hand: None },
             level: cue.level,
             replaced_by: None,
             ahead: Ahead { at: now, ..Ahead::default() },
@@ -337,11 +376,11 @@ impl Engine {
     /// `crossfade_to` moves the fade.
     pub fn crossfade(&mut self, from: Uuid, to: Uuid, now: f64) -> bool {
         self.settle(now);
-        if from == to || !self.active_cues().contains(&from) || !self.activate_with(to, now, Some(0.0), None) {
+        if from == to || !self.active_cues().contains(&from) || !self.activate_with(to, now, Some(0.0), Curves::default()) {
             return false;
         }
         let Some(order) = self.cue_layer(to).map(|l| l.order) else { return false };
-        for l in self.layers.iter_mut().filter(|l| l.order == order || l.replaced_by.is_some_and(|r| r.0 == order)) {
+        for l in self.layers.iter_mut().filter(|l| l.order == order || l.replaced_by.as_ref().is_some_and(|r| r.0 == order)) {
             l.fade.by_hand = Some(0.0);
         }
         self.crossing = Some((from, to));
@@ -357,8 +396,8 @@ impl Engine {
             let priority = self.show.cues.get(&from).map(|c| c.priority);
             if let Some(l) = self.cue_layer(from) {
                 // It may have been on its way in.
-                let secs = if l.fade.from < 1.0 { 0.5 } else { 0.0 };
-                l.fade = Fade { from: l.fade.from, to: 1.0, start: now, secs, curve: None, by_hand: None };
+                let secs = if l.fade.from.level < 1.0 { 0.5 } else { 0.0 };
+                l.fade = Fade { from: l.fade.from.clone(), to: 1.0, start: now, secs, curves: Arc::default(), by_hand: None };
                 l.replaced_by = None;
                 l.priority = priority.unwrap_or(l.priority);
             }
@@ -366,7 +405,7 @@ impl Engine {
         let over = !(x > 0.0 && x < 1.0);
         for l in self.layers.iter_mut().filter(|l| l.fade.by_hand.is_some()) {
             if over {
-                l.fade = Fade { from: l.fade.to, to: l.fade.to, start: now, secs: 0.0, curve: None, by_hand: None };
+                l.fade = Fade { from: l.fade.to.into(), to: l.fade.to, start: now, secs: 0.0, curves: Arc::default(), by_hand: None };
             } else {
                 l.fade.by_hand = Some(x);
             }
@@ -382,7 +421,7 @@ impl Engine {
         let Some((_, to)) = self.crossing.filter(|_| self.crossfading().is_none()) else { return };
         let secs = self.cue_layer(to).map_or(0.0, |l| (l.fade.start + l.fade.secs - now).max(0.0));
         for l in self.layers.iter_mut().filter(|l| l.fade.by_hand.is_some()) {
-            l.fade = Fade { from: l.fade.level(now), to: l.fade.to, start: now, secs, curve: None, by_hand: None };
+            l.fade = Fade { from: l.fade.freeze(now), to: l.fade.to, start: now, secs, curves: Arc::default(), by_hand: None };
         }
         self.crossing = None;
     }
@@ -468,7 +507,7 @@ impl Engine {
         }
         let looks: Vec<Look> = self.layers.iter().zip(&with).map(|(l, with)| self.cue_look(l, now, with)).collect();
         let successor: Vec<Option<usize>> = self.layers.iter()
-            .map(|l| l.replaced_by.and_then(|(o, _)| self.layers.iter().position(|n| n.order == o)))
+            .map(|l| l.replaced_by.as_ref().and_then(|(o, _)| self.layers.iter().position(|n| n.order == *o)))
             .collect();
 
         let mut frame = DmxFrame::new();
@@ -502,9 +541,9 @@ impl Engine {
                     put(looks[i].get(&fx.id), &|p| {
                         let held = successor[i]
                             .filter(|&s| looks[s].get(&fx.id).is_some_and(|x| x.get(beam, p).is_some()))
-                            .and(l.replaced_by)
-                            .map(|(_, held)| held);
-                        l.level * held.unwrap_or_else(|| l.fade.level(now))
+                            .and(l.replaced_by.as_ref())
+                            .map(|(_, held)| held.at(fx.id, p));
+                        l.level * held.unwrap_or_else(|| l.fade.level_of(now, fx.id, p))
                     });
                 }
                 put(self.overrides.get(&fx.id), &|_| 1.0);
@@ -520,7 +559,8 @@ impl Engine {
             }).collect();
 
             let dmx = frame.entry(fx.universe).or_insert([0; 512]);
-            let get = |b: u16, p: &Prop| beams.get(b as usize).and_then(|m| m.get(p));
+            let swung = swing(&show, fx, &beams, now);
+            let get = |b: u16, p: &Prop| swung.get(b as usize).and_then(|m| m.get(p));
             render_fixture(&show, fx, if self.blackout { 0.0 } else { self.master }, get, dmx);
             self.resolved.insert(fx.id, beams);
         }
@@ -781,10 +821,43 @@ impl Engine {
             (cur, look(k + 1), (t - (len - fade)) / fade)
         };
         match (a, b) {
-            (Some(a), Some(b)) => blend(&a, &b, eased(&s.fade_curve, x)),
+            (Some(a), Some(b)) => {
+                let own = &s.steps[index(k)];
+                let curves = match (&own.fade_curve, own.fade) {
+                    (Some(c), Some(_)) => Curves { all: Some(c.clone()), parts: vec![] },
+                    _ => Curves::new(&s.fade_curve, &s.fade_parts),
+                };
+                blend(&a, &b, &|light, p| curves.at(light, p, x))
+            }
             (a, b) => a.or(b).map(Cow::into_owned).unwrap_or_default(),
         }
     }
+}
+
+/// Gobos and prisms that swing to and fro. Few lights can do that alone, so
+/// the others are told to turn one way, then the other, half a turn each.
+fn swing<'a>(show: &Show, f: &Fixture, beams: &'a [Props], now: f64) -> Cow<'a, [Props]> {
+    let swings = |v: &Value| matches!(v, Value::State(s) if s == "bouncing");
+    if !beams.iter().any(|b| b.values().any(swings)) {
+        return Cow::Borrowed(beams);
+    }
+    let mut out = beams.to_vec();
+    let channels = show.mode(f).map_or(&[][..], |(_, m)| &m.channels);
+    for (word, n) in [("gobo", 0), ("gobo", 1), ("gobo", 2), ("prism", 0), ("prism", 1)] {
+        let turns = if word == "gobo" { Function::GoboRotation(n) } else { Function::PrismRotation(n) };
+        let alone = channels.iter().any(|c| c.function == turns && c.ranges.iter().any(|r| r.state.as_deref() == Some("bouncing")));
+        let prop = |what: &str| Prop::Other(format!("{word}Rotation{what}{}", n + 1));
+        for b in out.iter_mut().filter(|b| !alone && b.get(&prop("Mode")).is_some_and(swings)) {
+            let speed = b.get(&prop("Speed")).and_then(Value::num).unwrap_or(0.5);
+            let way = match (now * speed * 2.0).floor() as i64 {
+                _ if speed <= 0.0 => "stopped",
+                n if n % 2 == 0 => "rotatingCW",
+                _ => "rotatingCCW",
+            };
+            b.insert(prop("Mode"), Value::State(way.into()));
+        }
+    }
+    Cow::Owned(out)
 }
 
 /// Presets of one cue that set the same dimmer are averaged, and an open
@@ -910,8 +983,9 @@ fn overlay(base: &mut Look, top: &Look) {
 }
 
 /// Crossfades two looks. Properties only one side defines switch halfway.
-fn blend(a: &Look, b: &Look, t: f64) -> Look {
-    let mix = |x: Option<&Value>, y: Option<&Value>| match (x, y) {
+/// `at` tells how far a value of a light has gone from `a` to `b`.
+fn blend(a: &Look, b: &Look, at: &dyn Fn(Uuid, &Prop) -> f64) -> Look {
+    let mix = |t: f64, x: Option<&Value>, y: Option<&Value>| match (x, y) {
         (Some(x), Some(y)) => Some(Value::lerp(x, y, t)),
         (Some(x), None) if t < 0.5 => Some(x.clone()),
         (None, Some(y)) if t >= 0.5 => Some(y.clone()),
@@ -926,14 +1000,14 @@ fn blend(a: &Look, b: &Look, t: f64) -> Look {
         let (fa, fb) = (a.get(id).unwrap_or(&empty), b.get(id).unwrap_or(&empty));
         let mut f = FixtureLook::default();
         for p in fa.all.keys().chain(fb.all.keys()) {
-            if let Some(v) = mix(fa.all.get(p), fb.all.get(p)) {
+            if let Some(v) = mix(at(*id, p), fa.all.get(p), fb.all.get(p)) {
                 f.all.insert(p.clone(), v);
             }
         }
         for beam in fa.beams.keys().chain(fb.beams.keys()) {
             let mut props = Props::new();
             for p in fa.props(*beam).into_iter().chain(fb.props(*beam)) {
-                if let Some(v) = mix(fa.get(*beam, p), fb.get(*beam, p)) {
+                if let Some(v) = mix(at(*id, p), fa.get(*beam, p), fb.get(*beam, p)) {
                     props.insert(p.clone(), v);
                 }
             }

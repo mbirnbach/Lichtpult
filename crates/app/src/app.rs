@@ -1,6 +1,7 @@
 use crate::{menu::{self, Action}, stage, theme::*};
 use eframe::egui::{self, ecolor::Hsva, *, Modifiers};
 use lichtwerk_core::*;
+use lichtwerk_core::feature::{part, Feature};
 use lichtwerk_core::list::Row;
 use lichtwerk_core::midi::{Action as Job, How};
 use lichtwerk_core::modify::MODIFIERS;
@@ -19,6 +20,7 @@ mod edit;
 mod guard;
 mod keys;
 mod last;
+mod leds;
 mod midi;
 mod more;
 mod scenery;
@@ -66,6 +68,8 @@ pub struct App {
     warnings: Vec<String>,
     tab: Tab,
     selected: BTreeSet<Uuid>,
+    /// Picked LEDs, while they are set one by one.
+    leds: Option<leds::Picked>,
     drag: Option<Pos2>,
     /// Cue held down by a flash button.
     flashing: Option<Uuid>,
@@ -147,7 +151,7 @@ impl App {
             icon: ctx.load_texture("icon", pixels, smooth),
             file: None, saved: show.clone(), editor: Default::default(), patch: Default::default(), more: Default::default(), studio: Default::default(), step_from_hand: false, aimed: None, asking: None, quitting: false, naming: None, menu: if remote { menu::Bar::install() } else { None },
             live, engine: Some(engine), show: show.clone(), colors: BTreeMap::new(), warnings: vec![], tab: Tab::Live,
-            selected: BTreeSet::new(), drag: None, flashing: None, keys_down: vec![], last: Default::default(), copied: None, spread: None, lock: Default::default(), spot: None, spot_moved: false, closed: BTreeSet::new(), midi, midi_open: false, learning: None, picked: Hsva::new(0.0, 0.0, 1.0, 1.0),
+            selected: BTreeSet::new(), leds: None, drag: None, flashing: None, keys_down: vec![], last: Default::default(), copied: None, spread: None, lock: Default::default(), spot: None, spot_moved: false, closed: BTreeSet::new(), midi, midi_open: false, learning: None, picked: Hsva::new(0.0, 0.0, 1.0, 1.0),
             palette_open: true, settings_open: false, notes_open: false, message: None, protocol: Protocol::ArtNet,
             address: String::new(), ports: vec![], port: String::new(), ai_allowed, remote: services,
         };
@@ -321,7 +325,7 @@ impl App {
             }
             Action::SelectAll => self.selected = self.show.fixtures.iter().map(|f| f.id).collect(),
             Action::SelectNone => self.selected.clear(),
-            Action::Clear => self.run(Command::ClearFixtures { fixtures: vec![] }),
+            Action::Clear => self.run(Command::ClearFixtures { fixtures: vec![], leds: vec![] }),
             Action::SavePreset => {
                 if self.live.read(|e| e.overrides.is_empty()) {
                     self.tell("Set some lights by hand first".into(), true);
@@ -516,7 +520,7 @@ impl App {
                     self.run(Command::Blind { on: blind, keep: true });
                 }
                 if ui.add_enabled(manual > 0 && !live_only, egui::Button::new("Clear")).on_hover_text("Give the lights back to the cues").clicked() {
-                    self.run(Command::ClearFixtures { fixtures: vec![] });
+                    self.run(Command::ClearFixtures { fixtures: vec![], leds: vec![] });
                 }
                 if ui.add_enabled(manual > 0 && !locked, egui::Button::new("Save as preset")).clicked() {
                     self.naming = Some(String::new());
@@ -806,24 +810,60 @@ impl App {
         // Offer what the first light can do; the rest take what they have.
         let can = view::controls(&show, first);
         let has = |k: &str| can.get(k).is_some();
-        let now: Props = self.live.read(|e| e.resolved().get(&first.id).and_then(|b| b.first()).cloned()).unwrap_or_default();
+        let targets = self.targets();
+        let single = targets.iter().any(|t| !t.1.is_empty());
+        // Show what the first of the picked LEDs does.
+        let (shown, beam) = targets.first().and_then(|(id, leds)| {
+            let f = show.fixtures.iter().find(|f| f.id == *id)?;
+            Some((f, leds.first().and_then(|n| show.leds(f).get(n - 1)?.first().copied()).unwrap_or(0)))
+        }).unwrap_or((*first, 0));
+        let now: Props = self.live.read(|e| e.resolved().get(&shown.id).and_then(|b| b.get(beam as usize)).cloned()).unwrap_or_default();
+        let by_hand: Vec<FixtureLook> = self.live.read(|e| lights.iter().filter_map(|f| e.overrides.get(&f.id).cloned()).collect());
+        let own: Vec<&FixtureLook> = lights.iter().filter_map(|f| show.defaults.get(&f.id)).collect();
+        let asked: std::cell::Cell<Option<(Fallback, &'static [Feature])>> = Default::default();
         let num = |p: Prop| now.get(&p).and_then(Value::num);
         let mut set: Vec<(&str, serde_json::Value)> = vec![];
         let all: Vec<serde_json::Value> = lights.iter().map(|f| view::controls(&show, f)).collect();
         ScrollArea::horizontal().id_salt("design").auto_shrink(false).show(ui, |ui| ui.horizontal_top(|ui| {
             let h = (ui.available_height() - 6.0).max(120.0);
-            let card = |ui: &mut Ui, title: &str, w: f32, add: &mut dyn FnMut(&mut Ui)| {
+            let card = |ui: &mut Ui, title: &str, w: f32, about: &'static [Feature], add: &mut dyn FnMut(&mut Ui)| {
                 panel(FRAME).show(ui, |ui| {
                     ui.set_width(w);
                     ui.set_height(h - 16.0);
                     ui.vertical(|ui| {
-                        ui.label(title);
+                        let any = |l: &FixtureLook| !part(l, about).is_empty();
+                        let (set, own) = (by_hand.iter().any(any), own.iter().any(|l| any(l)));
+                        let (menu, _) = egui::containers::menu::MenuButton::from_button(egui::Button::new(title).frame(false)).ui(ui, |ui| {
+                            for (label, what, can, hint) in [
+                                ("Use as default", Fallback::Set, set, "These lights do this whenever nothing else tells them what to do"),
+                                ("Set to default", Fallback::Load, own, "Take the default as if it was set by hand"),
+                                ("Forget default", Fallback::Reset, own, "Go back to what these lights do out of the box"),
+                            ] {
+                                if ui.add_enabled(can, egui::Button::new(label)).on_hover_text(hint).on_disabled_hover_text(if what == Fallback::Set { "Change it first" } else { "There is no default of your own" }).clicked() {
+                                    asked.set(Some((what, about)));
+                                }
+                            }
+                        });
+                        let at = menu.rect.right_center() + vec2(7.0, 1.0);
+                        let c = if own { Color32::from_rgb(120, 200, 255) } else { DIM };
+                        ui.painter().add(Shape::convex_polygon(vec![at + vec2(-3.5, -2.0), at + vec2(3.5, -2.0), at + vec2(0.0, 2.5)], c, Stroke::NONE));
+                        menu.on_hover_text(if own { "Has a default of your own. Click to change it" } else { "Click for default values" });
+                        // Not everything can differ from LED to LED.
+                        if single && !about.iter().any(|a| match a {
+                            Feature::Dimmer => show.reach(shown, &Prop::Dimmer, &[beam]).is_some(),
+                            Feature::Color => [Prop::Color, Prop::ColorWheel(0)].iter().any(|p| show.reach(shown, p, &[beam]).is_some()),
+                            Feature::Position => show.reach(shown, &Prop::Pan, &[beam]).or(show.reach(shown, &Prop::Tilt, &[beam])).is_some(),
+                            Feature::Shutter => show.reach(shown, &Prop::Shutter, &[beam]).is_some(),
+                            _ => false,
+                        }) {
+                            ui.label(RichText::new("Whole light").size(10.0).color(DIM));
+                        }
                         add(ui);
                     });
                 });
             };
             if has("dimmer") {
-                card(ui, "Dimmer", 56.0, &mut |ui| {
+                card(ui, "Dimmer", 56.0, &[Feature::Dimmer, Feature::Shutter], &mut |ui| {
                     let mut v = num(Prop::Dimmer).unwrap_or(0.0);
                     if fader(ui, ui.available_rect_before_wrap(), "Dimmer", &mut v, true) {
                         set.push(("dimmer", json!(v)));
@@ -831,7 +871,7 @@ impl App {
                 });
             }
             if has("color") {
-                card(ui, "Colour", 210.0, &mut |ui| {
+                card(ui, "Colour", 210.0, &[Feature::Color], &mut |ui| {
                     let slots: Vec<String> = can["color"]["wheel"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect();
                     let current = view::color_of(&now);
                     if slots.is_empty() {
@@ -861,7 +901,7 @@ impl App {
                 });
             }
             if has("color_spin") {
-                card(ui, "Colour wheel", 200.0, &mut |ui| {
+                card(ui, "Colour wheel", 200.0, &[Feature::Color], &mut |ui| {
                     let r = &can["color_spin"]["turns_per_second"];
                     let (lo, hi) = (r[0].as_f64().unwrap_or(0.0), r[1].as_f64().unwrap_or(1.0));
                     let mut v = view::color_spin(&now).clamp(lo, hi);
@@ -876,12 +916,12 @@ impl App {
                 });
             }
             if has("pan") && has("tilt") {
-                card(ui, "Position", 240.0, &mut |ui| {
+                card(ui, "Position", 240.0, &[Feature::Position], &mut |ui| {
                     let range = |k: &str| can[k]["degrees"][1].as_f64().unwrap_or(0.0);
                     let (pr, tr) = (range("pan"), range("tilt"));
                     let (pan, tilt) = (num(Prop::Pan).unwrap_or(0.0), num(Prop::Tilt).unwrap_or(0.0));
                     let mut pad = ui.available_rect_before_wrap();
-                    pad.max.y -= 24.0;
+                    pad.max.y -= if has("move_speed") { 50.0 } else { 24.0 };
                     let r = ui.interact(pad, ui.scope_id().with("pad"), Sense::click_and_drag());
                     r.widget_info(|| WidgetInfo::labeled(Role::Group, true, "Position"));
                     let p = ui.painter().with_clip_rect(pad);
@@ -897,10 +937,18 @@ impl App {
                     }
                     label_in(ui, Rect::from_min_max(pad.left_bottom(), pos2(pad.right(), pad.bottom() + 24.0)),
                         &format!("Pan {pan:.0}°, tilt {tilt:.0}°"), DIM, Align2::LEFT_CENTER);
+                    if has("move_speed") {
+                        let mut v = view::move_speed(&now);
+                        let row = Rect::from_min_max(pos2(pad.left(), pad.bottom() + 24.0), pos2(pad.right(), pad.bottom() + 48.0));
+                        ui.spacing_mut().slider_width = 90.0;
+                        if ui.put(row, Slider::new(&mut v, 0.0..=1.0).text("Moving speed").max_decimals(2)).changed() {
+                            set.push(("move_speed", json!(v)));
+                        }
+                    }
                 });
             }
-            if ["zoom", "focus", "iris", "frost", "fog", "strobe_hz"].iter().any(|k| has(k)) {
-                card(ui, "Beam", 260.0, &mut |ui| {
+            if ["zoom", "focus", "iris", "frost", "fog", "strobe_hz", "shutter"].iter().any(|k| has(k)) {
+                card(ui, "Beam", 260.0, &[Feature::Zoom, Feature::Focus, Feature::Iris, Feature::Frost, Feature::Fog, Feature::Shutter], &mut |ui| {
                     let mut slide = |ui: &mut Ui, key: &'static str, label: &str, v: f64, lo: f64, hi: f64, unit: &str| {
                         let mut v = v.clamp(lo, hi);
                         if has(key) && ui.add(Slider::new(&mut v, lo..=hi).text(label).suffix(unit).max_decimals(if hi > 1.0 { 0 } else { 2 })).changed() {
@@ -915,11 +963,26 @@ impl App {
                     slide(ui, "fog", "Fog", num(Prop::Fog).unwrap_or(0.0), 0.0, 1.0, "");
                     let strobe = matches!(now.get(&Prop::Shutter), Some(Value::State(s)) if s == "strobe");
                     slide(ui, "strobe_hz", "Strobe", if strobe { num(Prop::StrobeSpeed).unwrap_or(0.0) } else { 0.0 }, 0.0, 25.0, " Hz");
+                    // Pulses and the like have a list; open, closed and strobe do without.
+                    let ways: Vec<&str> = can["shutter"].as_array().into_iter().flatten().filter_map(|s| s.as_str()).collect();
+                    if ways.iter().any(|w| !matches!(*w, "open" | "closed" | "strobe")) {
+                        let on = match now.get(&Prop::Shutter) { Some(Value::State(s)) => s.as_str(), _ => "closed" };
+                        ui.horizontal(|ui| {
+                            ComboBox::from_id_salt("shutter").width(150.0).selected_text(view::shutter_name(on)).show_ui(ui, |ui| {
+                                for (i, w) in ways.iter().enumerate().filter(|(i, w)| !ways[..*i].contains(w) && !w.starts_with("mode")) {
+                                    if ui.push_id(i, |ui| ui.selectable_label(on == *w, view::shutter_name(w))).inner.clicked() {
+                                        set.push(("shutter", json!(w)));
+                                    }
+                                }
+                            });
+                            ui.label("Shutter");
+                        });
+                    }
                 });
             }
             let extra: Vec<_> = view::EMITTERS.iter().filter(|e| has(e.0)).collect();
             if !extra.is_empty() || ["color_temperature", "green", "white_to_color"].iter().any(|k| has(k)) {
-                card(ui, "White and more", 250.0, &mut |ui| {
+                card(ui, "White and more", 250.0, &[Feature::Color], &mut |ui| {
                     ui.spacing_mut().slider_width = 120.0;
                     let mut slide = |ui: &mut Ui, key: &'static str, label: &str, v: f64, lo: f64, hi: f64, unit: &str| {
                         let mut v = v.clamp(lo, hi);
@@ -948,9 +1011,12 @@ impl App {
                 }
             }
             for w in view::WHEELS.iter().filter(|w| has(w.keys[0])) {
-                card(ui, w.label, if w.gobo { 268.0 } else { 220.0 }, &mut |ui| wheel_card(ui, w, &all, &w.now(&now), &can, &mut set));
+                card(ui, w.label, if w.gobo { 268.0 } else { 220.0 }, if w.gobo { &[Feature::Gobo] } else { &[Feature::Prism] }, &mut |ui| wheel_card(ui, w, &all, &w.now(&now), &can, &mut set));
             }
         }));
+        if let Some((what, about)) = asked.take() {
+            self.default_values(what, about);
+        }
         if set.is_empty() {
             return;
         }
@@ -958,7 +1024,8 @@ impl App {
         if set.iter().any(|s| s.0 == "pan") {
             self.aimed = new("pan", Prop::Pan).zip(new("tilt", Prop::Tilt)).map(|(p, t)| (first.id, p, t));
         }
-        for f in &lights {
+        for (id, leds) in targets {
+            let Some(f) = lights.iter().find(|f| f.id == id) else { continue };
             let own = view::controls(&show, f);
             let values: BTreeMap<String, serde_json::Value> = set.iter()
                 .filter(|(k, v)| own.get(*k).is_some_and(|o| o.as_array().is_none_or(|a| !v.is_string() || a.contains(v))))
@@ -973,7 +1040,31 @@ impl App {
                 })
                 .collect();
             if !values.is_empty() {
-                self.run(Command::SetFixtures { fixtures: vec![f.id.to_string()], values });
+                self.run(Command::SetFixtures { fixtures: vec![f.id.to_string()], values, leds });
+            }
+        }
+    }
+
+    /// What the menu of a card asks for.
+    fn default_values(&mut self, what: Fallback, about: &[Feature]) {
+        let ids: Vec<Uuid> = self.selected.iter().copied().collect();
+        match what {
+            Fallback::Set => {
+                let hand: Look = self.live.read(|e| e.overrides.iter().filter(|(l, _)| ids.contains(l)).map(|(l, v)| (*l, v.clone())).collect());
+                let r = self.live.edit("Set default values", |s| s.set_defaults(&hand, about));
+                self.edited(r, "These lights do this from now on when nothing else tells them what to do");
+            }
+            Fallback::Reset => {
+                let r = self.live.edit("Forget default values", |s| s.reset_defaults(&ids, about));
+                self.edited(r, "Back to what these lights do out of the box");
+            }
+            Fallback::Load => {
+                let show = self.show.clone();
+                for f in show.fixtures.iter().filter(|f| ids.contains(&f.id)) {
+                    if let Some(look) = show.defaults.get(&f.id).map(|l| part(l, about)).filter(|l| !l.is_empty()) {
+                        self.run(Command::Paste { fixtures: vec![f.id], look, beams: show.beam_count(f) });
+                    }
+                }
             }
         }
     }
@@ -1256,7 +1347,7 @@ impl App {
         if self.tab == Tab::Live && !self.editor.on {
             self.page_keys(ctx, &used);
         }
-        if self.tab == Tab::Design && !self.selected.is_empty() {
+        if self.tab == Tab::Design && !self.selected.is_empty() && self.leds.is_none() {
             for (k, x, y) in [(Key::ArrowLeft, -1.0, 0.0), (Key::ArrowRight, 1.0, 0.0), (Key::ArrowUp, 0.0, 1.0), (Key::ArrowDown, 0.0, -1.0)] {
                 if ctx.input(|i| i.key_pressed(k) && !i.modifiers.command && !i.modifiers.alt) {
                     self.step_selection(x, y, ctx.input(|i| i.modifiers.shift));
@@ -1309,6 +1400,10 @@ impl App {
         if pressed(Key::Escape) {
             // Escape also ends typing, which must not be lost.
             self.flush();
+            // Back step by step: from LEDs to whole lights, then to none.
+            if self.leds.take().is_some() {
+                return;
+            }
             self.selected.clear();
             (self.patch.picked, self.spot) = (None, None);
             (self.editor.frame, self.editor.group, self.editor.cues) = (None, None, BTreeSet::new());
@@ -1349,6 +1444,7 @@ impl App {
             self.flashing = None;
             self.run(Command::Deactivate { cue: id.to_string(), fade: None });
         }
+        self.tidy_leds();
         let lamps = self.live.read(stage::lamps);
         let manual = lamps.iter().filter(|l| l.manual).count();
         Panel::top("toolbar").exact_size(46.0).frame(egui::Frame::NONE.fill(BAR).inner_margin(Margin::symmetric(12, 0)))
@@ -1424,6 +1520,12 @@ impl App {
         }
         let mut asked = None;
         CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+            if self.leds.is_some() {
+                std::mem::swap(&mut self.selected, &mut selected);
+                self.led_view(ui);
+                std::mem::swap(&mut self.selected, &mut selected);
+                return;
+            }
             let area = ui.max_rect();
             let things = self.scenery();
             let mut picked = self.patch.picked;
@@ -1504,11 +1606,11 @@ fn wheel_card(ui: &mut Ui, w: &view::Wheel, all: &[serde_json::Value], now: &vie
             choices.push(s);
         }
     }
-    let [spin, angle, shake, wheel] = [(1, "turns_per_second"), (2, "degrees"), (3, "shakes_per_second"), (4, "turns_per_second")].map(|(i, k)| {
+    let [bounce, spin, angle, shake, wheel] = [(5, "turns_per_second"), (1, "turns_per_second"), (2, "degrees"), (3, "shakes_per_second"), (4, "turns_per_second")].map(|(i, k)| {
         let r = &can[w.keys[i]][k];
         r[0].as_f64().zip(r[1].as_f64())
     });
-    let below = 28.0 * [spin, angle, shake, wheel].iter().flatten().count() as f32;
+    let below = 28.0 * [bounce, spin, angle, shake, wheel].iter().flatten().count() as f32;
     ScrollArea::vertical().id_salt(w.label).max_height((ui.available_height() - below - 6.0).max(48.0)).auto_shrink([false, true]).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             for s in choices {
@@ -1547,6 +1649,9 @@ fn wheel_card(ui: &mut Ui, w: &view::Wheel, all: &[serde_json::Value], now: &vie
     if let Some(r) = spin {
         slide(ui, !open, w.keys[1], "Turns per second", now.spin.clamp(r.0, r.1), r, "", 2);
     }
+    if let Some(r) = bounce {
+        slide(ui, !open, w.keys[5], "Swing to and fro", now.bounce.clamp(r.0, r.1), r, "", 2);
+    }
     if let Some(r) = angle {
         slide(ui, !open, w.keys[2], "Angle", now.angle.unwrap_or(r.0), r, "°", 0);
     }
@@ -1557,6 +1662,10 @@ fn wheel_card(ui: &mut Ui, w: &view::Wheel, all: &[serde_json::Value], now: &vie
         slide(ui, true, w.keys[4], "Whole wheel spin", now.wheel.clamp(r.0, r.1), r, "", 2);
     }
 }
+
+/// What to do with the default values of a light.
+#[derive(Clone, Copy, PartialEq)]
+enum Fallback { Set, Load, Reset }
 
 /// What the menu of a preset asks for.
 #[derive(Clone, Copy, PartialEq)]

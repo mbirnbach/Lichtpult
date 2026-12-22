@@ -2,7 +2,7 @@
 //! HTTP, JSON replies only).
 
 use crate::view;
-use lichtwerk_core::{effect::{Kind, Order, READY}, motion::{Curve, Path, PathKind, CURVES, FADES, PATHS}, patch::NewLights, modify::MODIFIERS, pattern::Pattern, stage::{Thing, THINGS}, Effect, EffectLength, EffectShape, Look, Modifier, Preset, PresetBody, Sequence, Show, Step, Value};
+use lichtwerk_core::{effect::{Kind, Order, READY}, feature::{FadePart, Feature, FEATURES}, motion::{Curve, Path, PathKind, CURVES, FADES, PATHS}, patch::NewLights, modify::MODIFIERS, pattern::Pattern, stage::{Thing, THINGS}, Effect, EffectLength, EffectShape, Look, Modifier, Preset, PresetBody, Sequence, Show, Step, Value};
 use crate::{find_cue, find_preset, Command, Live, Place};
 use serde_json::{json, Value as Json};
 use std::{io, net::SocketAddr, sync::{atomic::{AtomicBool, Ordering}, Arc}};
@@ -58,7 +58,7 @@ fn answer(live: &Live, allow: &AtomicBool, mut request: Request) {
             },
         }
     };
-    let mut response = Response::from_string(body.map_or(String::new(), |b| b.to_string())).with_status_code(code);
+    let mut response = Response::from_string(body.map_or(String::new(), |b| b.to_string())).with_status_code(code).with_chunked_threshold(usize::MAX);
     if let Ok(h) = Header::from_bytes("Content-Type", "application/json") {
         response.add_header(h);
     }
@@ -119,6 +119,8 @@ fn tools() -> Json {
     let points = json!({ "type": "array", "minItems": 2, "maxItems": 200, "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 } });
     let keys = |list: &[(&'static str, &str)]| list.iter().map(|k| k.0).collect::<Vec<_>>();
     let how = |what: &str| json!({ "description": format!("{what}: a ready-made one, or points [time, progress] from [0, 0] to [1, 1]. straight is the usual"), "oneOf": [{ "type": "string", "enum": keys(FADES) }, points] });
+    let features = json!({ "type": "array", "items": { "type": "string", "enum": FEATURES.iter().map(|f| f.1).collect::<Vec<_>>() }, "description": "All if left out" });
+    let leds = json!({ "type": "array", "items": { "type": "integer", "minimum": 1 }, "description": "Only these LEDs (or rings, or halves), counted from 1; `leds` in list_fixtures tells how many there are and where. The whole light if left out" });
     let effect = json!({
         "seconds": { "type": "number", "minimum": 0.05, "description": "Length of one round. Gentle movement takes 6 or more" },
         "beats": { "type": "number", "minimum": 0.125, "description": "Length of one round in beats of the tempo, instead of seconds" },
@@ -142,13 +144,19 @@ fn tools() -> Json {
         "items": { "type": "object", "required": ["preset"], "additionalProperties": false, "properties": {
             "preset": preset, "hold": { "type": "number", "minimum": 0 }, "fade": { "type": "number", "minimum": 0 },
             "beats": { "type": "number", "exclusiveMinimum": 0, "description": "Times the length of the others, on the beat; default 1" },
+            "fade_curve": { "description": "As fade_curve of the whole sequence, for a step with its own fade" },
         } },
+    });
+    let own = |keys: Json| json!({
+        "type": "array", "description": "Other curves for some values or lights; replaces the list. The first that fits counts",
+        "items": { "type": "object", "additionalProperties": false, "properties": with(keys, &json!({ "features": features, "fixtures": names })) },
     });
     let sequence = json!({
         "steps": steps,
         "hold": { "type": "number", "minimum": 0, "description": "Seconds each step stays" },
         "fade": { "type": "number", "minimum": 0, "description": "Seconds to the next step" },
         "fade_curve": how("How the steps fade into each other"),
+        "own_curves": own(json!({ "curve": { "description": "As fade_curve" } })),
         "beats_per_step": { "type": "number", "minimum": 0, "description": "Steps follow the tempo instead of hold; 0 goes back to hold" },
         "repeat": { "type": "integer", "minimum": 0, "description": "Times to run; 0 is until stopped" },
         "play": { "type": "string", "enum": ["forwards", "backwards", "back_and_forth", "random"] },
@@ -184,8 +192,9 @@ fn tools() -> Json {
             "fixtures": names,
             "values": {
                 "type": "object",
-                "description": "Keys and ranges as in `controls` of list_fixtures, e.g. {\"dimmer\": 0.8, \"color\": \"#ff8800\", \"pan\": 30}. A gobo is a pattern in the beam; gobo_spin and prism_spin are turns per second, below 0 to the left, and 0 stops. gobo_angle and prism_angle hold still at an angle. gobo_shake shakes the gobo so many times a second. color_spin and gobo_wheel_spin turn the whole wheel, so all its colours or gobos pass by",
+                "description": "Keys and ranges as in `controls` of list_fixtures, e.g. {\"dimmer\": 0.8, \"color\": \"#ff8800\", \"pan\": 30}. A gobo is a pattern in the beam; gobo_spin and prism_spin are turns per second, below 0 to the left, and 0 stops. gobo_angle and prism_angle hold still at an angle. gobo_shake shakes the gobo so many times a second. color_spin and gobo_wheel_spin turn the whole wheel, so all its colours or gobos pass by. gobo_bounce and prism_bounce swing to and fro, in turns per second. move_speed 1 lets a head move as fast as it can",
             },
+            "leds": leds,
         }), &["fixtures", "values"], false),
         tool("spread_lights", "Spread a value over several lights by hand: the first light gets the first value, the last light the last, and those between something in between. For colour gradients, fans of beams and brightness slopes. Lights that cannot do it are passed over.", json!({
             "fixtures": names,
@@ -197,6 +206,12 @@ fn tools() -> Json {
                 "mirror": { "type": "boolean" }, "reverse": { "type": "boolean" }, "by_distance": { "type": "boolean" }, "each_led": { "type": "boolean" },
             } },
         }), &["fixtures", "what", "values"], false),
+        tool("set_defaults", "What lights do while no cue, preset or hand tells them anything, e.g. a head that looks forward instead of straight up. Saved in the show, for each light on its own. Values take the same words as set_lights.", json!({
+            "fixtures": names,
+            "values": { "type": "object" },
+            "leds": leds,
+            "reset": with(json!({ "description": "Go back to the original for these; an empty list means everything" }), &features),
+        }), &["fixtures"], false),
         tool("group_lights", "Make a group of lights that people select together. Its name works wherever fixtures are asked for. A light has one group at most.", json!({
             "fixtures": names,
             "name": { "type": "string", "description": "Made from the names of the lights if left out" },
@@ -248,6 +263,7 @@ fn tools() -> Json {
             "at_end": { "type": "boolean", "description": "Lit for half a second before the show closes, so moving heads stay where it puts them. Only for buttons" },
             "fade_in_curve": how("How it fades in"),
             "fade_out_curve": how("How it fades out; in a cuelist, how it goes over to the next cue"),
+            "own_curves": own(json!({ "in": { "description": "As fade_in_curve" }, "out": { "description": "As fade_out_curve" } })),
         }), &["cue"], false),
         tool("delete_cue", "Remove a cue and its button. undo brings it back.", json!({
             "cue": { "type": "string", "description": "Name or id" },
@@ -286,7 +302,7 @@ fn tools() -> Json {
         tool("edit_stage", "Move or change something on the plan. Only what you give changes.", with(json!({ "thing": { "type": "string", "description": "Name or id from list_stage" }, "kind": kind }), &thing), &["thing"], false),
         tool("remove_from_stage", "Take something off the plan. undo brings it back.", json!({ "thing": { "type": "string", "description": "Name or id from list_stage" } }), &["thing"], false),
         tool("undo", "Take back the last change to the show: cues, presets, pages, lights, the stage.", json!({}), &[], false),
-        tool("clear_lights", "Give lights back to the cues. All of them if none are named.", json!({ "fixtures": names }), &[], false),
+        tool("clear_lights", "Give lights back to the cues. All of them if none are named.", json!({ "fixtures": names, "leds": leds }), &[], false),
         tool("set_global", "Settings for the whole rig. Give one or more.", json!({
             "master": { "type": "number", "minimum": 0, "maximum": 1 },
             "blackout": { "type": "boolean" },
@@ -420,6 +436,24 @@ fn fading(v: &Json, now: &mut Option<Curve>) -> Result<(), String> {
     Ok(())
 }
 
+/// Curves for some values or lights, those with `key` in them.
+fn own_curves(show: &lichtwerk_core::Show, v: &Json, key: &str) -> Result<Option<Vec<FadePart>>, String> {
+    let Some(list) = v.as_array() else { return Ok(None) };
+    let mut out = vec![];
+    for p in list {
+        let Some(curve) = drawn(&p[key], false, Curve::fade)? else { continue };
+        curve.check_fade()?;
+        let list = |k: &str| if p[k].is_null() { json!([]) } else { p[k].clone() };
+        let names: Vec<String> = serde_json::from_value(list("fixtures")).map_err(|_| "\"fixtures\" must be a list of names")?;
+        out.push(FadePart { features: features(&list("features"))?, lights: crate::find_fixtures(show, &names)?, curve });
+    }
+    Ok(Some(out))
+}
+
+fn features(v: &Json) -> Result<Vec<Feature>, String> {
+    serde_json::from_value(v.clone()).map_err(|_| format!("\"features\" must be a list of: {}", FEATURES.iter().map(|f| f.1).collect::<Vec<_>>().join(", ")))
+}
+
 fn timing(show: &lichtwerk_core::Show, s: &mut Sequence, a: &Json) -> Result<(), String> {
     let num = |v: &Json, k: &str| match &v[k] {
         Json::Null => Ok(None),
@@ -429,11 +463,15 @@ fn timing(show: &lichtwerk_core::Show, s: &mut Sequence, a: &Json) -> Result<(),
         s.steps = steps.iter().map(|st| Ok(Step {
             preset: find_preset(show, st["preset"].as_str().or(st.as_str()).ok_or("every step needs a \"preset\"")?)?,
             hold: num(st, "hold")?, fade: num(st, "fade")?, beats: num(st, "beats")?.unwrap_or(1.0),
+            fade_curve: { let mut c = None; fading(&st["fade_curve"], &mut c)?; c },
         })).collect::<Result<_, String>>()?;
     }
     s.hold = num(a, "hold")?.unwrap_or(s.hold);
     s.fade = num(a, "fade")?.unwrap_or(s.fade);
     fading(&a["fade_curve"], &mut s.fade_curve)?;
+    if let Some(p) = own_curves(show, &a["own_curves"], "curve")? {
+        s.fade_parts = p;
+    }
     if let Some(b) = num(a, "beats_per_step")? {
         s.beat_multiplier = Some(b).filter(|b| *b != 0.0);
     }
@@ -500,6 +538,11 @@ fn edit(live: &Live, name: &str, a: &Json) -> Result<String, String> {
                 }
             }
             fading(&a["fade_out_curve"], &mut c.fade_out_curve)?;
+            for (k, to) in [("in", &mut c.fade_in_parts), ("out", &mut c.fade_out_parts)] {
+                if let Some(p) = own_curves(&show, &a["own_curves"], k)? {
+                    *to = p;
+                }
+            }
             let own = a["add_set_lights"].as_bool() == Some(true);
             if c != show.cues[&id] {
                 live.edit("Change cue", |s| s.set_cue(c))?;
@@ -828,6 +871,31 @@ fn call(live: &Live, allow: bool, name: &str, a: &Json) -> Result<Json, String> 
             commands.push(Command::Modify { of: of.id, modifier, value: value.filter(|_| a["slider"] != json!(true)) });
         }
         "show_page" => commands.push(Command::Page { page: text("page")?, fade: None }),
+        "set_defaults" => {
+            if !allow {
+                return Err(OFF.into());
+            }
+            let show = live.show();
+            let names: Vec<String> = serde_json::from_value(a["fixtures"].clone()).map_err(|_| "\"fixtures\" must be a list of names")?;
+            let ids = crate::find_fixtures(&show, &names)?;
+            if a["values"].is_null() == a["reset"].is_null() {
+                return Err("give either values or reset".into());
+            }
+            let n = if a["reset"].is_null() {
+                let values = serde_json::from_value(a["values"].clone()).map_err(|_| "\"values\" must be an object")?;
+                let leds: Vec<usize> = if a["leds"].is_null() { vec![] } else { serde_json::from_value(a["leds"].clone()).map_err(|_| "\"leds\" must be a list of numbers")? };
+                let mut look = lichtwerk_core::Look::new();
+                for f in show.fixtures.iter().filter(|f| ids.contains(&f.id)) {
+                    let props = view::parse_values(&show, f, &values)?;
+                    crate::set_part(&show, f, look.entry(f.id).or_default(), crate::beams_of(&show, f, &leds)?, props);
+                }
+                live.edit("Set default values", |s| s.set_defaults(&look, &[]))?
+            } else {
+                let about = features(&a["reset"])?;
+                live.edit("Reset default values", |s| s.reset_defaults(&ids, &about))?
+            };
+            return Ok(Json::String(format!("changed for {n} light(s)")));
+        }
         "group_lights" => {
             if !allow {
                 return Err(OFF.into());

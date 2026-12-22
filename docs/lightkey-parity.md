@@ -27,13 +27,16 @@ real show first.
 - [x] Copying values from one light to others, also to other types
 - [ ] Copying effects from one light to others
 - [x] Favourite colours, imported too
-- [ ] Setting single LEDs of a light by hand
+- [x] Setting single LEDs, rings or halves of a light by hand, picked on screen or by number
 - [x] Groups of lights, imported too; selecting all of one type, in one area or with arrow keys
 - [ ] Selecting lights by typing their name
-- [ ] Default values per light
-- [ ] Movement speed, frost pulses and all shutter pulses by hand
-- [ ] Gobo bouncing, and 11 of the 14 built-in movement paths
-- [ ] Fade curves of sequences, and for single lights or properties
+- [x] Default values per light: set, take over, go back to the original
+- [x] Movement speed, and every way a shutter can flash
+- [ ] Frost pulses, and how fast shutter pulses and random strobe go
+- [x] Gobos and prisms that swing to and fro, on every light that turns them both ways
+- [ ] 11 of the 14 built-in movement paths (we have ten of our own)
+- [x] Fade curves of sequences and steps, and for single lights or properties
+- [ ] Importing the fade curves of sequences and swinging gobos (no project at hand has any, so names are guesses)
 - [ ] Effect templates; finding the cues that use a preset; exporting presets
 
 ## Lights

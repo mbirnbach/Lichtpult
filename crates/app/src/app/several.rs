@@ -38,7 +38,7 @@ impl App {
             Ask::SameType => self.select_same_type(),
             Ask::Group => self.group_selected(),
             Ask::Ungroup => self.ungroup_selected(),
-            Ask::Clear => self.run(Command::ClearFixtures { fixtures: self.selected.iter().map(|l| l.to_string()).collect() }),
+            Ask::Clear => self.run(Command::ClearFixtures { fixtures: self.selected.iter().map(|l| l.to_string()).collect(), leds: vec![] }),
         }
     }
 
@@ -150,8 +150,10 @@ impl App {
             if ui.add_enabled(self.copied.is_some(), egui::Button::new("Paste")).clicked() {
                 self.paste_values();
             }
+            self.led_bar(ui);
             let on = self.spread.is_some();
             if ui.selectable_label(on, "Spread").on_hover_text("From one value at the first light to another at the last, such as a colour gradient or a fan of beams").clicked() {
+                self.leds = None;
                 self.spread = if on { None } else { Some(Spread { what: "", along: Along::default(), stops: vec![], lights: BTreeSet::new() }) };
             }
         }
@@ -373,7 +375,17 @@ impl App {
             });
             self.edited(r, "");
         }
-        if let Some(all) = use_it {
+        let single = self.leds.as_ref().is_some_and(|l| !l.is_empty());
+        if let Some(all) = use_it.as_ref().filter(|_| single) {
+            let look = FixtureLook { all: all.clone(), beams: Default::default() };
+            for (id, leds) in self.targets() {
+                let Some(f) = show.fixtures.iter().find(|f| f.id == id) else { continue };
+                let mut props = show.fit(&look, 1, f).all;
+                // The rest belongs to the whole light and stays as it is.
+                props.retain(|p, _| show.reach(f, p, &[0]).is_some());
+                self.run(Command::SetProps { fixtures: vec![id], props, leds });
+            }
+        } else if let Some(all) = use_it {
             self.run(Command::Paste { fixtures: self.selected.iter().copied().collect(), look: FixtureLook { all, beams: Default::default() }, beams: 1 });
         }
     }

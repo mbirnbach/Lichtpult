@@ -2,7 +2,9 @@
 
 use crate::theme::*;
 use eframe::egui::*;
-use lichtwerk_core::motion::{Curve, Path, PathKind, FADES};
+use lichtwerk_core::{feature::{FadePart, Feature, FEATURES}, motion::{Curve, Path, PathKind, FADES}};
+use std::collections::BTreeSet;
+use uuid::Uuid;
 
 const MARK: Color32 = Color32::from_rgb(120, 200, 255);
 const GRID: Color32 = Color32::from_rgb(60, 62, 100);
@@ -223,18 +225,93 @@ fn small(ui: &Ui, r: Rect, c: &Curve, ink: Color32) {
     ui.painter().add(Shape::line(line_of(c, r.shrink(5.0), true), Stroke::new(1.6, ink)));
 }
 
+/// Curves for some values or lights, and the lights that are selected.
+pub struct Own<'a> {
+    pub parts: &'a mut Vec<FadePart>,
+    pub selected: &'a BTreeSet<Uuid>,
+}
+
+fn part_name(p: &FadePart) -> String {
+    let mut words: Vec<&str> = FEATURES.iter().filter(|f| p.features.contains(&f.0)).map(|f| f.2).collect();
+    if words.len() > 2 {
+        words.truncate(2);
+        words.push("…");
+    }
+    let what = if words.is_empty() { "Everything".into() } else { words.join(", ") };
+    match p.lights.len() {
+        0 => what,
+        1 => format!("{what} of 1 light"),
+        n => format!("{what} of {n} lights"),
+    }
+}
+
+/// Which of the curves is shown, and what it is for.
+fn choose(ui: &mut Ui, own: &mut Own, at: &mut Option<usize>) -> bool {
+    let before = own.parts.clone();
+    ui.horizontal_wrapped(|ui| {
+        ui.selectable_value(at, None, "All values");
+        for (i, p) in own.parts.iter().enumerate() {
+            ui.push_id(i, |ui| ui.selectable_value(at, Some(i), part_name(p)));
+        }
+        if ui.button("+").on_hover_text("Let some values or lights fade in another way").clicked() {
+            own.parts.push(FadePart { features: vec![Feature::Dimmer], lights: vec![], curve: Curve::straight(&[(0.0, 0.0), (1.0, 1.0)]) });
+            *at = Some(own.parts.len() - 1);
+        }
+    });
+    let Some(p) = at.and_then(|i| own.parts.get_mut(i)) else { return *own.parts != before };
+    ui.separator();
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
+        for (f, _, name) in FEATURES {
+            let on = p.features.contains(&f);
+            if ui.selectable_label(on, name).clicked() {
+                if on { p.features.retain(|x| *x != f) } else { p.features.push(f) }
+            }
+        }
+    });
+    let mut gone = false;
+    ui.horizontal(|ui| {
+        if ui.selectable_label(p.lights.is_empty(), "All lights").clicked() {
+            p.lights.clear();
+        }
+        let some = match p.lights.len() { 0 => "Only the selected".into(), 1 => "1 light".into(), n => format!("{n} lights") };
+        if ui.add_enabled_ui(!own.selected.is_empty() || !p.lights.is_empty(), |ui| ui.selectable_label(!p.lights.is_empty(), some)).inner
+            .on_hover_text("Click to use the lights that are selected now").on_disabled_hover_text("Select lights first").clicked() && !own.selected.is_empty() {
+            p.lights = own.selected.iter().copied().collect();
+        }
+        gone = ui.button("Remove").clicked();
+    });
+    if gone {
+        own.parts.remove(at.take().unwrap_or(0));
+    }
+    ui.separator();
+    *own.parts != before
+}
+
 /// A button with the way something fades; a click opens it.
-pub fn fade(ui: &mut Ui, label: &str, c: &mut Option<Curve>) -> bool {
+pub fn fade(ui: &mut Ui, label: &str, c: &mut Option<Curve>, mut own: Option<Own>) -> bool {
     let straight = || Curve::straight(&[(0.0, 0.0), (1.0, 1.0)]);
     let (r, b) = ui.allocate_exact_size(vec2(28.0, 22.0), Sense::click());
     b.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
     ui.painter().rect_filled(r, 4, if b.hovered() { ACCENT } else { KEY });
     small(ui, r, c.as_ref().unwrap_or(&straight()), TEXT);
+    if own.as_ref().is_some_and(|o| !o.parts.is_empty()) {
+        ui.painter().circle_filled(r.right_top() + vec2(-4.0, 4.0), 3.0, MARK);
+    }
     let b = b.on_hover_text(label);
+    let which = b.id.with("which");
     let mut changed = false;
     Popup::menu(&b).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         ui.set_width(272.0);
-        let mut now = c.clone().unwrap_or_else(straight);
+        let mut at: Option<usize> = ui.data(|d| d.get_temp(which)).flatten();
+        if let Some(own) = &mut own {
+            at = at.filter(|i| *i < own.parts.len());
+            changed |= choose(ui, own, &mut at);
+            ui.data_mut(|d| d.insert_temp(which, at));
+        }
+        let mut part = own.and_then(|o| o.parts.get_mut(at?));
+        let mut drawn = false;
+        let mut now = part.as_ref().map(|p| p.curve.clone()).or(c.clone()).unwrap_or_else(straight);
         ui.horizontal(|ui| {
             for (key, name) in FADES {
                 let Some(ready) = Curve::fade(key) else { continue };
@@ -243,14 +320,18 @@ pub fn fade(ui: &mut Ui, label: &str, c: &mut Option<Curve>) -> bool {
                 ui.painter().rect_filled(r, 4, if now == ready { ACCENT } else { KEY });
                 small(ui, r, &ready, TEXT);
                 if b.on_hover_text(*name).clicked() {
-                    (now, changed) = (ready, true);
+                    (now, drawn) = (ready, true);
                 }
             }
         });
-        changed |= curve(ui, "Fade", &mut now, vec2(268.0, 130.0), true);
+        drawn |= curve(ui, "Fade", &mut now, vec2(268.0, 130.0), true);
         ui.label(RichText::new(CURVE_HINT).color(DIM));
-        if changed {
-            *c = Some(now).filter(|n| *n != straight());
+        if drawn {
+            changed = true;
+            match &mut part {
+                Some(p) => p.curve = now,
+                None => *c = Some(now).filter(|n| *n != straight()),
+            }
         }
     });
     changed

@@ -377,6 +377,9 @@ pub struct Step {
     pub hold: Option<f64>,
     pub fade: Option<f64>,
     pub beats: f64,
+    /// For a step with its own `fade`; `None` fades like the sequence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fade_curve: Option<crate::motion::Curve>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -401,6 +404,8 @@ pub struct Sequence {
     /// How steps fade into each other, from 0 to 1; `None` is straight.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fade_curve: Option<crate::motion::Curve>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fade_parts: Vec<crate::feature::FadePart>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -435,6 +440,11 @@ pub struct Cue {
     pub fade_in_curve: Option<crate::motion::Curve>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fade_out_curve: Option<crate::motion::Curve>,
+    /// Other curves for some lights or values.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fade_in_parts: Vec<crate::feature::FadePart>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fade_out_parts: Vec<crate::feature::FadePart>,
     pub hold: Option<f64>,
     /// Page, then frame or cuelist, then button. Compared in that order.
     pub priority: [i32; 3],

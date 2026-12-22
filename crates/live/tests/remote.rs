@@ -34,7 +34,7 @@ fn show() -> Show {
     }
     for (n, name, preset) in [(30, "Front Lights", 20), (31, "Back", 21), (40, "001 Intro", 21), (41, "002 Verse", 22)] {
         s.cues.insert(id(n), Cue {
-            id: id(n), name: name.into(), presets: vec![id(preset)], fade_in: 0.0, fade_out: 0.0, fade_in_curve: None, fade_out_curve: None, hold: None,
+            id: id(n), name: name.into(), presets: vec![id(preset)], fade_in: 0.0, fade_out: 0.0, fade_in_curve: None, fade_out_curve: None, fade_in_parts: vec![], fade_out_parts: vec![], hold: None,
             priority: [0; 3], group: (n >= 40).then_some(1), flash: false, sticky: false, level: 1.0, skip: false, startup: false, shutdown: false, guarded: false, modifiers: Default::default(),
         });
     }
@@ -132,7 +132,7 @@ fn assistant_session() {
     };
     assert_eq!(rpc("initialize", json!({ "protocolVersion": "2025-06-18" }))["protocolVersion"], "2025-06-18");
     assert_eq!(http(to, "", r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).0, 202);
-    assert_eq!(rpc("tools/list", json!({}))["tools"].as_array().unwrap().len(), 33);
+    assert_eq!(rpc("tools/list", json!({}))["tools"].as_array().unwrap().len(), 34);
 
     let rig: Json = serde_json::from_str(&call("list_fixtures", json!({})).0).unwrap();
     assert_eq!(rig[1]["position"]["order_in_model"], "2 of 3 from the left");
@@ -297,7 +297,7 @@ fn a_universe_that_goes_ends_dark() {
     live.add_output("spy".into(), Box::new(Spy(seen.clone())));
     let profile = patch::generic().remove(0);
     live.edit("Add", |s| s.add_lights(patch::NewLights { profile, mode: 0, name: "D1".into(), count: 1, pixels: 1, universe: 7, address: 0 })).unwrap();
-    live.apply(Command::SetFixtures { fixtures: vec!["D1".into()], values: [("dimmer".to_string(), 1.into())].into() }).unwrap();
+    live.apply(Command::SetFixtures { fixtures: vec!["D1".into()], values: [("dimmer".to_string(), 1.into())].into(), leds: vec![] }).unwrap();
     std::thread::sleep(Duration::from_millis(120));
     assert_eq!(seen.lock().unwrap().get(&7), Some(&255));
     live.undo(false).unwrap();
@@ -416,6 +416,14 @@ fn gobos_by_name_speed_and_angle() {
     assert_eq!((hand("goboRotationMode2"), hand("goboAngle2")), (Some(Value::State("indexed".into())), Some(Value::Num(90.0))));
     assert!(set(json!({ "prism": "3-facet", "prism_spin": 0.5 })).0);
     assert!(set(json!({ "prism_spin": 0 })).0);
+    // To and fro works where a prism or gobo turns both ways.
+    assert!(look().contains(r#""gobo2_bounce":{"turns_per_second""#));
+    assert!(set(json!({ "gobo2": "2 Star", "gobo2_bounce": 0.5 })).0);
+    assert_eq!((hand("goboRotationMode2"), hand("goboRotationSpeed2")), (Some(Value::State("bouncing".into())), Some(Value::Num(0.5))));
+    assert!(look().contains(r#""gobo2_bounce":0.5"#));
+    assert!(!set(json!({ "gobo2_bounce": 0.5, "gobo2_spin": 1 })).0 && !set(json!({ "gobo2_bounce": 0.5, "gobo2_angle": 9 })).0);
+    assert!(set(json!({ "gobo2_bounce": 0 })).0);
+    assert_eq!(hand("goboRotationMode2"), Some(Value::State("stopped".into())));
     assert_eq!(hand("prismRotationMode1"), Some(Value::State("stopped".into())));
     assert!(set(json!({ "gobo2": "open", "gobo2_spin": 0, "gobo2_angle": 10 })).0);
     // What the light does not have is refused, with what it has.
@@ -819,7 +827,7 @@ fn snapshot_and_back() {
     do_it(Command::PresetOn { preset: id(22) });
     do_it(Command::Master { level: 0.8 });
     do_it(Command::Modify { of: s.cues[&id(30)].modifiers.id, modifier: Modifier::Speed, value: Some(1.5) });
-    do_it(Command::SetFixtures { fixtures: vec!["L1".into()], values: [("dimmer".to_string(), json!(0.4))].into() });
+    do_it(Command::SetFixtures { fixtures: vec!["L1".into()], values: [("dimmer".to_string(), json!(0.4))].into(), leds: vec![] });
     let saved = live.snapshot();
     assert_eq!((saved.cues.clone(), saved.waiting.clone()), (vec![(id(30), 0.3)], vec![id(40)]), "a flash cue is only on while held");
     live.stop();
@@ -880,7 +888,7 @@ fn spread_group_and_paste() {
     }
 
     // What an effect or cue does can be copied, not only what was set by hand.
-    live.apply(Command::ClearFixtures { fixtures: vec![] }).unwrap();
+    live.apply(Command::ClearFixtures { fixtures: vec![], leds: vec![] }).unwrap();
     live.apply(Command::Activate { cue: "Front Lights".into(), fade: Some(0.0) }).unwrap();
     std::thread::sleep(Duration::from_millis(80));
     let (look, beams) = live.copy_light(id(10)).unwrap();
@@ -945,7 +953,7 @@ fn the_end_of_a_show() {
 
     // The lock: cues play, but not the one that is kept.
     let (live, _) = Live::start(live.show());
-    let hand = || Command::SetFixtures { fixtures: vec!["Head".into()], values: [("dimmer".to_string(), json!(1))].into() };
+    let hand = || Command::SetFixtures { fixtures: vec!["Head".into()], values: [("dimmer".to_string(), json!(1))].into(), leds: vec![] };
     live.set_guard(lichtwerk_live::Guard::NoEdits);
     live.apply(Command::Toggle { cue: "Play".into(), fade: None }).unwrap();
     for c in [Command::Toggle { cue: "home".into(), fade: None }, Command::CueLevel { cue: home.to_string(), level: 1.0 }] {
@@ -962,5 +970,56 @@ fn the_end_of_a_show() {
     let r = mcp::rpc(&live, true, &json!({ "id": 1, "method": "tools/call", "params": { "name": "edit_cue", "arguments": { "cue": "Play", "at_start": true, "at_end": true } } })).unwrap();
     assert_eq!(r["result"]["isError"], false, "{r}");
     assert!(live.show().cues[&play].startup && live.show().cues[&play].shutdown);
+    live.stop();
+}
+
+#[test]
+fn assistant_sets_leds_defaults_and_curves() {
+    let mut s = show();
+    let strip = patch::generic().into_iter().find(|p| p.name == "LED strip").unwrap();
+    let id = s.add_lights(patch::NewLights { profile: strip, mode: 0, name: "Strip".into(), count: 1, pixels: 6, universe: 1, address: 100 }).unwrap()[0];
+    let (live, _) = Live::start(Arc::new(s));
+    let ask = |name: &str, a: Json| {
+        let r = mcp::rpc(&live, true, &json!({ "id": 1, "method": "tools/call", "params": { "name": name, "arguments": a } })).unwrap()["result"].clone();
+        (r["isError"].as_bool().unwrap(), r["content"][0]["text"].as_str().unwrap().to_string())
+    };
+    let ok = |name: &str, a: Json| {
+        let (bad, text) = ask(name, a);
+        assert!(!bad, "{name}: {text}");
+        text
+    };
+    assert!(ok("list_fixtures", json!({})).contains(r#""leds":{"count":6"#));
+    ok("set_lights", json!({ "fixtures": ["Strip"], "leds": [1, 6], "values": { "color": "#ff0000", "dimmer": 1 } }));
+    let hand = || live.read(|e| e.overrides.get(&id).cloned().unwrap_or_default());
+    assert_eq!(hand().beams.keys().copied().collect::<Vec<_>>(), [0, 5]);
+    assert!(hand().all.is_empty());
+    ok("clear_lights", json!({ "fixtures": ["Strip"], "leds": [6] }));
+    assert_eq!(hand().beams.keys().copied().collect::<Vec<_>>(), [0]);
+    // A wrong number or a light without LEDs changes nothing.
+    for (who, leds) in [("Strip", json!([7])), ("Strip", json!([0])), ("L0", json!([1]))] {
+        assert!(ask("set_lights", json!({ "fixtures": [who], "leds": leds, "values": { "dimmer": 1 } })).0);
+    }
+    assert_eq!(hand().beams.len(), 1);
+    ok("clear_lights", json!({}));
+
+    ok("set_defaults", json!({ "fixtures": ["L0", "L1"], "values": { "dimmer": 0.2 } }));
+    std::thread::sleep(Duration::from_millis(80));
+    assert_eq!(live.read(|e| e.resolved()[&Uuid::from_u128(10)][0][&Prop::Dimmer].clone()), Value::Num(0.2));
+    assert!(ok("list_fixtures", json!({})).contains(r#""own_defaults":["dimmer"]"#));
+    ok("set_defaults", json!({ "fixtures": ["L0"], "reset": ["dimmer"] }));
+    assert_eq!(live.show().defaults.len(), 1);
+    ok("undo", json!({}));
+    assert_eq!(live.show().defaults.len(), 2);
+    for bad in [json!({ "fixtures": ["L0"] }), json!({ "fixtures": ["L0"], "values": { "dimmer": 2 } }), json!({ "fixtures": ["L2"], "reset": [] }), json!({ "fixtures": ["L0"], "reset": ["smell"] })] {
+        assert!(ask("set_defaults", bad.clone()).0, "took {bad}");
+    }
+
+    ok("edit_cue", json!({ "cue": "Back", "own_curves": [{ "features": ["color"], "fixtures": ["L1"], "in": "steps" }, { "features": ["dimmer"], "in": "early", "out": "smooth" }] }));
+    let c = live.show().cues[&Uuid::from_u128(31)].clone();
+    assert_eq!((c.fade_in_parts.len(), c.fade_out_parts.len(), c.fade_in_parts[0].lights.clone()), (2, 1, vec![Uuid::from_u128(11)]));
+    assert!(ok("list_cues", json!({})).contains(r#""in":"steps""#));
+    assert!(ask("edit_cue", json!({ "cue": "Back", "own_curves": [{ "features": ["smell"], "in": "steps" }] })).0);
+    ok("create_sequence", json!({ "name": "S", "steps": [{ "preset": "P0", "fade": 1, "fade_curve": "early" }, { "preset": "P1" }], "own_curves": [{ "features": ["dimmer"], "curve": "smooth" }] }));
+    assert!(ok("list_presets", json!({})).contains(r#""curve":"smooth""#));
     live.stop();
 }

@@ -9,7 +9,7 @@ pub mod view;
 
 use library::Library;
 use lichtwerk_core::*;
-use lichtwerk_core::several::{between, Along};
+use lichtwerk_core::{feature::FEATURES, several::{between, Along}};
 use lichtwerk_output::Output;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
@@ -60,11 +60,13 @@ pub enum Command {
     /// Gives lights the values of another one with `beams` LEDs, as far as they can.
     Paste { fixtures: Vec<Uuid>, look: FixtureLook, beams: u16 },
     /// Values as they are inside a show, by hand.
-    SetProps { fixtures: Vec<Uuid>, props: Props },
+    SetProps { fixtures: Vec<Uuid>, props: Props, #[serde(default)] leds: Vec<usize> },
     ClearProps { fixtures: Vec<Uuid>, props: Vec<Prop> },
     Tempo { bpm: f64 },
     Tap,
-    SetFixtures { fixtures: Vec<String>, values: BTreeMap<String, Json> },
+    /// Only some `leds`, counted from 1, or the whole light if none are named.
+    /// What the LEDs share changes for the whole light.
+    SetFixtures { fixtures: Vec<String>, values: BTreeMap<String, Json>, #[serde(default)] leds: Vec<usize> },
     /// Shows another page. Cues of the old page go out and return with it.
     Page { page: String, fade: Option<f64> },
     /// By id. Presets play on top of all cues.
@@ -72,7 +74,7 @@ pub enum Command {
     PresetOn { preset: Uuid },
     PresetOff { preset: Uuid },
     /// All fixtures if none are named.
-    ClearFixtures { #[serde(default)] fixtures: Vec<String> },
+    ClearFixtures { #[serde(default)] fixtures: Vec<String>, #[serde(default)] leds: Vec<usize> },
 }
 
 fn yes() -> bool {
@@ -1033,14 +1035,17 @@ impl Live {
                 }
                 format!("{n} fixture(s) set")
             }
-            Command::SetProps { fixtures, props } => {
+            Command::SetProps { fixtures, props, leds } => {
                 if props.values().any(|v| v.num().is_some_and(|n| !n.is_finite())) {
                     return Err("that is not a number".into());
                 }
-                let mut n = 0;
+                let mut set = vec![];
                 for f in show.fixtures.iter().filter(|f| fixtures.contains(&f.id)) {
-                    for_all(e.overrides.entry(f.id).or_default(), props.clone());
-                    n += 1;
+                    set.push((f, beams_of(&show, f, &leds)?));
+                }
+                let n = set.len();
+                for (f, beams) in set {
+                    set_part(&show, f, e.overrides.entry(f.id).or_default(), beams, props.clone());
                 }
                 format!("{n} fixture(s) set")
             }
@@ -1106,7 +1111,7 @@ impl Live {
                 e.deactivate_preset(preset, now, 0.0);
                 "preset off".into()
             }
-            Command::SetFixtures { fixtures, values } => {
+            Command::SetFixtures { fixtures, values, leds } => {
                 let ids = find_fixtures(&show, &fixtures)?;
                 if ids.is_empty() {
                     return Err("name at least one fixture".into());
@@ -1115,16 +1120,29 @@ impl Live {
                 let mut set = vec![];
                 for id in &ids {
                     let fx = show.fixtures.iter().find(|f| f.id == *id).ok_or("fixture is gone")?;
-                    set.push((*id, view::parse_values(&show, fx, &values)?));
+                    set.push((fx, beams_of(&show, fx, &leds)?, view::parse_values(&show, fx, &values)?));
                 }
-                for (id, props) in set {
-                    for_all(e.overrides.entry(id).or_default(), props);
+                let mut shared = BTreeSet::new();
+                for (fx, beams, props) in set {
+                    let whole = set_part(&show, fx, e.overrides.entry(fx.id).or_default(), beams, props);
+                    shared.extend(whole.iter().filter_map(lichtwerk_core::feature::Feature::of).filter_map(|x| FEATURES.iter().find(|f| f.0 == x)).map(|f| f.1));
                 }
-                format!("{} fixture(s) set", ids.len())
+                let whole = if shared.is_empty() { String::new() } else {
+                    format!("; the LEDs share {}, so that changed for the whole light", shared.into_iter().collect::<Vec<_>>().join(" and "))
+                };
+                format!("{} fixture(s) set{whole}", ids.len())
             }
-            Command::ClearFixtures { fixtures } => {
+            Command::ClearFixtures { fixtures, leds } => {
                 let ids = find_fixtures(&show, &fixtures)?;
-                if fixtures.is_empty() {
+                if !leds.is_empty() {
+                    for f in show.fixtures.iter().filter(|f| ids.contains(&f.id)) {
+                        let beams = beams_of(&show, f, &leds)?.unwrap_or_default();
+                        if let Some(l) = e.overrides.get_mut(&f.id) {
+                            l.beams.retain(|b, _| !beams.contains(b));
+                        }
+                    }
+                    e.overrides.retain(|_, l| !l.is_empty());
+                } else if fixtures.is_empty() {
                     e.overrides.clear();
                 } else {
                     ids.iter().for_each(|id| drop(e.overrides.remove(id)));
@@ -1195,7 +1213,7 @@ fn step_cuelist(e: &mut Engine, s: &mut Session, page: &Page, back: bool, fade: 
         }
         (_, Some(n)) => {
             match left {
-                Some(c) => e.activate_with(n, now, fade, c.fade_out_curve.clone()),
+                Some(c) => e.activate_with(n, now, fade, c.fading_out()),
                 None => e.activate(n, now, fade),
             };
             Some(n)
@@ -1247,6 +1265,33 @@ fn for_all(look: &mut FixtureLook, props: Props) {
     look.beams.values_mut().for_each(|b| b.retain(|p, _| !props.contains_key(p)));
     look.beams.retain(|_, b| !b.is_empty());
     look.all.extend(props);
+}
+
+/// The beams of LEDs counted from 1; `None` is the whole light.
+fn beams_of(show: &Show, f: &Fixture, leds: &[usize]) -> Result<Option<Vec<u16>>, String> {
+    if leds.is_empty() {
+        return Ok(None);
+    }
+    let have = show.leds(f);
+    if have.len() < 2 {
+        return Err(format!("{} has no LEDs that can be set one by one", f.name));
+    }
+    let mut out = vec![];
+    for n in leds {
+        out.extend(n.checked_sub(1).and_then(|i| have.get(i)).ok_or_else(|| format!("{} has LEDs 1 to {}", f.name, have.len()))?);
+    }
+    Ok(Some(out))
+}
+
+/// Returns what went to the whole light although only LEDs were meant.
+fn set_part(show: &Show, f: &Fixture, look: &mut FixtureLook, beams: Option<Vec<u16>>, props: Props) -> Vec<Prop> {
+    match beams {
+        Some(b) => show.set_leds(f, look, &b, props),
+        None => {
+            for_all(look, props);
+            vec![]
+        }
+    }
 }
 
 /// A preset takes over from the values set by hand.

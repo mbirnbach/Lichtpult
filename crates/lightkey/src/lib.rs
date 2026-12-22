@@ -6,7 +6,7 @@
 mod archive;
 
 use archive::{number, Archive, Node};
-use lichtwerk_core::{list::CueGroup, midi::{Action, Binding, Control, How}, modify::SPEEDS, motion::{Curve, Path, PathKind}, pattern::{ColorModel, Pattern}, stage::{Picture, StageObject, Thing}, *};
+use lichtwerk_core::{feature::{Curves, FadePart, Feature}, list::CueGroup, midi::{Action, Binding, Control, How}, modify::SPEEDS, motion::{Curve, Path, PathKind}, pattern::{ColorModel, Pattern}, stage::{Picture, StageObject, Thing}, *};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde_json::Value as J;
 use uuid::Uuid;
@@ -743,6 +743,12 @@ impl Reader {
         out
     }
 
+    /// No file at hand has a curve in a sequence, so the name is not certain.
+    fn step_curves(&mut self, n: Node) -> Curves {
+        let key = ["fadeConfigurationData", "crossfadeConfigurationData", "fadeInConfigurationData"].into_iter().find(|k| n.get(k).is_some());
+        key.map(|k| self.fade_curves(n, k)).unwrap_or_default()
+    }
+
     /// Registers a preset or sequence and returns its id.
     fn preset(&mut self, n: Node) -> Option<Uuid> {
         let pid = id(n, "UUID")?;
@@ -757,9 +763,11 @@ impl Reader {
                     hold: duration(c, "duration"),
                     fade: duration(c, "fadeDuration"),
                     beats: num(c, "length").max(1.0),
+                    fade_curve: self.step_curves(c).all,
                 }))
                 .collect();
             let variable = flag(n, "hasVariableFadeTimes");
+            let curves = self.step_curves(n);
             let mut seq = Sequence {
                 steps,
                 hold: num(n, "holdDuration").max(0.0),
@@ -774,7 +782,8 @@ impl Reader {
                 freeze_at_end: flag(n, "freezesAtEnd"),
                 smooth_moves: flag(n, "smoothesFixtureMovements"),
                 even_speed: flag(n, "usesConstantFixtureMovementVelocity"),
-                fade_curve: None,
+                fade_curve: curves.all,
+                fade_parts: curves.parts,
             };
             if !variable {
                 seq.steps.iter_mut().for_each(|s| s.fade = None);
@@ -965,21 +974,37 @@ impl Reader {
         }
     }
 
-    /// The curve for everything. Lightkey can also have others for some lights
-    /// or properties.
-    fn fade_curve(&mut self, n: Node, key: &str) -> Option<Curve> {
-        let bytes = n.get(key)?.data()?;
-        let j: J = plist::from_bytes(bytes).ok()?;
-        let items = j["items"].as_array()?;
-        let all = |i: &&J| ["features", "fixtureIDs"].iter().all(|k| i["criteria"][*k].as_array().is_none_or(|a| a.is_empty()));
-        if items.iter().any(|i| !all(&i)) {
-            self.warn("a fade curve for some lights or properties only was left out");
+    /// The curve for everything, and others for some lights or properties.
+    fn fade_curves(&mut self, n: Node, key: &str) -> Curves {
+        let mut out = Curves::default();
+        let Some(bytes) = n.get(key).and_then(Node::data) else { return out };
+        let j: J = plist::from_bytes(bytes).unwrap_or_default();
+        let Some(items) = j["items"].as_array() else { return out };
+        for i in items {
+            let words = |k: &str| -> Vec<String> { i["criteria"][k].as_array().into_iter().flatten().filter_map(|w| w.as_str().map(String::from)).collect() };
+            let (names, ids) = (words("features"), words("fixtureIDs"));
+            let Some(curve) = points(&i["curve"]) else {
+                self.warn("unreadable fade curve replaced by a straight one");
+                continue;
+            };
+            if names.is_empty() && ids.is_empty() {
+                out.all = Some(curve);
+                continue;
+            }
+            let mut features: Vec<Feature> = names.iter().filter_map(|n| feature(n)).collect();
+            features.dedup();
+            let lights: Vec<Uuid> = ids.iter().filter_map(|l| Uuid::parse_str(l).ok()).collect();
+            // Naming none would mean all of them.
+            if (features.is_empty() && !names.is_empty()) || (lights.is_empty() && !ids.is_empty()) {
+                self.warn("a fade curve for something unknown was left out");
+                continue;
+            }
+            out.parts.push(FadePart { features, lights, curve });
         }
-        let found = items.iter().find(all).and_then(|i| points(&i["curve"]));
-        if found.is_none() {
+        if out.all.is_none() && out.parts.is_empty() {
             self.warn("unreadable fade curve replaced by a straight one");
         }
-        found
+        out
     }
 
     fn cue(&mut self, n: Node, priority: [i32; 3], group: Option<u32>, flash: bool, listed: bool) -> Option<Uuid> {
@@ -994,8 +1019,10 @@ impl Reader {
         }
         // Only the ad hoc layer is unnamed to users; it goes on top.
         presets.sort_by_key(|p| self.show.presets[p].name.starts_with("#####"));
-        let fade_in_curve = self.fade_curve(n, "fadeInConfigurationData");
-        let fade_out_curve = self.fade_curve(n, "fadeOutConfigurationData").map(Curve::flipped);
+        let fade_in = self.fade_curves(n, "fadeInConfigurationData");
+        let mut fade_out = self.fade_curves(n, "fadeOutConfigurationData");
+        fade_out.all = fade_out.all.map(Curve::flipped);
+        fade_out.parts.iter_mut().for_each(|p| p.curve = p.curve.clone().flipped());
         let (i, o) = if listed { ("fadeDuration", "fadeDuration") } else { ("fadeInDuration", "fadeOutDuration") };
         let modifiers = self.modifiers(n);
         self.show.cues.insert(cid, Cue {
@@ -1004,8 +1031,10 @@ impl Reader {
             presets,
             fade_in: num(n, i).max(0.0),
             fade_out: num(n, o).max(0.0),
-            fade_in_curve,
-            fade_out_curve,
+            fade_in_curve: fade_in.all,
+            fade_out_curve: fade_out.all,
+            fade_in_parts: fade_in.parts,
+            fade_out_parts: fade_out.parts,
             hold: if listed { duration(n, "holdDuration") } else { None },
             priority,
             group,
@@ -1090,6 +1119,24 @@ fn fill_defaults(feature: &str, has_effect: bool, f: &mut FixtureLook) {
             }
         }
     }
+}
+
+/// What a property of Lightkey is about.
+fn feature(name: &str) -> Option<Feature> {
+    Some(match name {
+        "Intensity" => Feature::Dimmer,
+        "Shutter" => Feature::Shutter,
+        "PanTilt" => Feature::Position,
+        "Zoom" => Feature::Zoom,
+        "Focus" => Feature::Focus,
+        "Iris" => Feature::Iris,
+        "Frost" => Feature::Frost,
+        "Fog" => Feature::Fog,
+        n if n.starts_with("Gobo") => Feature::Gobo,
+        n if n.starts_with("Prism") => Feature::Prism,
+        n if n.starts_with("Color") || n == "GreenSaturation" => Feature::Color,
+        _ => return None,
+    })
 }
 
 fn rotation(mode: i64) -> String {

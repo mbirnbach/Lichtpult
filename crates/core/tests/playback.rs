@@ -77,7 +77,7 @@ fn add(s: &mut Show, n: u128, body: PresetBody, priority: i32, group: Option<u32
         fade_in: fade,
         fade_out: fade,
         fade_in_curve: None,
-        fade_out_curve: None,
+        fade_out_curve: None, fade_in_parts: vec![], fade_out_parts: vec![],
         hold: None,
         priority: [0, 0, priority],
         group,
@@ -180,11 +180,11 @@ fn chase(s: &mut Show, f: impl Fn(&mut Sequence)) -> Uuid {
     let steps = [0.0, 1.0].iter().enumerate().map(|(i, v)| {
         let id = Uuid::from_u128(100 + i as u128);
         s.presets.insert(id, Preset { name: String::new(), body: look(&[dim(*v)]) });
-        Step { preset: id, hold: None, fade: None, beats: 1.0 }
+        Step { preset: id, hold: None, fade: None, beats: 1.0, fade_curve: None }
     }).collect();
     let mut seq = Sequence {
         steps, hold: 1.0, fade: 1.0, time_scale: 1.0, beat_multiplier: None, repeat: 0,
-        reversed: false, autoreverse: false, random: false, freeze_at_end: false, smooth_moves: false, even_speed: false, fade_curve: None,
+        reversed: false, autoreverse: false, random: false, freeze_at_end: false, smooth_moves: false, even_speed: false, fade_curve: None, fade_parts: vec![],
     };
     f(&mut seq);
     add(s, 50, PresetBody::Sequence(seq), 5, None, 0.0)
@@ -309,11 +309,11 @@ fn smooth_moves_pass_every_position_on_time() {
     let steps = pans.iter().enumerate().map(|(i, p)| {
         let id = Uuid::from_u128(700 + i as u128);
         s.presets.insert(id, Preset { name: String::new(), body: look(&[(Prop::Pan, Value::Num(*p))]) });
-        Step { preset: id, hold: None, fade: None, beats: 1.0 }
+        Step { preset: id, hold: None, fade: None, beats: 1.0, fade_curve: None }
     }).collect();
     let seq = Sequence {
         steps, hold: 1.0, fade: 0.0, time_scale: 1.0, beat_multiplier: None, repeat: 0,
-        reversed: false, autoreverse: false, random: false, freeze_at_end: false, smooth_moves: true, even_speed: false, fade_curve: None,
+        reversed: false, autoreverse: false, random: false, freeze_at_end: false, smooth_moves: true, even_speed: false, fade_curve: None, fade_parts: vec![],
     };
     let c = add(&mut s, 50, PresetBody::Sequence(seq), 5, None, 0.0);
     let mut e = Engine::new(Arc::new(s));
@@ -443,11 +443,11 @@ fn speed_changes_without_a_jump() {
     for (n, v) in [(1, 0.0), (2, 1.0)] {
         add(&mut s, n, look(&[dim(v)]), 5, None, 0.0);
     }
-    let step = |n: u128| Step { preset: Uuid::from_u128(n), hold: None, fade: None, beats: 1.0 };
+    let step = |n: u128| Step { preset: Uuid::from_u128(n), hold: None, fade: None, beats: 1.0, fade_curve: None };
     // Ten seconds up, in a straight line.
     let body = PresetBody::Sequence(Sequence {
         steps: vec![step(1), step(2)], hold: 0.0, fade: 10.0, time_scale: 1.0, beat_multiplier: None, repeat: 1, freeze_at_end: true,
-        reversed: false, autoreverse: false, random: false, smooth_moves: false, even_speed: false, fade_curve: None,
+        reversed: false, autoreverse: false, random: false, smooth_moves: false, even_speed: false, fade_curve: None, fade_parts: vec![],
     });
     let q = add(&mut s, 3, body, 5, None, 0.0);
     let of = set(&mut s, q, Modifier::Speed, 1.0);

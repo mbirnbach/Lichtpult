@@ -57,6 +57,10 @@ for colour gradients or a fan of beams. Copy and paste give one light's look to 
 another type. Lights you often use together can be a group: one click selects all of it, a double
 click a single light. "+" below the colours keeps one as a favourite.
 
+**Single LEDs and defaults:** "Single LEDs" shows the selected strips, panels or multi-part lights
+up close, so you can click or drag over LEDs and set only those. Click the title of a card, such as
+"Dimmer", to make what you set the default: what the light does when nothing else tells it anything.
+
 **Playing from the keyboard:** in the Live view, Space goes to the next cue of the list and
 Shift+Space back. Arrow keys pick a button instead, Space presses it, plus and minus move a fader,
 and Esc lets go of it. Cmd+F (Ctrl+F) or F11 fills the screen.
@@ -135,14 +139,14 @@ target/debug/lichtwerk serve show.lightkeyproj --artnet 10.0.0.5     # no window
 
 | Works | Not yet |
 |---|---|
-| Lightkey import: patch, fixture data, positions, presets, sequences, cues, cuelists | Fade curves for single lights or properties, fade curves of sequences |
+| Lightkey import: patch, fixture data, positions, presets, sequences, cues, cuelists | Fade curves of sequences (no sample file yet) |
 | Priorities, crossfades, sequences on time or beat, master, freeze, trying changes out without the lights | |
 | Sliders for speed, brightness, hue, position and more of a running cue, frame or cuelist | |
 | Colour temperature, green, warm and cool white, amber, lime and UV | |
-| Movement, colour, dimmer and pattern effects down to single LEDs, gobo and prism rotation, gobo shake, spinning colour and gobo wheels, endless pan/tilt, split wheel colours | The other 11 of Lightkey's built-in movement paths |
-| Light groups, spreading values over lights, copying between lights, favourite colours | Copying effects between lights |
+| Movement, colour, dimmer and pattern effects down to single LEDs, gobo and prism rotation, swinging and shaking gobos, spinning colour and gobo wheels, endless pan/tilt, split wheel colours | The other 11 of Lightkey's built-in movement paths |
+| Light groups, spreading values over lights, copying between lights, favourite colours, single LEDs by hand, default values | Copying effects between lights |
 | Art-Net, sACN, Enttec DMX USB Pro and compatibles | Open DMX USB, RDM, Hue |
-| Desktop app: preview, live pages, palette, manual control, saving presets and shows, drawing effect curves, movement paths and fades, editing effects, sequences, cues, cuelists and pages, undo | Gobo bouncing |
+| Desktop app: preview, live pages, palette, manual control, saving presets and shows, drawing effect curves, movement paths and fades, editing effects, sequences, cues, cuelists and pages, undo | |
 | Stage plan: trusses, risers, instruments, people, labels, pictures, imported from Lightkey and MVR files too | JPEG 2000 pictures and the original colours of Lightkey drawings |
 | Patching: light types from GDTF files and the Open Fixture Library, generic and hand-made ones, addresses, places on the stage, changing the type of lights in a finished show | Updating a show from a newer MVR file, writing MVR files, effect channels of imported types, gobo and colour wheels and matrices in hand-made types |
 | Cuelists by hand, by hold time or with a crossfade slider, pause, repeat, groups of cues | |

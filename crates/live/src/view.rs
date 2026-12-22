@@ -1,7 +1,7 @@
 //! JSON views of the show for the UI and for AI clients.
 
 use std::sync::Arc;
-use lichtwerk_core::{render::SHAKES, effect::Kind, modify::MODIFIERS, motion::{Curve, FADES}, stage::Thing, *};
+use lichtwerk_core::{feature::{FadePart, FEATURES}, render::SHAKES, effect::Kind, modify::MODIFIERS, motion::{Curve, FADES}, stage::Thing, *};
 use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -25,23 +25,24 @@ pub fn states(show: &Show, f: &Fixture, want: Function) -> Vec<String> {
 /// The words for one wheel that puts something into the beam.
 pub struct Wheel {
     /// What is in the beam, how fast it turns, to which angle it is turned,
-    /// how fast it shakes, how fast the whole wheel turns.
-    pub keys: [&'static str; 5],
+    /// how fast it shakes, how fast the whole wheel turns, how fast it
+    /// swings to and fro.
+    pub keys: [&'static str; 6],
     pub label: &'static str,
     pub gobo: bool,
     pub n: u8,
 }
 
-const fn wheel(gobo: bool, n: u8, label: &'static str, keys: [&'static str; 5]) -> Wheel {
+const fn wheel(gobo: bool, n: u8, label: &'static str, keys: [&'static str; 6]) -> Wheel {
     Wheel { keys, label, gobo, n }
 }
 
 pub const WHEELS: [Wheel; 5] = [
-    wheel(true, 0, "Gobos", ["gobo", "gobo_spin", "gobo_angle", "gobo_shake", "gobo_wheel_spin"]),
-    wheel(true, 1, "Second gobo wheel", ["gobo2", "gobo2_spin", "gobo2_angle", "gobo2_shake", "gobo2_wheel_spin"]),
-    wheel(true, 2, "Third gobo wheel", ["gobo3", "gobo3_spin", "gobo3_angle", "gobo3_shake", "gobo3_wheel_spin"]),
-    wheel(false, 0, "Prism", ["prism", "prism_spin", "prism_angle", "prism_shake", "prism_wheel_spin"]),
-    wheel(false, 1, "Second prism", ["prism2", "prism2_spin", "prism2_angle", "prism2_shake", "prism2_wheel_spin"]),
+    wheel(true, 0, "Gobos", ["gobo", "gobo_spin", "gobo_angle", "gobo_shake", "gobo_wheel_spin", "gobo_bounce"]),
+    wheel(true, 1, "Second gobo wheel", ["gobo2", "gobo2_spin", "gobo2_angle", "gobo2_shake", "gobo2_wheel_spin", "gobo2_bounce"]),
+    wheel(true, 2, "Third gobo wheel", ["gobo3", "gobo3_spin", "gobo3_angle", "gobo3_shake", "gobo3_wheel_spin", "gobo3_bounce"]),
+    wheel(false, 0, "Prism", ["prism", "prism_spin", "prism_angle", "prism_shake", "prism_wheel_spin", "prism_bounce"]),
+    wheel(false, 1, "Second prism", ["prism2", "prism2_spin", "prism2_angle", "prism2_shake", "prism2_wheel_spin", "prism2_bounce"]),
 ];
 
 /// What a wheel does now. A light without a value there is open and still.
@@ -51,6 +52,8 @@ pub struct Turned {
     /// Turns per second, to the left below 0.
     pub spin: f64,
     pub angle: Option<f64>,
+    /// Turns per second while swinging to and fro.
+    pub bounce: f64,
     /// Shakes per second.
     pub shake: f64,
     /// Turns per second of the whole wheel, one gobo after the other.
@@ -96,6 +99,16 @@ impl Wheel {
         Some((-top("rotatingCCW"), top("rotatingCW"))).filter(|r| r.0 < r.1)
     }
 
+    /// Fastest swing to and fro. Lights that cannot do it alone need both directions.
+    fn bounces(&self, show: &Show, f: &Fixture) -> Option<f64> {
+        let (_, m) = show.mode(f)?;
+        let own = m.channels.iter().find(|c| c.function == self.rotation())?.ranges.iter().find(|r| r.state.as_deref() == Some("bouncing"));
+        match own {
+            Some(r) => Some(r.physical.map_or(2.0, |(a, b)| a.max(b))),
+            None => self.spins(show, f).map(|(l, r)| r.min(-l)),
+        }.filter(|m| *m > 0.0)
+    }
+
     fn angles(&self, show: &Show, f: &Fixture) -> Option<(f64, f64)> {
         let want = if self.gobo { Function::GoboAngle(self.n) } else { Function::PrismAngle(self.n) };
         has(show, f, |x| *x == want).then(|| physical(show, f, want).map_or((0.0, 360.0), |(a, b)| (a.min(b), a.max(b))))
@@ -118,6 +131,7 @@ impl Wheel {
         Turned {
             what: if what.is_empty() || what.starts_with("cycle") { "open".into() } else { what.into() },
             spin: match mode { "rotatingCW" => speed, "rotatingCCW" => -speed, _ => 0.0 },
+            bounce: if mode == "bouncing" { speed } else { 0.0 },
             angle: num(self.prop("Angle")).filter(|_| mode == "indexed"),
             shake: if state(self.prop("ShakeMode")) == "shaking" { num(self.prop("ShakeSpeed")).unwrap_or(1.0) } else { 0.0 },
             wheel: turning(what, num(self.prop("CycleSpeed"))),
@@ -249,6 +263,9 @@ pub fn controls(show: &Show, f: &Fixture) -> Json {
         }
         put("shutter", json!(shutter));
     }
+    if states(show, f, Function::MoveSpeed).iter().any(|s| s == "vector") {
+        put("move_speed", level.clone());
+    }
     for w in &WHEELS {
         let choices = w.choices(show, f);
         if choices.is_empty() {
@@ -260,6 +277,9 @@ pub fn controls(show: &Show, f: &Fixture) -> Json {
         }
         if let Some((lo, hi)) = w.angles(show, f) {
             put(w.keys[2], json!({ "degrees": [lo, hi] }));
+        }
+        if let Some(hi) = w.bounces(show, f) {
+            put(w.keys[5], json!({ "turns_per_second": [0.0, hi] }));
         }
         if let Some(hi) = w.shakes(show, f) {
             put(w.keys[3], json!({ "shakes_per_second": [0.0, hi] }));
@@ -362,6 +382,12 @@ pub fn parse_values(show: &Show, f: &Fixture, values: &BTreeMap<String, Json>) -
                 out.insert(Prop::Shutter, Value::State(if on { "strobe" } else { "open" }.into()));
                 out.insert(Prop::StrobeSpeed, hz);
             }
+            "move_speed" => {
+                let v = num(0.0, 1.0)?;
+                // At full speed a head follows as fast as it can.
+                out.insert(Prop::Other("speedMode".into()), Value::State(if v.num() < Some(1.0) { "vector" } else { "tracking" }.into()));
+                out.insert(Prop::Other("vectorSpeed".into()), v);
+            }
             k if EMITTERS.iter().any(|e| e.0 == k) => {
                 let prop = EMITTERS.iter().find(|e| e.0 == k).map(|e| e.1.clone());
                 out.extend(prop.zip(Some(num(0.0, 1.0)?)));
@@ -378,6 +404,16 @@ pub fn parse_values(show: &Show, f: &Fixture, values: &BTreeMap<String, Json>) -
                     let turns = num(lo, hi)?.num().unwrap_or(0.0);
                     out.extend([mode(if turns > 0.0 { "rotatingCW" } else if turns < 0.0 { "rotatingCCW" } else { "stopped" })]);
                     out.insert(w.prop("RotationSpeed"), Value::Num(turns.abs()));
+                } else if *key == w.keys[5] {
+                    let turns = num(0.0, w.bounces(show, f).unwrap_or(0.0))?;
+                    let on = turns.num() > Some(0.0);
+                    if on && values.get(w.keys[1]).is_some_and(|v| v.as_f64() != Some(0.0)) {
+                        return Err(format!("{key} turns both ways, so leave {} out", w.keys[1]));
+                    }
+                    if on || !values.contains_key(w.keys[1]) {
+                        out.extend([mode(if on { "bouncing" } else { "stopped" })]);
+                        out.insert(w.prop("RotationSpeed"), turns);
+                    }
                 } else if *key == w.keys[3] {
                     let hz = num(0.0, w.shakes(show, f).unwrap_or(0.0))?;
                     out.insert(w.prop("ShakeMode"), Value::State(if hz.num() > Some(0.0) { "shaking" } else { "stopped" }.into()));
@@ -395,8 +431,8 @@ pub fn parse_values(show: &Show, f: &Fixture, values: &BTreeMap<String, Json>) -
                         out.insert(w.slot(), Value::State("open".into()));
                     }
                 } else {
-                    if values.get(w.keys[1]).is_some_and(|v| v.as_f64() != Some(0.0)) {
-                        return Err(format!("{key} holds still, so leave {} out", w.keys[1]));
+                    if let Some(k) = [w.keys[1], w.keys[5]].into_iter().find(|k| values.get(*k).is_some_and(|v| v.as_f64() != Some(0.0))) {
+                        return Err(format!("{key} holds still, so leave {k} out"));
                     }
                     let (lo, hi) = w.angles(show, f).unwrap_or_default();
                     out.insert(w.prop("Angle"), num(lo, hi)?);
@@ -414,6 +450,36 @@ pub fn parse_values(show: &Show, f: &Fixture, values: &BTreeMap<String, Json>) -
         out.entry(Prop::Shutter).or_insert(Value::State("open".into()));
     }
     Ok(out)
+}
+
+/// How fast a head moves, 0..1.
+pub fn move_speed(p: &Props) -> f64 {
+    match p.get(&Prop::Other("speedMode".into())) {
+        Some(Value::State(s)) if s == "vector" => p.get(&Prop::Other("vectorSpeed".into())).and_then(Value::num).unwrap_or(0.0),
+        _ => 1.0,
+    }
+}
+
+/// A shutter's way to flash in words people read.
+pub fn shutter_name(state: &str) -> &str {
+    match state {
+        "closed" => "Closed",
+        "open" => "Open",
+        "strobe" => "Strobe",
+        "syncStrobe" => "Strobe together",
+        "randomStrobe" => "Random strobe",
+        "lightningStrobe" => "Lightning",
+        "pulseOpening" => "Pulse, opening",
+        "pulseClosing" => "Pulse, closing",
+        "pulseAlternating" => "Pulse, both ways",
+        s => s,
+    }
+}
+
+/// What a light has default values of its own for.
+fn defaults_of(show: &Show, f: &Fixture) -> Vec<&'static str> {
+    let Some(own) = show.defaults.get(&f.id) else { return vec![] };
+    FEATURES.iter().filter(|x| !lichtwerk_core::feature::part(own, &[x.0]).is_empty()).map(|x| x.1).collect()
 }
 
 /// Extent of the plan: (min x, max x, min y, max y).
@@ -505,6 +571,8 @@ fn live_values(e: &Engine, f: &Fixture) -> Json {
         v[w.keys[0]] = json!(t.what);
         if t.spin != 0.0 {
             v[w.keys[1]] = json!(round(t.spin));
+        } else if t.bounce != 0.0 {
+            v[w.keys[5]] = json!(round(t.bounce));
         } else if let Some(a) = t.angle {
             v[w.keys[2]] = json!(round(a));
         }
@@ -554,6 +622,22 @@ pub fn fixtures(e: &Engine) -> Json {
         });
         if let Some(g) = show.group_of(f.id) {
             v["group"] = json!(g.name);
+        }
+        let own = defaults_of(show, f);
+        if !own.is_empty() {
+            v["own_defaults"] = json!(own);
+        }
+        let leds = show.leds(f);
+        if leds.len() > 1 {
+            v["leds"] = json!({ "count": leds.len() });
+            // The ends of a strip say enough, and long lists tire.
+            if leds.len() <= 64 && f.placement.as_ref().is_some_and(|p| p.line.len() < 2) {
+                v["leds"]["places"] = leds.iter().map(|l| {
+                    let of: Vec<_> = l.iter().filter_map(|b| show.beam_position(f, *b)).collect();
+                    let mean = |k: &dyn Fn(&(f64, f64)) -> f64| of.iter().map(k).sum::<f64>() / of.len().max(1) as f64;
+                    json!([share(mean(&|p| p.0), x0, x1), share(mean(&|p| p.1), y0, y1)])
+                }).collect();
+            }
         }
         if let Some(p) = &f.placement {
             let (x, y) = (share(p.x, x0, x1), share(p.y, y0, y1));
@@ -694,8 +778,21 @@ pub fn cues(show: &Show) -> Json {
             "fade_out": c.fade_out,
             "fade_in_curve": fade(&c.fade_in_curve),
             "fade_out_curve": fade(&c.fade_out_curve),
+            "own_curves": parts(show, &c.fade_in_parts, "in").into_iter().chain(parts(show, &c.fade_out_parts, "out")).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
     })).collect()
+}
+
+/// Fade curves of some lights or values.
+fn parts(show: &Show, parts: &[FadePart], key: &str) -> Vec<Json> {
+    parts.iter().map(|p| {
+        let mut v = json!({
+            "features": p.features,
+            "fixtures": show.fixtures.iter().filter(|f| p.lights.contains(&f.id)).map(|f| &f.name).collect::<Vec<_>>(),
+        });
+        v[key] = fade(&Some(p.curve.clone()));
+        v
+    }).collect()
 }
 
 /// A group of sliders on a page.
@@ -775,9 +872,9 @@ fn contents(show: &Show, body: &PresetBody) -> Json {
     match body {
         PresetBody::Sequence(s) => json!({
             "steps": s.steps.iter().map(|st| json!({
-                "preset": show.presets.get(&st.preset).map(|p| &p.name), "hold": st.hold, "fade": st.fade, "beats": st.beats,
+                "preset": show.presets.get(&st.preset).map(|p| &p.name), "hold": st.hold, "fade": st.fade, "beats": st.beats, "fade_curve": fade(&st.fade_curve),
             })).collect::<Vec<_>>(),
-            "hold": s.hold, "fade": s.fade, "fade_curve": fade(&s.fade_curve), "beats_per_step": s.beat_multiplier, "repeat": s.repeat,
+            "hold": s.hold, "fade": s.fade, "fade_curve": fade(&s.fade_curve), "own_curves": parts(show, &s.fade_parts, "curve"), "beats_per_step": s.beat_multiplier, "repeat": s.repeat,
         }),
         PresetBody::Look { look, effects } => json!({
             "fixed_values_for": look.keys().filter_map(light).collect::<Vec<_>>(),

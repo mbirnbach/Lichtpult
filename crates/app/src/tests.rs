@@ -59,7 +59,7 @@ fn small() -> Show {
     s.presets.insert(id(21), look(11, 1.0));
     for (n, name, preset) in [(30, "Half", 20), (31, "Fade", 21)] {
         s.cues.insert(id(n), Cue {
-            id: id(n), name: name.into(), presets: vec![id(preset)], fade_in: 0.0, fade_out: 0.0, fade_in_curve: None, fade_out_curve: None, hold: None,
+            id: id(n), name: name.into(), presets: vec![id(preset)], fade_in: 0.0, fade_out: 0.0, fade_in_curve: None, fade_out_curve: None, fade_in_parts: vec![], fade_out_parts: vec![], hold: None,
             priority: [0; 3], group: None, flash: false, sticky: false, level: 1.0, skip: false, startup: false, shutdown: false, guarded: false, modifiers: Default::default(),
         });
     }
@@ -166,7 +166,7 @@ fn save_a_preset_and_the_show() {
     let (mut h, live) = harness(small());
     let set = |v: f64| {
         let values = [("dimmer".to_string(), v.into())].into();
-        live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec!["L10".into()], values }).unwrap();
+        live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec!["L10".into()], values, leds: vec![] }).unwrap();
     };
     set(0.8);
     h.run_steps(3);
@@ -201,7 +201,7 @@ fn save_a_preset_and_the_show() {
 #[test]
 fn unsaved_changes_are_not_lost_silently() {
     let (mut h, live) = harness(small());
-    live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec!["L10".into()], values: [("dimmer".to_string(), 1.into())].into() }).unwrap();
+    live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec!["L10".into()], values: [("dimmer".to_string(), 1.into())].into(), leds: vec![] }).unwrap();
     h.run_steps(2);
     click(&mut h, "Save as preset");
     h.get_by_role(Role::TextInput).type_text("Keep");
@@ -1511,8 +1511,8 @@ fn spread_and_copy_in_the_window() {
     click(&mut h, "Swap");
     assert!(value(2, Prop::Dimmer).unwrap().num() < Some(0.05));
     // The colour of the outer lights is what a new spread starts from.
-    live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec!["P1".into()], values: [("color".to_string(), serde_json::json!("#ff0000"))].into() }).unwrap();
-    live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec!["P5".into()], values: [("color".to_string(), serde_json::json!("#0000ff"))].into() }).unwrap();
+    live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec!["P1".into()], values: [("color".to_string(), serde_json::json!("#ff0000"))].into(), leds: vec![] }).unwrap();
+    live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec!["P5".into()], values: [("color".to_string(), serde_json::json!("#0000ff"))].into(), leds: vec![] }).unwrap();
     std::thread::sleep(Duration::from_millis(60));
     h.run_steps(2);
     click(&mut h, "Outside to middle");
@@ -1581,7 +1581,7 @@ fn locked_window() {
     h.run_steps(3);
     assert!(h.query_by_label("Done").is_none());
     assert!(live.edit("x", |s| { s.add_page("x"); Ok(()) }).is_err() && live.undo(false).is_err());
-    let set = lichtwerk_live::Command::SetFixtures { fixtures: vec!["L10".into()], values: [("dimmer".to_string(), serde_json::json!(1))].into() };
+    let set = lichtwerk_live::Command::SetFixtures { fixtures: vec!["L10".into()], values: [("dimmer".to_string(), serde_json::json!(1))].into(), leds: vec![] };
     assert!(live.apply(set.clone()).is_err());
     assert!(Arc::ptr_eq(&before, &live.show()));
     let cue = before.cues.values().next().unwrap().name.clone();
@@ -1674,4 +1674,107 @@ fn page_from_the_keyboard() {
     assert_eq!(names(), ["Act 1", "Frame songs"]);
     click(&mut h, "Ungroup");
     assert_eq!((names().len(), live.show().pages[0].cuelist.len()), (1, 4));
+}
+
+#[test]
+fn single_leds_and_default_values() {
+    let mut s = small();
+    let kind = |n: &str| lichtwerk_core::patch::generic().into_iter().find(|p| p.name == n).unwrap();
+    let new = |profile, name: &str, count, pixels, address| lichtwerk_core::patch::NewLights { profile, mode: 0, name: name.into(), count, pixels, universe: 1, address };
+    let strips = s.add_lights(new(kind("LED strip"), "Strip 1", 2, 10, 100)).unwrap();
+    s.place_lights(&[(strips[0], 0.0, 60.0), (strips[1], 0.0, 90.0)]).unwrap();
+    let (mut h, live) = harness(s);
+    let beams = |i: usize| -> Vec<u16> { live.read(|e| e.overrides.get(&strips[i]).map(|l| l.beams.keys().copied().collect()).unwrap_or_default()) };
+
+    // Ordinary lights have no such button.
+    click(&mut h, "L10");
+    assert!(h.query_by_label("Single LEDs").is_none());
+    click(&mut h, "Strip 1");
+    h.key_down(Key::A);
+    h.key_up(Key::A);
+    click(&mut h, "Single LEDs");
+    assert!(h.query_by_label("L10").is_none(), "a close look at the strip only");
+    click(&mut h, "Strip 1 LED 3");
+    h.get_by_role_and_label(Role::Slider, "Dimmer").click();
+    h.run_steps(3);
+    assert_eq!(beams(0), [2]);
+
+    // A drag picks a range, Shift adds to it.
+    let at = |h: &Harness<'static, Option<App>>, n: usize| h.get_by_label(&format!("Strip 1 LED {n}")).rect().center();
+    let (a, b) = (at(&h, 5) - vec2(0.0, 40.0), at(&h, 7) + vec2(0.0, 40.0));
+    drag(&mut h, a, b);
+    h.get_by_role_and_label(Role::Slider, "Dimmer").click();
+    h.run_steps(3);
+    assert_eq!(beams(0), [2, 4, 5, 6]);
+    std::thread::sleep(Duration::from_millis(60));
+    h.run_steps(2);
+    shot(&mut h, "leds");
+
+    // By number.
+    h.get_by_label("Numbers of the LEDs").click();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.get_by_label("Numbers of the LEDs").type_text("9-10");
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Slider, "Dimmer").click();
+    h.run_steps(3);
+    assert_eq!(beams(0), [2, 4, 5, 6, 8, 9]);
+
+    // Escape goes back to the plan with the strip still selected; now it is all of it.
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    h.get_by_label("1 light selected");
+    h.get_by_label("L10");
+    h.get_by_role_and_label(Role::Slider, "Dimmer").click();
+    h.run_steps(3);
+    assert!(beams(0).is_empty() && beams(1).is_empty());
+
+    // What is set by hand becomes the default, and stays when the hand lets go.
+    click(&mut h, "L10");
+    h.get_by_role_and_label(Role::Slider, "Dimmer").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Dimmer").click();
+    h.run_steps(3);
+    shot(&mut h, "defaults");
+    click(&mut h, "Use as default");
+    live.apply(lichtwerk_live::Command::ClearFixtures { fixtures: vec![], leds: vec![] }).unwrap();
+    wait("default", || (level(&live, 10) - 0.5).abs() < 0.05);
+    assert!(live.read(|e| e.overrides.is_empty()));
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Dimmer").click();
+    h.run_steps(3);
+    click(&mut h, "Set to default");
+    assert_eq!(live.read(|e| e.overrides.len()), 1);
+    h.get_by_role_and_label(Role::Button, "Dimmer").click();
+    h.run_steps(3);
+    click(&mut h, "Forget default");
+    assert!(live.show().defaults.is_empty());
+}
+
+#[test]
+fn some_values_fade_in_their_own_way() {
+    use lichtwerk_core::{feature::Feature, motion::Curve};
+    let (mut h, live) = harness(small());
+    let cue = || live.show().cues[&Uuid::from_u128(30)].clone();
+    click(&mut h, "L11");
+    click(&mut h, "Live");
+    click(&mut h, "Edit page");
+    click(&mut h, "Half");
+    click(&mut h, "How it fades in");
+    click(&mut h, "+");
+    click(&mut h, "Colour");
+    click(&mut h, "Slow start");
+    let now = cue();
+    assert_eq!(now.fade_in_curve, None);
+    assert_eq!((now.fade_in_parts.len(), now.fade_in_parts[0].features.clone()), (1, vec![Feature::Dimmer, Feature::Color]));
+    assert_eq!(Some(now.fade_in_parts[0].curve.clone()), Curve::fade("slow_start"));
+    shot(&mut h, "fade_parts");
+    click(&mut h, "All values");
+    click(&mut h, "Smooth");
+    assert_eq!((cue().fade_in_curve, Some(cue().fade_in_parts[0].curve.clone())), (Curve::fade("smooth"), Curve::fade("slow_start")));
+    click(&mut h, "Dimmer, Colour");
+    click(&mut h, "Remove");
+    assert!(cue().fade_in_parts.is_empty());
 }

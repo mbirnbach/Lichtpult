@@ -145,7 +145,7 @@ impl Show {
         let id = Uuid::new_v4();
         let name = self.cue_name(name);
         self.cues.insert(id, Cue {
-            id, name, presets, fade_in: fade, fade_out: fade, fade_in_curve: None, fade_out_curve: None, hold: None, priority,
+            id, name, presets, fade_in: fade, fade_out: fade, fade_in_curve: None, fade_out_curve: None, fade_in_parts: vec![], fade_out_parts: vec![], hold: None, priority,
             group: None, flash: false, sticky: false, level: 1.0, skip: false, startup: false, shutdown: false, guarded: false, modifiers: Default::default(),
         });
         id
@@ -228,9 +228,8 @@ impl Show {
         if !ok(new.fade_in) || !ok(new.fade_out) || !new.hold.is_none_or(ok) {
             return Err("times must be between 0 and 3600 seconds".into());
         }
-        for c in [&new.fade_in_curve, &new.fade_out_curve].into_iter().flatten() {
-            c.check_fade()?;
-        }
+        new.fading_in().check()?;
+        new.fading_out().check()?;
         if let Some(p) = new.presets.iter().find(|p| !self.presets.contains_key(p)) {
             return Err(format!("there is no preset {p}"));
         }
@@ -312,6 +311,7 @@ impl Show {
         if let Some(c) = self.cues.get_mut(&new) {
             (c.fade_in, c.fade_out, c.hold, c.flash, c.level) = (old.fade_in, old.fade_out, old.hold, old.flash, old.level);
             (c.fade_in_curve, c.fade_out_curve) = (old.fade_in_curve, old.fade_out_curve);
+            (c.fade_in_parts, c.fade_out_parts) = (old.fade_in_parts, old.fade_out_parts);
             c.priority[2] = old.priority[2];
             c.modifiers = old.modifiers.copy();
             (c.shutdown, c.guarded) = (old.shutdown, old.guarded);

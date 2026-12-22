@@ -416,7 +416,7 @@ impl App {
             }
             ui.horizontal(|ui| {
                 number(ui, "Fade to the next", &mut s.fade, 0.0..=3600.0, 0.02, " s");
-                draw::fade(ui, "How it fades", &mut s.fade_curve);
+                draw::fade(ui, "How it fades", &mut s.fade_curve, Some(draw::Own { parts: &mut s.fade_parts, selected: &self.selected }));
             });
             if !beat {
                 // Shown as speed, since larger is faster for everyone else.
@@ -477,7 +477,7 @@ impl App {
         for (i, st) in s.steps.iter_mut().enumerate() {
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 26.0), Sense::hover());
             rows.push(r);
-            let name = Rect::from_min_max(r.min, pos2(r.right() - 196.0, r.max.y));
+            let name = Rect::from_min_max(r.min, pos2(r.right() - 230.0, r.max.y));
             let k = ui.interact(name, ui.scope_id().with(("step", i)), Sense::click_and_drag());
             k.dnd_set_drag_payload(Dragged(i));
             let text = show.presets.get(&st.preset).map_or("", |p| p.name.as_str());
@@ -508,6 +508,9 @@ impl App {
                     *own = Some(v).filter(|v| (v - all).abs() > 1e-9);
                 }
             };
+            if st.fade.is_some() {
+                draw::fade(&mut side, &format!("How step {} fades", i + 1), &mut st.fade_curve, None);
+            }
             time(&mut side, &mut st.fade, fade, "Fade after step");
             if beat {
                 let d = side.add(DragValue::new(&mut st.beats).range(0.25..=64.0).speed(0.02).max_decimals(2).suffix(" ×")).on_hover_text("Length of this step");

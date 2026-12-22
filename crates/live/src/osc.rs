@@ -142,12 +142,12 @@ fn fixtures(live: &Live, here: &Here, addr: &str) -> Result<Vec<Command>, String
     }
     let ids: Vec<Uuid> = hits.iter().map(|f| f.id).collect();
     match *what {
-        ["clear"] => Ok(vec![Command::ClearFixtures { fixtures: ids.iter().map(Uuid::to_string).collect() }]),
+        ["clear"] => Ok(vec![Command::ClearFixtures { fixtures: ids.iter().map(Uuid::to_string).collect(), leds: vec![] }]),
         [key, "clear"] => Ok(vec![Command::ClearProps { fixtures: ids, props: cleared(key).ok_or("no such property")? }]),
         // Wheels and colours differ from light to light.
         [key] => hits.iter().map(|f| {
             let now = live.read(|e| e.resolved().get(&f.id).and_then(|b| b.first()).cloned()).unwrap_or_default();
-            Ok(Command::SetProps { fixtures: vec![f.id], props: property(here, f, &now, key)? })
+            Ok(Command::SetProps { fixtures: vec![f.id], props: property(here, f, &now, key)?, leds: vec![] })
         }).collect(),
         _ => Err("address not supported".into()),
     }

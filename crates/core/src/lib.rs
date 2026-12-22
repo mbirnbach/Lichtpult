@@ -6,6 +6,8 @@
 pub mod edit;
 pub mod effect;
 pub mod engine;
+pub mod feature;
+pub mod leds;
 pub mod midi;
 pub mod model;
 pub mod list;

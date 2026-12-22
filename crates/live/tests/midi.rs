@@ -194,10 +194,10 @@ fn leaving_a_cue_takes_its_own_fade_time() {
 #[test]
 fn a_cue_ends_with_its_sequence() {
     let (mut s, id) = show();
-    let step = Step { preset: Uuid::nil(), hold: None, fade: None, beats: 1.0 };
+    let step = Step { preset: Uuid::nil(), hold: None, fade: None, beats: 1.0, fade_curve: None };
     let seq = Sequence {
         steps: vec![step.clone(), step], hold: 0.1, fade: 0.0, time_scale: 1.0, beat_multiplier: None, repeat: 2,
-        reversed: false, autoreverse: false, random: false, freeze_at_end: false, smooth_moves: false, even_speed: false, fade_curve: None,
+        reversed: false, autoreverse: false, random: false, freeze_at_end: false, smooth_moves: false, even_speed: false, fade_curve: None, fade_parts: vec![],
     };
     let p = Uuid::new_v4();
     s.presets.insert(p, Preset { name: "S".into(), body: PresetBody::Sequence(seq) });

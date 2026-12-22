@@ -697,19 +697,20 @@ impl App {
         if fader.is_some() {
             ui.horizontal(|ui| {
                 seconds(ui, "Fade in", &mut cue.fade_in);
-                crate::draw::fade(ui, "How it fades in", &mut cue.fade_in_curve);
+                crate::draw::fade(ui, "How it fades in", &mut cue.fade_in_curve, Some(crate::draw::Own { parts: &mut cue.fade_in_parts, selected: &self.selected }));
             });
             ui.horizontal(|ui| {
                 seconds(ui, "Fade out", &mut cue.fade_out);
-                crate::draw::fade(ui, "How it fades out", &mut cue.fade_out_curve);
+                crate::draw::fade(ui, "How it fades out", &mut cue.fade_out_curve, Some(crate::draw::Own { parts: &mut cue.fade_out_parts, selected: &self.selected }));
             });
         } else {
             ui.horizontal(|ui| {
                 if seconds(ui, "Fade", &mut cue.fade_in) {
                     cue.fade_out = cue.fade_in;
                 }
-                if crate::draw::fade(ui, "How it fades", &mut cue.fade_out_curve) {
+                if crate::draw::fade(ui, "How it fades", &mut cue.fade_out_curve, Some(crate::draw::Own { parts: &mut cue.fade_out_parts, selected: &self.selected })) {
                     cue.fade_in_curve = cue.fade_out_curve.clone();
+                    cue.fade_in_parts = cue.fade_out_parts.clone();
                 }
             });
             ui.horizontal(|ui| {
