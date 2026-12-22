@@ -330,6 +330,7 @@ impl App {
                 ctx.send_viewport_cmd_to(front, ViewportCommand::Fullscreen(!on));
             }
             Action::LiveWindow => self.new_live_window(),
+            Action::Split(n) => self.split(ctx, n),
             Action::PreviewWindow => self.toggle_preview_window(),
             Action::CloseWindow => self.close_front(ctx),
             Action::MoreLights => self.more_lights(),
@@ -685,6 +686,9 @@ impl App {
             self.edit_page(ui);
             return;
         }
+        if self.is_split() {
+            return self.split_page(ui);
+        }
         self.play_page(ui, self.live.page(), true);
     }
 
@@ -768,7 +772,7 @@ impl App {
         if all.is_empty() {
             return;
         }
-        Panel::bottom("sliders").exact_size(62.0).show_separator_line(false).frame(egui::Frame::NONE.inner_margin(Margin { top: 6, ..Margin::ZERO })).show(ui, |ui| {
+        Panel::bottom(ui.scope_id().with("sliders")).exact_size(62.0).show_separator_line(false).frame(egui::Frame::NONE.inner_margin(Margin { top: 6, ..Margin::ZERO })).show(ui, |ui| {
             ScrollArea::horizontal().id_salt("sliders").auto_shrink(false).show(ui, |ui| ui.horizontal(|ui| {
                 for (name, of, m) in all {
                     self.slider(ui, &name, of, m);
@@ -1806,7 +1810,9 @@ impl App {
                     ui.separator();
                     if self.tab == Tab::Live {
                         let show = self.show.clone();
-                        for (i, p) in show.pages.iter().enumerate() {
+                        // Side by side, each has a menu of its own.
+                        let tabs = if self.is_split() && !self.editor.on { &[][..] } else { &show.pages[..] };
+                        for (i, p) in tabs.iter().enumerate() {
                             let r = ui.selectable_label(i == self.live.page(), &p.name);
                             r.context_menu(|ui| self.midi_menu(ui, Job::Page { page: p.name.clone() }));
                             if r.clicked() {

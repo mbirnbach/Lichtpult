@@ -2,6 +2,7 @@
 //! or comes in, and what controllers and other programs send.
 
 use super::*;
+use lichtwerk_core::midi::{Binding, Control};
 use lichtwerk_live::log::{Came, Entry, Kind};
 
 const COLS: usize = 16;
@@ -22,6 +23,8 @@ pub struct Look {
     kind: Option<Kind>,
     entries: Vec<Entry>,
     turn: u64,
+    /// The assignment to point out in the MIDI window, and since when.
+    pub found: Option<(Binding, Instant)>,
 }
 
 impl App {
@@ -119,6 +122,7 @@ impl App {
             let r = ui.add(TextEdit::singleline(&mut l.filter).hint_text("Find").desired_width(140.0));
             r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Find in the log"));
         });
+        let mut find = None;
         let words = l.filter.to_lowercase();
         let fits = |e: &&Entry| e.kind.is_none() || (l.kind.is_none() || e.kind == l.kind) && {
             let line = e.line().to_lowercase();
@@ -168,10 +172,33 @@ impl App {
                         Came::Done(_) => TEXT,
                         Came::Nothing(_) | Came::Sent => DIM,
                     };
+                    // Clips have no row in the list.
+                    if let Some(b) = e.by.as_ref().filter(|b| !matches!(b.control, Control::Clip { .. })) {
+                        if ui.small_button("Show").on_hover_text("Shows this assignment under MIDI and keys").clicked() {
+                            find = Some(b.clone());
+                        }
+                    }
                     ui.add(Label::new(RichText::new(e.result()).color(color)).truncate());
                 });
             }
         });
+        if let Some(b) = find {
+            self.find_assignment(b);
+        }
+    }
+
+    pub fn find_assignment(&mut self, b: Binding) {
+        if self.refuse() {
+            return;
+        }
+        if !self.show.midi.contains(&b) {
+            return self.tell("This assignment was changed or removed since then".into(), true);
+        }
+        if !b.set.is_empty() {
+            self.midi.choose_set(Some(&b.set));
+        }
+        self.midi_open = true;
+        self.look.found = Some((b, Instant::now()));
     }
 }
 

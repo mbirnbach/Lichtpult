@@ -13,7 +13,16 @@ pub struct Kept {
     at: Option<[f32; 4]>,
     #[serde(default)]
     full: bool,
+    /// Pages next to the first one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    more: Vec<String>,
+    /// The main window, which is only here if it has more pages.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    main: bool,
 }
+
+/// More would be too narrow for a finger.
+pub const MOST_COLUMNS: usize = 4;
 
 struct Pane {
     id: u64,
@@ -29,6 +38,8 @@ struct Pane {
     now: Option<[f32; 4]>,
     full: bool,
     drag: Option<Pos2>,
+    /// How many pages stand next to the first one.
+    more: usize,
 }
 
 impl Pane {
@@ -39,8 +50,10 @@ impl Pane {
 
 #[derive(Default)]
 pub struct Windows {
-    /// Those with a Live page are in the order of [`Live::pages`].
+    /// Their pages are in this order in [`Live::pages`], after those of the main window.
     panes: Vec<Pane>,
+    /// How many pages the main window has next to its first one.
+    more: usize,
     next: u64,
     /// The screens there are, to not open a window where none is any more.
     screens: Vec<Rect>,
@@ -59,10 +72,63 @@ impl App {
 
     fn open_pane(&mut self, preview: bool, at: Option<[f32; 4]>, full: bool) {
         self.windows.next += 1;
-        self.windows.panes.push(Pane { id: self.windows.next, preview, start: at, start_full: full, placed: false, look: 0, now: at, full, drag: None });
+        self.windows.panes.push(Pane { id: self.windows.next, preview, start: at, start_full: full, placed: false, look: 0, now: at, full, drag: None, more: 0 });
     }
 
-    /// The pages of the other windows, one for each.
+    /// Where the pages of a window are among [`App::other_pages`]. Those of
+    /// the main window, for `None`, are only the ones next to its first.
+    fn places(&self, window: Option<usize>) -> std::ops::Range<usize> {
+        let w = &self.windows;
+        let own = |p: &Pane| if p.preview { 0 } else { 1 + p.more };
+        match window {
+            None => 0..w.more,
+            Some(i) => {
+                let from = w.more + w.panes[..i].iter().map(own).sum::<usize>();
+                from..from + own(&w.panes[i])
+            }
+        }
+    }
+
+    pub fn is_split(&self) -> bool {
+        self.windows.more > 0
+    }
+
+    /// Shows this many pages next to each other in the window the user works in.
+    pub fn split(&mut self, ctx: &Context, columns: usize) {
+        let front = self.front(ctx);
+        let window = self.windows.panes.iter().position(|p| !p.preview && p.viewport() == front);
+        self.split_window(window, columns);
+    }
+
+    pub fn split_window(&mut self, window: Option<usize>, columns: usize) {
+        if self.show.pages.is_empty() {
+            return self.tell("This show has no page yet. Make one in the Live tab first.".into(), true);
+        }
+        let columns = columns.clamp(1, MOST_COLUMNS);
+        if window.is_none() {
+            self.tab = Tab::Live;
+            if self.editor.on {
+                self.set_editing(false);
+            }
+        }
+        let (at, mut pages) = (self.places(window), self.other_pages());
+        let want = if window.is_none() { columns - 1 } else { columns };
+        let main = self.live.page();
+        let fade = pages.get(at.start + want.min(at.len())..at.end).and_then(|gone| self.show.pages.get(*gone.first()?)).map(|p| p.fade);
+        pages.drain((at.start + want).min(at.end).min(pages.len())..at.end.min(pages.len()));
+        for i in at.end..at.start + want {
+            // Most want to see another page there.
+            let new = (0..self.show.pages.len()).find(|p| *p != main && !pages.contains(p)).unwrap_or(main);
+            pages.insert(i.min(pages.len()), new);
+        }
+        match window {
+            None => self.windows.more = columns - 1,
+            Some(i) => self.windows.panes[i].more = columns - 1,
+        }
+        self.live.show_also(pages, fade);
+    }
+
+    /// The pages of the other windows, and those next to the first one here.
     fn other_pages(&self) -> Vec<usize> {
         self.live.pages().split_off(1)
     }
@@ -86,12 +152,13 @@ impl App {
     }
 
     pub fn close_window(&mut self, i: usize) {
+        let at = self.places(Some(i));
         let pane = self.windows.panes.remove(i);
         if !pane.preview {
             let mut pages = self.other_pages();
-            let slot = self.windows.panes[..i].iter().filter(|p| !p.preview).count();
-            if slot < pages.len() {
-                let fade = self.show.pages.get(pages.remove(slot)).map(|p| p.fade);
+            if at.end <= pages.len() {
+                let fade = self.show.pages.get(pages[at.start]).map(|p| p.fade);
+                pages.drain(at);
                 self.live.show_also(pages, fade);
             }
         }
@@ -113,28 +180,40 @@ impl App {
     /// Another show was opened, and the live show has forgotten the pages, too.
     pub fn forget_windows(&mut self) {
         self.windows.panes.clear();
+        self.windows.more = 0;
         self.live.show_also(vec![], None);
     }
 
     pub fn kept_windows(&self) -> Vec<Kept> {
-        let mut pages = self.other_pages().into_iter();
-        self.windows.panes.iter().map(|p| Kept {
-            page: if p.preview { None } else { pages.next().and_then(|i| self.show.pages.get(i)).map(|p| p.name.clone()).or(Some(String::new())) },
-            at: p.now, full: p.full,
-        }).collect()
+        let pages = self.other_pages();
+        let names = |window| -> Vec<String> {
+            self.places(window).map(|i| pages.get(i).and_then(|i| self.show.pages.get(*i)).map_or(String::new(), |p| p.name.clone())).collect()
+        };
+        let main = Kept { page: None, at: None, full: false, more: names(None), main: true };
+        let others = self.windows.panes.iter().enumerate().map(|(i, p)| {
+            let mut all = names(Some(i)).into_iter();
+            Kept { page: all.next(), at: p.now, full: p.full, more: all.collect(), main: false }
+        });
+        Some(main).filter(|m| !m.more.is_empty()).into_iter().chain(others).collect()
     }
 
     pub fn bring_windows(&mut self, all: &[Kept]) {
         self.forget_windows();
         let mut pages = vec![];
         for k in all {
-            if let Some(name) = &k.page {
-                // The page can be gone if the show was changed elsewhere.
-                let Some(i) = self.show.pages.iter().position(|p| p.name == *name) else { continue };
-                pages.push(i);
+            // A page can be gone if the show was changed elsewhere.
+            let there: Vec<usize> = k.page.iter().chain(&k.more).filter_map(|n| self.show.pages.iter().position(|p| p.name == *n)).take(MOST_COLUMNS - k.main as usize).collect();
+            pages.extend(&there);
+            if k.main {
+                self.windows.more = there.len();
+                continue;
+            }
+            if k.page.is_some() && there.is_empty() {
+                continue;
             }
             self.open_pane(k.page.is_none(), k.at, k.full);
-            self.windows.panes.last_mut().expect("just opened").look = 20;
+            let pane = self.windows.panes.last_mut().expect("just opened");
+            (pane.look, pane.more) = (20, there.len().saturating_sub(1));
         }
         self.live.show_also(pages, Some(0.0));
     }
@@ -142,14 +221,14 @@ impl App {
     pub fn draw_windows(&mut self, ctx: &Context, lamps: &[stage::Lamp]) {
         let mut close = vec![];
         for i in 0..self.windows.panes.len() {
-            let slot = self.windows.panes[..i].iter().filter(|p| !p.preview).count();
+            let slots = self.places(Some(i));
             let Windows { panes, screens, .. } = &mut self.windows;
             if !std::mem::replace(&mut panes[i].placed, true) {
                 panes[i].start = panes[i].start.filter(|a| visible(*a, screens));
             }
             let pane = &self.windows.panes[i];
             let (id, preview) = (pane.viewport(), pane.preview);
-            let page = if preview { None } else { self.other_pages().get(slot).copied() };
+            let page = if preview { None } else { self.other_pages().get(slots.start).copied() };
             let title = match page.and_then(|p| self.show.pages.get(p)) {
                 _ if preview => "Preview".to_string(),
                 Some(p) => format!("Live: {}", p.name),
@@ -174,7 +253,7 @@ impl App {
                     if preview {
                         self.preview_pane(ui, i, lamps);
                     } else {
-                        self.live_pane(ui, slot);
+                        self.live_pane(ui, slots.clone(), i + 2);
                     }
                 });
                 if !own {
@@ -233,7 +312,51 @@ impl App {
         }
     }
 
-    fn live_pane(&mut self, ui: &mut Ui, slot: usize) {
+    /// Several pages next to each other, each with a menu to choose it. The
+    /// first of the main window is no slot; `None` stands for it.
+    fn columns(&mut self, ui: &mut Ui, slots: &[Option<usize>], window: usize) {
+        let show = self.show.clone();
+        ui.columns(slots.len(), |cols| for (n, (ui, slot)) in cols.iter_mut().zip(slots).enumerate() {
+            ui.push_id(("column", n), |ui| {
+                let mut pages = self.other_pages();
+                let Some(at) = slot.map_or(Some(self.live.page()), |s| pages.get(s).copied()).filter(|p| *p < show.pages.len()) else { return };
+                let mut to = at;
+                let r = ComboBox::from_id_salt("page of this column").width(ui.available_width().min(200.0)).selected_text(&show.pages[at].name).show_ui(ui, |ui| for (i, p) in show.pages.iter().enumerate() {
+                    ui.selectable_value(&mut to, i, &p.name);
+                }).response;
+                let name = if window == 1 { format!("Page {}", n + 1) } else { format!("Page {} in window {window}", n + 1) };
+                r.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, name.clone()));
+                // With an id of its own, or it would close the list of pages.
+                Popup::context_menu(&r).id(r.id.with("midi")).show(|ui| self.midi_menu(ui, Job::Page { page: show.pages[at].name.clone() }));
+                if to != at {
+                    match slot {
+                        None => self.run(Command::Page { page: show.pages[to].name.clone(), fade: None }),
+                        Some(s) => {
+                            pages[*s] = to;
+                            self.live.show_also(pages, Some(show.pages[to].fade));
+                        }
+                    }
+                }
+                ui.add_space(4.0);
+                self.play_page(ui, to, slot.is_none());
+            });
+        });
+    }
+
+    /// The page of the main window and those next to it.
+    pub fn split_page(&mut self, ui: &mut Ui) {
+        let slots: Vec<Option<usize>> = std::iter::once(None).chain(self.places(None).map(Some)).collect();
+        self.columns(ui, &slots, 1);
+    }
+
+    fn live_pane(&mut self, ui: &mut Ui, slots: std::ops::Range<usize>, window: usize) {
+        if slots.len() > 1 && !self.show.pages.is_empty() {
+            if let Some((text, problem, _)) = self.message.as_ref().filter(|m| m.2.elapsed() < Duration::from_secs(6)) {
+                ui.label(RichText::new(text).color(if *problem { ALERT } else { TEXT }));
+            }
+            return self.columns(ui, &slots.map(Some).collect::<Vec<_>>(), window);
+        }
+        let slot = slots.start;
         let show = self.show.clone();
         let mut pages = self.other_pages();
         let Some(at) = pages.get(slot).copied().filter(|p| *p < show.pages.len()) else {
@@ -243,7 +366,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             for (i, p) in show.pages.iter().enumerate() {
                 let r = ui.selectable_label(i == at, &p.name);
-                r.widget_info(|| WidgetInfo::selected(Role::Button, true, i == at, format!("{} in window {}", p.name, slot + 2)));
+                r.widget_info(|| WidgetInfo::selected(Role::Button, true, i == at, format!("{} in window {}", p.name, window)));
                 if r.clicked() && i != at {
                     pages[slot] = i;
                     self.live.show_also(pages.clone(), Some(p.fade));

@@ -960,7 +960,7 @@ impl Live {
         json!({
             "show": show.name,
             "page": show.pages.get(pages[0]).map(|p| &p.name),
-            "pages_in_other_windows": pages[1..].iter().filter_map(|p| show.pages.get(*p)).map(|p| &p.name).collect::<Vec<_>>(),
+            "other_pages_on_show": pages[1..].iter().filter_map(|p| show.pages.get(*p)).map(|p| &p.name).collect::<Vec<_>>(),
             "cues_on": e.active_cues().iter().filter_map(|c| show.cues.get(c)).map(|c| json!({ "id": c.id, "name": c.name })).collect::<Vec<_>>(),
             "presets_on": e.active_presets().iter().filter_map(|p| show.presets.get(p)).map(|p| &p.name).collect::<Vec<_>>(),
             "fixtures_set_by_hand": manual,

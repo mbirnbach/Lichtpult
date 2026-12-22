@@ -339,18 +339,21 @@ impl Midi {
     }
 
     fn event(&self, input: &str, e: Event, now: f64) {
-        let came = self.act(input, e, now);
+        let mut by = None;
+        let came = self.act(input, e, now, &mut by);
         let kind = if input == DMX_INPUT { Kind::Dmx } else { Kind::Midi };
-        self.live.log.add(kind, || (if kind == Kind::Dmx { String::new() } else { input.into() }, format!("{}: {}", describe(&e.control), e.raw), came));
+        self.live.log.add_by(kind, by, || (if kind == Kind::Dmx { String::new() } else { input.into() }, format!("{}: {}", describe(&e.control), e.raw), came));
     }
 
-    fn act(&self, input: &str, e: Event, now: f64) -> Came {
+    /// `by` becomes the assignment that did it, if the log wants to know.
+    fn act(&self, input: &str, e: Event, now: f64, by: &mut Option<Binding>) -> Came {
         let key = (input.to_string(), e.control);
         let show = self.live.show();
         let set = self.set_of(&show);
         // Shift comes up in any set, but goes down only where it is one.
         let is_shift = |b: &&Binding| b.action == Action::Shift && b.from(input) && b.near(&e) && (b.counts_in(&set) || b.pressed(&e) == Some(false) && !show.midi.iter().any(|o| o.action != Action::Shift && o.counts_in(&set) && o.from(input) && o.near(&e)));
         if let Some(b) = show.midi.iter().find(is_shift) {
+            *by = self.live.log.is_on().then(|| b.clone());
             let mut s = crate::lock(&self.state);
             s.last = Some((input.into(), e, now));
             match (b.pressed(&e), b.latch) {
@@ -406,6 +409,10 @@ impl Midi {
         for b in all.iter().filter(|b| b.shift == shift) {
             let hidden = b.action.cue().is_some_and(|c| elsewhere(&show, c, &pages).is_some());
             out_of_sight |= hidden;
+            // One on show counts before one that is not.
+            if self.live.log.is_on() && (by.is_none() || !hidden && done.is_empty() && problems.is_empty()) {
+                *by = Some((*b).clone());
+            }
             let r = if b.action.is_level() {
                 if hidden { continue }
                 let Some(level) = self.level(b, &key, &e) else { continue };

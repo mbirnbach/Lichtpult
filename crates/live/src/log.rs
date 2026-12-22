@@ -1,6 +1,7 @@
 //! What controllers and other programs send, and what came of it, for finding
 //! out why something does not work. Only kept while someone looks.
 
+use lichtwerk_core::midi::Binding;
 use std::{
     collections::VecDeque,
     sync::{atomic::{AtomicBool, Ordering}, Mutex},
@@ -47,6 +48,8 @@ pub struct Entry {
     pub who: String,
     pub what: String,
     pub came: Came,
+    /// The assignment it went to, the first if there are several.
+    pub by: Option<Binding>,
 }
 
 #[derive(Default)]
@@ -74,21 +77,26 @@ impl Log {
 
     /// `entry` gives who, what, and what came of it. It is not asked if nobody looks.
     pub fn add(&self, kind: Kind, entry: impl FnOnce() -> (String, String, Came)) {
+        self.add_by(kind, None, entry);
+    }
+
+    /// Like `add`, for something that has assignments.
+    pub fn add_by(&self, kind: Kind, by: Option<Binding>, entry: impl FnOnce() -> (String, String, Came)) {
         if self.is_on() {
             let (who, what, came) = entry();
-            self.push(Some(kind), who, what, came);
+            self.push(Some(kind), who, what, came, by);
         }
     }
 
     /// A line to find a moment again.
     pub fn mark(&self) {
-        self.push(None, String::new(), String::new(), Came::Sent);
+        self.push(None, String::new(), String::new(), Came::Sent, None);
     }
 
-    fn push(&self, kind: Option<Kind>, who: String, what: String, came: Came) {
+    fn push(&self, kind: Option<Kind>, who: String, what: String, came: Came, by: Option<Binding>) {
         let mut k = crate::lock(&self.kept);
         let at = k.since.get_or_insert_with(Instant::now).elapsed();
-        k.entries.push_back(Entry { at, kind, who, what, came });
+        k.entries.push_back(Entry { at, kind, who, what, came, by });
         if k.entries.len() > MOST {
             k.entries.pop_front();
         }

@@ -2779,6 +2779,13 @@ fn the_control_log() {
     midi.receive("Launchpad", &[0x90, 40, 100]);
     h.run_steps(3);
     assert!(h.query_by_label("Half on").is_some());
+    // From there to the assignment.
+    click(&mut h, "Show");
+    assert!(h.state().as_ref().unwrap().midi_open);
+    h.run_steps(3);
+    shot(&mut h, "control_log_found");
+    h.state_mut().as_mut().unwrap().midi_open = false;
+    h.run_steps(3);
     click(&mut h, "Set a mark");
     midi.dmx(1, &[0]);
     midi.dmx(1, &[9]);
@@ -2830,4 +2837,65 @@ fn controls_as_a_file() {
     h.run_steps(3);
     assert!(h.query_by_label_contains("no file with controls").is_some());
     std::fs::remove_file(&file).unwrap();
+}
+
+#[test]
+fn pages_side_by_side() {
+    let dir = std::env::temp_dir().join(format!("lichtwerk-test-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (file, book) = (dir.join("club.json"), dir.join("last.json"));
+    std::fs::write(&file, serde_json::to_vec(&two_pages()).unwrap()).unwrap();
+    let (mut h, live) = harness(Show::default());
+    let app = h.state_mut().as_mut().unwrap();
+    app.remember(Some(book.clone()));
+    app.open(&file);
+    app.split_window(None, 2);
+    h.run_steps(3);
+    assert_eq!(live.pages(), [0, 1]);
+    click(&mut h, "Half");
+    click(&mut h, "Warm");
+    assert_eq!(live.read(|e| e.active_cues().len()), 2, "both give light");
+    shot(&mut h, "side_by_side");
+    // The same page twice does no harm.
+    click(&mut h, "Page 2");
+    click(&mut h, "Main");
+    assert_eq!((live.pages(), live.read(|e| e.active_cues().len())), (vec![0, 0], 1));
+    assert_eq!(h.get_all_by_label("Half").count(), 2);
+    click(&mut h, "Page 1");
+    click(&mut h, "Band");
+    assert_eq!(live.pages(), [1, 0]);
+
+    // A window beside it keeps its own pages, whatever happens to the main one.
+    let app = h.state_mut().as_mut().unwrap();
+    app.new_live_window();
+    app.split_window(Some(0), 3);
+    assert_eq!(live.pages(), [1, 0, 1, 1, 1]);
+    app.split_window(None, 4);
+    assert_eq!(live.pages(), [1, 0, 1, 1, 1, 1, 1]);
+    app.split_window(None, 1);
+    assert_eq!(live.pages(), [1, 1, 1, 1]);
+    app.split_window(Some(0), 2);
+    app.split_window(None, 2);
+    assert_eq!(live.pages(), [1, 0, 1, 1]);
+    h.run_steps(3);
+    click(&mut h, "Page 2 in window 2");
+    h.get_all_by_label("Main").last().unwrap().click();
+    h.run_steps(3);
+    assert_eq!(live.pages(), [1, 0, 1, 0]);
+    shot(&mut h, "side_by_side_window");
+    h.state_mut().as_mut().unwrap().quit();
+
+    let (mut h, live) = harness(Show::default());
+    let app = h.state_mut().as_mut().unwrap();
+    app.remember(Some(book));
+    app.open(&file);
+    assert_eq!(live.pages()[1..], [0, 1, 0]);
+    app.close_window(0);
+    assert_eq!(live.pages()[1..], [0]);
+    // To edit, the page needs the room.
+    h.run_steps(3);
+    click(&mut h, "Edit page");
+    assert!(h.query_by_label("Page 2").is_none());
+    shot(&mut h, "side_by_side_edit");
+    std::fs::remove_dir_all(&dir).unwrap();
 }

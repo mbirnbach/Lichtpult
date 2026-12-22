@@ -19,7 +19,7 @@ real show first.
 - [x] Full screen
 - [x] Live pages and the preview in windows of their own, several pages playing at once; the
   windows come back with the show
-- [ ] Several Live pages side by side in one window
+- [x] Several Live pages side by side in one window, up to four
 - [x] Importing Lightkey's own keyboard shortcuts
 
 ## Making looks
@@ -67,8 +67,8 @@ real show first.
 - [x] MIDI: shift button, new Live Triggers, imported bindings for faders, wheels and sliders
 - [x] MIDI: several sets of controls to switch between, faders and buttons for hue, colour wheels and gobos, feedback with chosen notes and colours, leaving a cue out of the clips
 - [x] MIDI: saving a set of controls as a file for other shows
-- [x] Control log: all MIDI, OSC, OS2L and DMX input with what came of it (no click through to the
-  binding yet)
+- [x] Control log: all MIDI, OSC, OS2L and DMX input with what came of it and a button that shows
+  the assignment (not yet for what Lichtwerk sends back to controllers)
 - [x] DMX monitor: a universe that goes out or comes in, or the selected lights by name
 - [x] OSC over TCP, `skip`, lamps, commands and custom properties
 - [ ] OSC: `pause` for lists on hidden pages

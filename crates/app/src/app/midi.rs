@@ -444,10 +444,11 @@ impl App {
             if own.is_empty() {
                 ui.label(RichText::new("Right-click a cue, preset, page, the master or a button like Blackout to assign a MIDI control or a key.").color(DIM));
             }
+            let open_clips = self.look.found.as_ref().filter(|f| f.1.elapsed() < Duration::from_millis(500) && f.0.control.channel() == LIVE_TRIGGERS).map(|_| true);
             ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                 self.assignments(ui, "own", &own);
                 if !clips.is_empty() {
-                    CollapsingHeader::new(format!("Live Triggers for Ableton Live ({})", clips.len())).show(ui, |ui| {
+                    CollapsingHeader::new(format!("Live Triggers for Ableton Live ({})", clips.len())).open(open_clips).show(ui, |ui| {
                         ui.label(RichText::new(format!("From your Lightkey project. In Ableton, send the track to \"{OWN_INPUT}\", channel {LIVE_TRIGGERS}.")).color(DIM));
                         self.assignments(ui, "clips", &clips);
                     });
@@ -542,7 +543,12 @@ impl App {
         Grid::new(id).num_columns(5).spacing([14.0, 5.0]).show(ui, |ui| {
             for (i, b) in list {
                 let mut new = (*b).clone();
-                let what = ui.label(format!("{}{}", if b.shift { "Shift + " } else { "" }, describe(&b.control)));
+                let found = self.look.found.as_ref().filter(|f| f.0 == **b && f.1.elapsed() < Duration::from_secs(5));
+                let text = RichText::new(format!("{}{}", if b.shift { "Shift + " } else { "" }, describe(&b.control)));
+                let what = ui.label(if found.is_some() { text.color(MARK).strong() } else { text });
+                if found.is_some_and(|f| f.1.elapsed() < Duration::from_millis(500)) {
+                    what.scroll_to_me(Some(Align::Center));
+                }
                 if let Some(input) = &b.input {
                     what.on_hover_text(input);
                 }

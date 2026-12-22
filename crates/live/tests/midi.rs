@@ -522,7 +522,7 @@ fn pages_side_by_side() {
     std::thread::sleep(Duration::from_millis(80));
     assert!(live.cuelist_of(two).unwrap().paused, "it stays so");
     let state = live.state_json();
-    assert_eq!((&state["page"], &state["pages_in_other_windows"]), (&serde_json::json!("One"), &serde_json::json!(["Two"])));
+    assert_eq!((&state["page"], &state["other_pages_on_show"]), (&serde_json::json!("One"), &serde_json::json!(["Two"])));
     // The window shows the page still, also when the main one comes and goes.
     let before = on();
     live.apply(Command::Page { page: "Two".into(), fade: None }).unwrap();
