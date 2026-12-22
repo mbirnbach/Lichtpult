@@ -585,6 +585,9 @@ pub struct Show {
     /// What stands and hangs around the lights, from back to front.
     #[serde(default)]
     pub stage: Vec<crate::stage::StageObject>,
+    /// How many plan units a metre has, if a plan with real sizes said so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metre: Option<f64>,
 }
 
 /// Whose OS2L messages count.

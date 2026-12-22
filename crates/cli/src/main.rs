@@ -21,8 +21,17 @@ struct Cli {
 enum Cmd {
     /// Show what is in a project: patch, positions, cues, import warnings
     Inspect { file: PathBuf },
-    /// Convert a Lightkey project to Lichtwerk JSON
+    /// Convert a Lightkey project or stage plan to Lichtwerk JSON, or any show to a stage plan if the output ends in .mvr
     Convert { file: PathBuf, output: PathBuf },
+    /// Bring a show up to date with a newer stage plan (MVR). Without an output it only lists what is different
+    Update {
+        show: PathBuf,
+        plan: PathBuf,
+        output: Option<PathBuf>,
+        /// Also remove what the plan no longer has
+        #[arg(long)]
+        remove: bool,
+    },
     /// Write the list of lights with their addresses as a PDF to print
     Lights { file: PathBuf, output: PathBuf },
     /// List USB serial ports
@@ -309,8 +318,46 @@ fn main() -> Result<()> {
                 bail!("{} already exists", output.display());
             }
             let (show, warnings) = load(&file)?;
+            if output.extension().is_some_and(|e| e.eq_ignore_ascii_case("mvr")) {
+                let (bytes, notes) = lichtwerk_ofl::mvr(&show).map_err(|e| anyhow::anyhow!(e))?;
+                std::fs::write(&output, bytes)?;
+                println!("Wrote {}", output.display());
+                notes.iter().for_each(|n| println!("{n}"));
+                return Ok(());
+            }
             std::fs::write(&output, serde_json::to_vec_pretty(&show)?)?;
             println!("Wrote {} ({} import warnings)", output.display(), warnings.len());
+        }
+        Cmd::Update { show, plan, output, remove } => {
+            use lichtwerk_ofl::What;
+            if let Some(o) = output.as_ref().filter(|o| o.exists()) {
+                bail!("{} already exists", o.display());
+            }
+            let (mut show, _) = load(&show)?;
+            let update = lichtwerk_ofl::compare(&show, &std::fs::read(&plan).with_context(|| format!("cannot read {}", plan.display()))?).map_err(|e| anyhow::anyhow!(e))?;
+            if update.changes.is_empty() {
+                println!("The show is up to date with this plan.");
+            }
+            for c in &update.changes {
+                let what = match c.what {
+                    What::New => "New light",
+                    What::Address => "Address",
+                    What::Type => "Type",
+                    What::Place => "Place",
+                    What::Name => "Name",
+                    What::Stage => "Stage",
+                    What::Gone => "Not in the plan",
+                    What::GoneStage => "Stage, not in the plan",
+                };
+                println!("{what}: {}", c.text);
+            }
+            update.notes.iter().for_each(|n| println!("{n}"));
+            if let Some(output) = output {
+                let take = What::ALL.into_iter().filter(|w| remove || w.usual()).collect();
+                update.apply(&mut show, &take).map_err(|e| anyhow::anyhow!(e))?.iter().for_each(|t| println!("{t}"));
+                std::fs::write(&output, serde_json::to_vec_pretty(&show)?)?;
+                println!("Wrote {}", output.display());
+            }
         }
         Cmd::Ports => {
             let ports = lichtwerk_output::serial_ports();

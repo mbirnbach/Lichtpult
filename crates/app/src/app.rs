@@ -34,6 +34,7 @@ mod seek;
 mod own;
 mod extra;
 mod several;
+mod plan;
 mod take;
 mod windows;
 
@@ -101,6 +102,8 @@ pub struct App {
     /// A value being typed, and when the last key came.
     typed_value: Option<(String, f64)>,
     take: Option<take::Take>,
+    newer: Option<plan::Newer>,
+    said: Option<(String, Vec<String>)>,
     /// Groups of cues that show only their name.
     closed: BTreeSet<Uuid>,
     midi: Arc<lichtwerk_live::midi::Midi>,
@@ -175,7 +178,7 @@ impl App {
             icon: ctx.load_texture("icon", pixels, smooth),
             file: None, saved: show.clone(), editor: Default::default(), patch: Default::default(), more: Default::default(), studio: Default::default(), step_from_hand: false, aimed: None, asking: None, quitting: false, naming: None, seek: Seek::default(), typed: (String::new(), None), menu: if remote { menu::Bar::install() } else { None },
             live, engine: Some(engine), show: show.clone(), colors: BTreeMap::new(), warnings: vec![], tab: Tab::Live,
-            selected: BTreeSet::new(), leds: None, drag: None, flashing: None, keys_down: vec![], windows: Default::default(), last: Default::default(), copied: None, spread: None, lock: Default::default(), spot: None, spot_moved: false, spot_slider: None, typed_value: None, take: None, closed: BTreeSet::new(), midi, os2l, sending: None, midi_open: false, clips_at: None, learning: None, picked: Hsva::new(0.0, 0.0, 1.0, 1.0),
+            selected: BTreeSet::new(), leds: None, drag: None, flashing: None, keys_down: vec![], windows: Default::default(), last: Default::default(), copied: None, spread: None, lock: Default::default(), spot: None, spot_moved: false, spot_slider: None, typed_value: None, take: None, newer: None, said: None, closed: BTreeSet::new(), midi, os2l, sending: None, midi_open: false, clips_at: None, learning: None, picked: Hsva::new(0.0, 0.0, 1.0, 1.0),
             palette_open: true, settings_open: false, notes_open: false, message: None, protocol: Protocol::ArtNet,
             address: String::new(), ports: vec![], port: String::new(), ai_allowed, remote: services,
         };
@@ -299,7 +302,7 @@ impl App {
 
     fn act(&mut self, ctx: &Context, a: Action) {
         use Action::*;
-        let edits = matches!(a, Undo | Redo | EditPage | NewCue | NewPage | Duplicate | Delete | SavePreset | Patch | Group | Ungroup | Midi | Always | MoreLights | RemoveLock | TakePresets)
+        let edits = matches!(a, Undo | Redo | EditPage | NewCue | NewPage | Duplicate | Delete | SavePreset | Patch | Group | Ungroup | Midi | Always | MoreLights | RemoveLock | TakePresets | UpdatePlan)
             && !(a == RemoveLock && self.is_locked());
         let design = matches!(a, Design | Clear | Copy | Paste | Palette | SelectAll | SameType | LampsOn | LampsOff);
         if (edits || design && self.live_only()) && self.refuse() {
@@ -319,6 +322,8 @@ impl App {
             Action::MoreLights => self.more_lights(),
             Action::LampsOn | Action::LampsOff => self.switch_lamps(a == Action::LampsOn),
             Action::TakePresets => self.choose_source(),
+            Action::UpdatePlan => self.choose_plan(),
+            Action::WritePlan => self.write_plan(),
             Action::PrintLights => self.print_sheet(),
             Action::NewShow => self.leave(ctx, Next::New),
             Action::Open => self.leave(ctx, Next::Pick),
@@ -414,6 +419,7 @@ impl App {
     fn dialogs(&mut self, ctx: &Context) {
         self.lock_window(ctx);
         self.take_window(ctx);
+        self.plan_window(ctx);
         self.more_window(ctx);
         if let Some((what, mut name)) = self.naming.take() {
             let mut keep = true;

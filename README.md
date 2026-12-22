@@ -40,6 +40,9 @@ assistants see the same stage: which truss a light hangs on, and what is next to
 **With a stage plan:** programs like Vectorworks, Capture, grandMA3 or Depence export MVR files. Open one
 or drop it on the window, and the lights hang where they were planned, with their types, addresses
 and heights, along with trusses, screens and stage parts. It opens as a new show.
+When the plan changes later, "File > Update from a newer stage plan" lists what is different: new
+lights, other addresses, types, places and names. Tick what you want; your presets and cues stay.
+"Write a stage plan for other programs" makes an MVR file of your show, with its light types.
 
 **With a Lightkey project:** open a `.lightkeyproj` file or drop it on the window.
 
@@ -194,6 +197,8 @@ target/debug/lichtwerk get-lights                      # download the light libr
 target/debug/lichtwerk add-lights maker.gdtf             # add light types from files
 target/debug/lichtwerk inspect show.lightkeyproj        # patch, positions, cues, warnings
 target/debug/lichtwerk convert show.lightkeyproj show.json
+target/debug/lichtwerk convert show.json show.mvr       # stage plan for other programs
+target/debug/lichtwerk update show.json plan.mvr new.json   # take over a newer stage plan
 target/debug/lichtwerk lights show.json lights.pdf       # list of lights to print
 target/debug/lichtwerk ports                            # find a USB interface
 target/debug/lichtwerk play show.lightkeyproj --cue "001 Intro"                  # print DMX
@@ -214,7 +219,7 @@ target/debug/lichtwerk serve show.lightkeyproj --artnet 10.0.0.5     # no window
 | Art-Net, sACN, Enttec DMX USB Pro and compatibles | Open DMX USB, RDM, Hue |
 | Desktop app: preview, live pages, palette, manual control, saving presets and shows, drawing effect curves, movement paths and fades, editing effects, sequences, cues, cuelists and pages, undo | |
 | Stage plan: trusses, risers, instruments, people, labels, pictures, imported from Lightkey and MVR files too | JPEG 2000 pictures and the original colours of Lightkey drawings |
-| Patching: light types from GDTF files and the Open Fixture Library, generic ones and your own with wheels, gobos and several heads, addresses, places on the stage, changing the type of lights in a finished show | Updating a show from a newer MVR file, writing MVR files, effect channels of imported types |
+| Patching: light types from GDTF files and the Open Fixture Library, generic ones and your own with wheels, gobos and several heads, addresses, places on the stage, changing the type of lights in a finished show, taking over newer MVR files, writing MVR files | Effect channels of imported types |
 | Cuelists by hand, by hold time or with a crossfade slider, pause, repeat, groups of cues | |
 | Keys of the computer for cues, presets, pages and more, also from Lightkey projects | |
 | Going on where a show was left after a restart, cues for the start and the end of a show | |

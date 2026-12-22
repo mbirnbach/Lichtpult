@@ -2510,3 +2510,44 @@ fn midi_control_sets_own_colours_and_clips() {
     click(&mut h, "Make a clip for Ableton again");
     assert!(live.show().no_clips.is_empty());
 }
+
+#[test]
+fn a_newer_stage_plan() {
+    let mut show = small();
+    let dimmer = lichtwerk_core::patch::generic().into_iter().find(|p| p.name == "Dimmer").unwrap();
+    show.add_lights(lichtwerk_core::patch::NewLights { profile: dimmer, mode: 0, name: "Work light".into(), count: 1, pixels: 1, universe: 3, address: 0 }).unwrap();
+    let (mut h, live) = harness(show);
+    let file = std::env::temp_dir().join(format!("lichtwerk plan {}.mvr", Uuid::new_v4()));
+    let app = |h: &mut Harness<Option<App>>, f: &dyn Fn(&mut App)| {
+        f(h.state_mut().as_mut().unwrap());
+        h.run_steps(3);
+    };
+    app(&mut h, &|a| a.write_plan_to(&file));
+    shot(&mut h, "wrote_plan");
+    click(&mut h, "OK");
+    app(&mut h, &|a| a.update_from(&file));
+    assert!(h.query_by_label("Update show").is_none(), "nothing is new in it");
+    // Somebody moves a light, gives another one an address and adds one.
+    let mut plan = (*live.show()).clone();
+    plan.fixtures[0].placement.as_mut().unwrap().x += 100.0;
+    plan.fixtures[1].universe = 5;
+    let gone = plan.fixtures[2].id;
+    plan.remove_lights(&[gone]);
+    let profile = lichtwerk_core::patch::generic().into_iter().find(|p| p.name == "LED PAR").unwrap();
+    let new = plan.add_lights(lichtwerk_core::patch::NewLights { profile, mode: 1, name: "Fill".into(), count: 1, pixels: 1, universe: 6, address: 0 }).unwrap()[0];
+    std::fs::write(&file, lichtwerk_ofl::mvr(&plan).unwrap().0).unwrap();
+    let before = live.show();
+    app(&mut h, &|a| a.update_from(&file));
+    h.run_steps(5);
+    shot(&mut h, "newer_plan");
+    click(&mut h, "Move 1 light on the plan");
+    click(&mut h, "Update show");
+    shot(&mut h, "updated_plan");
+    let show = live.show();
+    assert_eq!(show.fixtures[0].placement, before.fixtures[0].placement, "not ticked any more");
+    assert_eq!(show.fixtures[1].universe, 5);
+    assert!([gone, new].iter().all(|i| show.fixtures.iter().any(|f| f.id == *i)));
+    live.undo(false).unwrap();
+    assert_eq!(live.show().fixtures.len(), before.fixtures.len());
+    std::fs::remove_file(&file).unwrap();
+}

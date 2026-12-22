@@ -18,7 +18,7 @@ thread, so a slow window does not disturb the output.
 |---|---|
 | `core` | Show model, engine, value-to-DMX rendering. No I/O, no clock. |
 | `lightkey` | Reads `.lightkeyproj` into the show model. |
-| `ofl` | Reads light types of the Open Fixture Library and GDTF files, and stage plans in MVR files. |
+| `ofl` | Reads light types of the Open Fixture Library and GDTF files, and stage plans in MVR files. Writes MVR files with GDTF light types, and compares a show with a newer plan. |
 | `output` | DMX protocols. |
 | `live` | Runs the engine at 40 frames/s on its own thread. Commands, MIDI, OSC, MCP. |
 | `link` | Ableton Link, with Ableton's library (GPL). |
@@ -52,6 +52,16 @@ thread, so a slow window does not disturb the output.
   channel count as they are while that one rests; if nothing happens then, the first case counts.
   LEDs that no channel tells apart become one beam, numbered by where they are.
 - **MVR plans keep their scale.** 25 plan units are a metre, more if lights would cover each other.
+  The show remembers it as `metre`, and AI assistants then get places in metres too.
+- **A newer plan is compared with what we would write.** `update.rs` writes the show as an MVR file,
+  reads it back and compares that with the plan, so whatever the format cannot say counts as
+  unchanged. Lights are matched by their id in the file, then by name, then by address. Lights move
+  by as much as they moved in the plan. Nothing is removed unless someone asks for it.
+- **Written light types come back the same.** `tests/there_and_back.rs` sends the whole Open Fixture
+  Library through it. Not kept: overlapping sets of beams, commands other than lamp and reset (they
+  become settings), pictures of gobos, and black slots on colour wheels.
+- **Unmeasured things get usual sizes in MVR files.** Lights and trusses without a height are on the
+  floor, and the app says so. Words, lines and pictures are left out.
   Trusses and stage parts become our own things, as large as the box around their 3D model. A head
   points at pan 0 where a positive tilt in the GDTF file takes its beam; this follows from the
   specification and has not been checked against a real rig.

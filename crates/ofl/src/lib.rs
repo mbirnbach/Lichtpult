@@ -8,8 +8,13 @@ mod gdtf;
 mod own;
 mod model;
 mod mvr;
+mod update;
+mod write;
+mod write_type;
 
 pub use mvr::stage;
+pub use update::{compare, Change, Update, What};
+pub use write::mvr;
 
 use lichtwerk_core::{render::SHAKES, *};
 use serde_json::{Map, Value as Json};

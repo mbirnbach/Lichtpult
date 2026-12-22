@@ -67,5 +67,5 @@ real show first.
 ## Beyond Lightkey
 
 In Lichtwerk only: Linux and Windows as targets (not yet tested there), AI assistants that know
-where each light is, GDTF and MVR files, the Open Fixture Library, MIDI clock and sliders for
+where each light is, GDTF and MVR files (read, written and updated), the Open Fixture Library, MIDI clock and sliders for
 modifiers in one row.

@@ -843,6 +843,9 @@ pub fn fixtures(e: &Engine) -> Json {
                 "home_deg": round(p.home_deg),
                 "height_m": p.height_m,
             });
+            if let Some(m) = show.metre {
+                v["position"]["metres"] = json!([p.x / m, p.y / m].map(|v| (v * 100.0).round() / 100.0));
+            }
             if let Some(t) = show.truss_of(f) {
                 v["position"]["hangs_on"] = json!(t.name);
                 if let (None, Some(h)) = (p.height_m, t.height_m) {

@@ -20,6 +20,8 @@ pub(super) struct Light {
     /// More DMX turns it against the direction the file counts in.
     pub pan_back: bool,
     pub tilt_back: bool,
+    /// Stays the same when the maker, or a program, writes the file anew.
+    pub type_id: Option<Uuid>,
 }
 
 pub(super) fn read(bytes: &[u8]) -> Result<Light, String> {
@@ -69,9 +71,10 @@ fn import(text: &str) -> Result<Light, String> {
     comments.extend(left_out);
     let has = |f: Function| modes.iter().any(|m| m.channels.iter().any(|c| c.function == f));
     let widest = parts.iter().max_by_key(|p| p.1.cells).map_or(0, |p| p.1.columns);
-    // The same file gives the same id on every computer. Version 8 tells
+    // The same file gives the same id on every computer, until this reader gets
+    // more out of it, which the letter counts. Version 8 tells
     // these from the ones of the Open Fixture Library.
-    let id = Uuid::new_v5(&Uuid::NAMESPACE_URL, format!("gdtf{EDITION}{text}").as_bytes());
+    let id = Uuid::new_v5(&Uuid::NAMESPACE_URL, format!("gdtf{EDITION}b{text}").as_bytes());
     let back = |axis: &str| {
         let num = |f: &Node, k: &str| f.attribute(k).and_then(|v| v.trim().parse::<f64>().ok());
         all(light, "ChannelFunction").find(|f| attribute(*f) == axis)
@@ -90,7 +93,8 @@ fn import(text: &str) -> Result<Light, String> {
         rings: vec![],
         modes,
     };
-    Ok(Light { profile, starts, pan_back: back("Pan"), tilt_back: back("Tilt") })
+    let type_id = word("FixtureTypeID").and_then(|i| Uuid::parse_str(i).ok()).filter(|i| !i.is_nil());
+    Ok(Light { profile, starts, pan_back: back("Pan"), tilt_back: back("Tilt"), type_id })
 }
 
 pub(super) fn all<'a, 'd>(n: Node<'a, 'd>, tag: &'static str) -> impl Iterator<Item = Node<'a, 'd>> {
@@ -439,6 +443,13 @@ impl<'a, 'd> File<'a, 'd> {
                 let (a, b) = f.physical.unwrap_or_default();
                 vec![cap(f, json!({ "type": "ColorTemperature", "colorTemperatureStart": format!("{a}K"), "colorTemperatureEnd": format!("{b}K") }))]
             }
+            // Files rarely say which end is fast. Without a word on it, it stays a setting.
+            ("PositionMSpeed", ..) if lo > hi || f.node.parent().is_some_and(|p| all(p, "ChannelSet").any(|s| s.attribute("Name") == Some("Tracking"))) => {
+                if lo == hi {
+                    return vec![cap(f, json!({ "type": "NoFunction" }))];
+                }
+                vec![cap(f, json!({ "type": "PanTiltSpeed", "speedStart": share(lo), "speedEnd": share(hi) }))]
+            }
             ("Fog" | "Haze", 1, "") => slider("Fog", "fogOutput"),
             ("Shutter", 1, "") | ("StrobeModeShutter", 1, "") => {
                 let effect = |s: &Span| {
@@ -514,7 +525,8 @@ impl<'a, 'd> File<'a, 'd> {
                     ["no function", "no feature", "nofeature", "idle", "reserved", "unused", "no effect", "not used", "-"].contains(&n.trim())
                 };
                 let one = |s: &Span, name: String, whole: bool| {
-                    let kind = if quiet(&name) { "NoFunction" } else { "Generic" };
+                    // It counts beside what else the channel does.
+                    let kind = if quiet(&name) { "NoFunction" } else { "Effect" };
                     let mut c = json!({ "type": kind, "comment": name });
                     if let (true, Some((a, b))) = (whole, s.physical.filter(|(a, b)| a != b)) {
                         c["valueStart"] = json!(a);

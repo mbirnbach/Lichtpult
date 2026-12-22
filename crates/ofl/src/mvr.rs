@@ -3,21 +3,57 @@
 //! there. Lengths are in millimetres, x to the right, y away from the
 //! audience, z up.
 
-use super::{gdtf::{self, all, kids, times, Light, Matrix, HERE}, model::{self, Bounds}, LARGEST};
+use super::{write, gdtf::{self, all, kids, times, Light, Matrix, HERE}, model::{self, Bounds}, LARGEST};
 use lichtwerk_core::{patch::{self, NewLights}, stage::{StageObject, Thing, THINGS}, *};
 use roxmltree::{Document, Node};
 use std::{collections::{BTreeMap, BTreeSet}, io::Read};
 use uuid::Uuid;
 
 /// Plan units in a metre, as the usual sizes of stage things have it.
-const METRE: f64 = 25.0;
+pub(super) const METRE: f64 = 25.0;
 /// Lights closer than this on the plan would cover each other.
 const APART: f64 = 11.0;
 /// More things than this are scenery nobody wants to see behind the lights.
 const THINGS_AT_MOST: usize = 400;
 
+/// What the file says about a light beyond what a show keeps.
+pub(super) struct About {
+    /// As in the file, where several lights can have the same name.
+    pub name: String,
+    pub addressed: bool,
+    /// None if the file has no light type for it.
+    pub light: Option<Typed>,
+}
+
+#[derive(Clone)]
+pub(super) struct Typed {
+    pub type_id: Option<Uuid>,
+    pub mode: String,
+}
+
+pub(super) struct Plan {
+    pub show: Show,
+    pub notes: Vec<String>,
+    pub lights: BTreeMap<Uuid, About>,
+}
+
 /// A stage plan as a show, and what to know about it.
 pub fn stage(name: &str, bytes: &[u8]) -> Result<(Show, Vec<String>), String> {
+    plan(name, bytes, &|_, usual| usual).map(|p| (p.show, p.notes))
+}
+
+/// The same id every time the file is read, as long as it gives one.
+fn own_id(n: Node, used: &mut BTreeSet<Uuid>) -> Uuid {
+    let id = n.attribute("uuid").map(str::trim).filter(|u| !u.is_empty())
+        .map(|u| Uuid::parse_str(u).unwrap_or_else(|_| Uuid::new_v5(&Uuid::NAMESPACE_URL, format!("mvr/{u}").as_bytes())))
+        .filter(|u| !u.is_nil() && !used.contains(u)).unwrap_or_else(Uuid::new_v4);
+    used.insert(id);
+    id
+}
+
+/// `scale` gets the ids of all that is in the file and the scale that suits
+/// it, and says how many plan units a metre has.
+pub(super) fn plan(name: &str, bytes: &[u8], scale: &dyn Fn(&BTreeSet<Uuid>, f64) -> f64) -> Result<Plan, String> {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| format!("cannot open the MVR file: {e}"))?;
     let mut files: BTreeMap<String, usize> = BTreeMap::new();
     for i in 0..zip.len() {
@@ -42,18 +78,22 @@ pub fn stage(name: &str, bytes: &[u8]) -> Result<(Show, Vec<String>), String> {
     let mut show = Show { name: name.into(), ..Show::default() };
     let mut notes = vec![];
     let lights: Vec<&(Node, Matrix)> = parts.iter().filter(|p| p.0.has_tag_name("Fixture")).collect();
-    let scale = scale(&lights);
-    add_lights(&mut show, &lights, scale, &mut read, &mut notes);
+    let mut used = BTreeSet::new();
+    let ids: Vec<Uuid> = parts.iter().map(|p| own_id(p.0, &mut used)).collect();
+    let scale = scale(&used, usual_scale(&lights));
+    show.metre = Some(scale);
+    let light_ids: Vec<Uuid> = parts.iter().zip(&ids).filter(|p| p.0.0.has_tag_name("Fixture")).map(|p| *p.1).collect();
+    let about = add_lights(&mut show, &lights, &light_ids, scale, &mut read, &mut notes);
 
     let symbols: BTreeMap<&str, Node> = all(scene, "Symdef").filter_map(|s| Some((s.attribute("uuid")?, s))).collect();
     let mut sizes: BTreeMap<String, Option<Bounds>> = BTreeMap::new();
     let (mut things, mut unseen) = (vec![], 0);
-    for (n, at) in parts.iter().filter(|p| !p.0.has_tag_name("Fixture")) {
+    for ((n, at), id) in parts.iter().zip(&ids).filter(|p| !p.0.0.has_tag_name("Fixture")) {
         // Files that refer in circles come to an end.
         let (mut corners, mut left) = (vec![], 10_000);
         let mut size = |file: &str| *sizes.entry(file.into()).or_insert_with(|| model::bounds(file, &read(file)?));
         kids(*n, "Geometries").for_each(|g| shape(g, at, &symbols, 0, &mut left, &mut size, &mut corners));
-        match thing(*n, at, &corners, scale) {
+        match thing(*n, *id, at, &corners, scale) {
             Some(t) => things.push(t),
             None => unseen += 1,
         }
@@ -73,7 +113,7 @@ pub fn stage(name: &str, bytes: &[u8]) -> Result<(Show, Vec<String>), String> {
     if show.fixtures.is_empty() && show.stage.is_empty() {
         return Err("there are no lights and no stage in this MVR file".into());
     }
-    Ok((show, notes))
+    Ok(Plan { show, notes, lights: about })
 }
 
 /// "{1,0,0}{0,1,0}{0,0,1}{0,0,0}": where the axes point, and the place.
@@ -105,7 +145,7 @@ fn word<'a>(n: Node<'a, '_>, tag: &'static str) -> Option<&'a str> {
 }
 
 /// Lights are drawn larger than they are, so a tight rig gets a larger plan.
-fn scale(lights: &[&(Node, Matrix)]) -> f64 {
+fn usual_scale(lights: &[&(Node, Matrix)]) -> f64 {
     let at: Vec<(f64, f64)> = lights.iter().map(|l| (l.1[0][3] / 1000.0, l.1[1][3] / 1000.0)).collect();
     // Enough to see how tight it is.
     let mut near: Vec<f64> = at.iter().take(1500).map(|a| {
@@ -115,7 +155,8 @@ fn scale(lights: &[&(Node, Matrix)]) -> f64 {
     near.get(near.len() / 10).map_or(METRE, |d| (APART / d).clamp(METRE, 3.0 * METRE))
 }
 
-fn add_lights(show: &mut Show, lights: &[&(Node, Matrix)], scale: f64, read: &mut dyn FnMut(&str) -> Option<Vec<u8>>, notes: &mut Vec<String>) {
+fn add_lights(show: &mut Show, lights: &[&(Node, Matrix)], ids: &[Uuid], scale: f64, read: &mut dyn FnMut(&str) -> Option<Vec<u8>>, notes: &mut Vec<String>) -> BTreeMap<Uuid, About> {
+    let mut about = BTreeMap::new();
     let mut types: BTreeMap<String, Option<Light>> = BTreeMap::new();
     let (mut unknown, mut modeless, mut unplugged, mut torn) = (vec![], vec![], vec![], vec![]);
     let mut count: BTreeMap<String, usize> = BTreeMap::new();
@@ -123,7 +164,7 @@ fn add_lights(show: &mut Show, lights: &[&(Node, Matrix)], scale: f64, read: &mu
     lights.iter().for_each(|l| *count.entry(label(l.0).to_lowercase()).or_default() += 1);
     let mut taken: BTreeSet<String> = BTreeSet::new();
     let mut later = vec![];
-    for (n, at) in lights {
+    for ((n, at), id) in lights.iter().zip(ids) {
         // Programs often name all lights after their type.
         let mut name = label(*n);
         if count[&name.to_lowercase()] > 1 {
@@ -163,6 +204,7 @@ fn add_lights(show: &mut Show, lights: &[&(Node, Matrix)], scale: f64, read: &mu
         let mut one = Show::default();
         let Ok(_) = one.add_lights(NewLights { profile: profile.clone(), mode, name: name.clone(), count: 1, pixels: 1, universe: 1, address: 0 }) else { continue };
         let Some(mut f) = one.fixtures.pop() else { continue };
+        f.id = *id;
         show.profiles.entry(profile.id).or_insert(profile);
 
         let mut addresses: Vec<(i64, u32)> = all(*n, "Address").filter_map(|a| {
@@ -182,6 +224,10 @@ fn add_lights(show: &mut Show, lights: &[&(Node, Matrix)], scale: f64, read: &mu
                 torn.push(name.clone());
             }
         }
+        about.insert(*id, About {
+            name: label(*n), addressed: addresses.first().is_some_and(|a| a.1 / 512 < patch::LAST_UNIVERSE as u32),
+            light: light.as_ref().map(|l| Typed { type_id: l.type_id, mode: l.starts[mode].0.clone() }),
+        });
         place(&mut f, at, scale, light.as_ref());
         match addresses.first().filter(|a| a.1 / 512 < patch::LAST_UNIVERSE as u32) {
             Some((_, a)) => {
@@ -217,6 +263,7 @@ fn add_lights(show: &mut Show, lights: &[&(Node, Matrix)], scale: f64, read: &mu
     note(&torn, "These have parts with addresses of their own. Only the first address fits, so set the others on the light to follow it");
     note(&stacked, "These hang above each other and are drawn side by side");
     notes.extend(show.patch_problems());
+    about
 }
 
 fn place(f: &mut Fixture, at: &Matrix, scale: f64, light: Option<&Light>) {
@@ -301,11 +348,13 @@ fn shape<'a>(g: Node<'a, '_>, at: &Matrix, symbols: &BTreeMap<&str, Node<'a, '_>
     }
 }
 
-fn thing(n: Node, at: &Matrix, corners: &[[f64; 3]], scale: f64) -> Option<StageObject> {
+fn thing(n: Node, id: Uuid, at: &Matrix, corners: &[[f64; 3]], scale: f64) -> Option<StageObject> {
     let name = n.attribute("name").map(str::trim).unwrap_or("");
-    let kind = match n.tag_name().name() {
-        "Truss" => Thing::Truss,
-        "VideoScreen" => Thing::Screen,
+    let class = word(n, "Classing").and_then(|c| Uuid::parse_str(c).ok());
+    let kind = match (THINGS.iter().find(|t| class == Some(write::class(t.0))), n.tag_name().name()) {
+        (Some(t), _) => t.0,
+        (_, "Truss") => Thing::Truss,
+        (_, "VideoScreen") => Thing::Screen,
         _ => known(name),
     };
     let (lo, hi) = model::around(corners.iter().copied())?;
@@ -331,7 +380,7 @@ fn thing(n: Node, at: &Matrix, corners: &[[f64; 3]], scale: f64) -> Option<Stage
     if degrees > 90.0 { degrees -= 180.0 } else if degrees <= -90.0 { degrees += 180.0 }
     let height = if kind == Thing::Truss { (lo[2] + hi[2]) / 2.0 } else { hi[2] };
     Some(StageObject {
-        id: Uuid::new_v4(), kind,
+        id, kind,
         name: if name.is_empty() { THINGS.iter().find(|t| t.0 == kind).map_or("Box", |t| t.1).into() } else { name.into() },
         x: (mx * c - my * s) * unit, y: (mx * s + my * c) * unit,
         size: ((wide * unit).clamp(1.0, 5000.0), (deep * unit).clamp(1.0, 5000.0)),
