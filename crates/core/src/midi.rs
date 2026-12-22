@@ -148,11 +148,26 @@ pub enum Action {
     Everywhere { modifier: Modifier },
     /// `property` as assistants call it, such as "zoom". Without `lights` for those selected.
     Property { property: String, #[serde(default)] lights: Option<Vec<Uuid>> },
+    /// A button for something with choices, such as a gobo.
+    Choose { property: String, to: Choice, #[serde(default)] lights: Option<Vec<Uuid>> },
+    /// Other jobs for the same controls, see [`Show::midi_sets`].
+    ControlSet { name: String },
+    ControlSetStep { back: bool },
     /// Beats per minute at both ends.
     Tempo { low: f64, high: f64 },
     Master,
     /// The slider that fades to the next cue of the list.
     Crossfade,
+}
+
+/// Which one of several.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Choice {
+    Next,
+    Back,
+    /// Counts from 1.
+    Number(usize),
 }
 
 /// Lights a button selects.
@@ -182,6 +197,11 @@ impl Action {
     /// Does letting go of the button matter?
     pub fn is_held(&self) -> bool {
         matches!(self, Action::Cue { how: How::Hold, .. } | Action::Preset { how: How::Hold, .. } | Action::Shift)
+    }
+
+    /// Should it work whichever control set is chosen, unless someone says otherwise?
+    pub fn is_for_all_sets(&self) -> bool {
+        matches!(self, Action::Shift | Action::ControlSet { .. } | Action::ControlSetStep { .. })
     }
 
     pub fn cue(&self) -> Option<Uuid> {
@@ -218,6 +238,14 @@ pub struct Binding {
     /// How much an endless knob does per step, in hundredths.
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub speed: f64,
+    /// What a button gets instead of the usual light, while on and while off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lit: Option<Message>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unlit: Option<Message>,
+    /// The control set it belongs to. Without a name it always works.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub set: String,
     pub action: Action,
 }
 
@@ -235,11 +263,16 @@ fn is_one(v: &f64) -> bool {
 
 impl Binding {
     pub fn new(input: Option<String>, control: Control, action: Action) -> Binding {
-        Binding { input, control, steps: false, feedback: true, shift: false, inverted: false, fine: false, latch: false, speed: 1.0, action }
+        Binding { input, control, steps: false, feedback: true, shift: false, inverted: false, fine: false, latch: false, speed: 1.0, lit: None, unlit: None, set: String::new(), action }
     }
 
     pub fn from(&self, input: &str) -> bool {
         self.input.as_ref().is_none_or(|i| i == input)
+    }
+
+    /// Does it work while this control set is chosen?
+    pub fn counts_in(&self, set: &str) -> bool {
+        self.set.is_empty() || self.set == set
     }
 
     /// Does the message come from this control? Also when it lets go, and for
@@ -270,6 +303,9 @@ impl Binding {
 
     /// What lights the button or moves the fader. Two messages for a fine one.
     pub fn show(&self, level: f64) -> Vec<Vec<u8>> {
+        if self.has_own_light() {
+            return if level > 0.0 { &self.lit } else { &self.unlit }.iter().map(Message::bytes).collect();
+        }
         let level = self.turned(level.clamp(0.0, 1.0));
         match self.control {
             Control::Cc { channel, cc: cc @ 0..32, value: None } if self.fine => {
@@ -279,6 +315,34 @@ impl Binding {
             }
             c => c.feedback(level).into_iter().collect(),
         }
+    }
+}
+
+impl Binding {
+    pub fn has_own_light(&self) -> bool {
+        !self.action.is_level() && (self.lit.is_some() || self.unlit.is_some())
+    }
+
+    /// What turns the light of a button off that has nothing to do now.
+    /// "Off" may have a colour of its own, so that is not the same.
+    pub fn dark(&self) -> Vec<Vec<u8>> {
+        if !self.has_own_light() {
+            return self.show(0.0);
+        }
+        let mut out: Vec<Vec<u8>> = vec![];
+        for m in self.unlit.iter().chain(&self.lit) {
+            let m = match *m {
+                Message::Note { channel, note, .. } => Message::Note { channel, note, velocity: 0 },
+                Message::Cc { channel, cc, .. } => Message::Cc { channel, cc, value: 0 },
+                // These have no darkness of their own.
+                _ if self.unlit.as_ref() == Some(m) => m.clone(),
+                _ => continue,
+            }.bytes();
+            if !out.contains(&m) {
+                out.push(m);
+            }
+        }
+        out
     }
 }
 
@@ -362,7 +426,7 @@ impl Show {
     /// are for cues on different pages and so never meet.
     pub fn bind(&mut self, new: Binding) {
         let keep: Vec<bool> = self.midi.iter().map(|b| {
-            b.control != new.control || b.shift != new.shift || b.input != new.input || self.never_meet(&b.action, &new.action)
+            b.control != new.control || b.shift != new.shift || b.input != new.input || !(new.set.is_empty() || b.counts_in(&new.set)) || self.never_meet(&b.action, &new.action)
         }).collect();
         let mut keep = keep.into_iter();
         self.midi.retain(|_| keep.next().unwrap_or(true));
@@ -382,19 +446,87 @@ impl Show {
         self.keys.push(new);
     }
 
+    /// The control set a show begins with.
+    pub fn first_set(&self) -> &str {
+        self.midi_sets.iter().find(|s| **s == self.midi_set).or(self.midi_sets.first()).map_or("", |s| s)
+    }
+
+    /// Adds a set of jobs for the same controls, empty or like another one.
+    /// The first time, what there is becomes a set too.
+    pub fn add_control_set(&mut self, name: &str, like: Option<&str>) -> Result<(), String> {
+        let name = self.set_name(name, None)?;
+        if self.midi_sets.is_empty() {
+            let first = if name.eq_ignore_ascii_case("Standard") { "Standard 1" } else { "Standard" };
+            self.midi_sets.push(first.into());
+            self.midi_set = first.into();
+            // Clips work in every set, and so does the way back.
+            for b in self.midi.iter_mut().filter(|b| b.control.channel() != LIVE_TRIGGERS && !b.action.is_for_all_sets()) {
+                b.set = first.into();
+            }
+        }
+        if let Some(like) = like {
+            let more: Vec<Binding> = self.midi.iter().filter(|b| !b.set.is_empty() && b.set == like).map(|b| Binding { set: name.clone(), ..b.clone() }).collect();
+            self.midi.extend(more);
+        }
+        self.midi_sets.push(name);
+        Ok(())
+    }
+
+    pub fn rename_control_set(&mut self, old: &str, new: &str) -> Result<(), String> {
+        let new = self.set_name(new, Some(old))?;
+        *self.midi_sets.iter_mut().find(|s| *s == old).ok_or("the control set is gone")? = new.clone();
+        if self.midi_set == old {
+            self.midi_set = new.clone();
+        }
+        self.midi.iter_mut().filter(|b| b.set == old).for_each(|b| b.set = new.clone());
+        for a in self.midi.iter_mut().map(|b| &mut b.action).chain(self.keys.iter_mut().map(|k| &mut k.action)) {
+            if let Action::ControlSet { name } = a {
+                if name == old {
+                    *name = new.clone();
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes away a set and all its assignments. The last one stays.
+    pub fn remove_control_set(&mut self, name: &str) -> Result<(), String> {
+        if self.midi_sets.len() < 2 {
+            return Err("the last control set stays".into());
+        }
+        let at = self.midi_sets.iter().position(|s| s == name).ok_or("the control set is gone")?;
+        self.midi_sets.remove(at);
+        self.midi.retain(|b| b.set != name);
+        self.check_bindings();
+        Ok(())
+    }
+
+    fn set_name(&self, name: &str, old: Option<&str>) -> Result<String, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("a control set needs a name".into());
+        }
+        if self.midi_sets.iter().any(|s| Some(s.as_str()) != old && s.eq_ignore_ascii_case(name)) {
+            return Err(format!("there is a control set \"{name}\" already"));
+        }
+        Ok(name.into())
+    }
+
     /// Bindings whose target is gone go too.
     pub(crate) fn check_bindings(&mut self) {
         let sliders: Vec<(Uuid, Modifier)> = self.all_modifiers().flat_map(|m| m.values.keys().map(|k| (m.id, *k))).collect();
         let frames: Vec<Uuid> = self.pages.iter().flat_map(|p| &p.frames).map(|f| f.modifiers.id).collect();
-        let Show { midi, midi_out, keys, cues, presets, pages, .. } = self;
+        let Show { midi, midi_out, midi_sets, no_clips, keys, cues, presets, pages, .. } = self;
         let there = |a: &Action| match a {
             Action::Cue { cue, .. } | Action::CueLevel { cue } => cues.contains_key(cue),
             Action::Preset { preset, .. } => presets.contains_key(preset),
             Action::FrameOff { frame } | Action::FrameStep { frame, .. } => frames.contains(frame),
             Action::Modifier { of, modifier } | Action::ResetModifier { of: Some(of), modifier, .. } => sliders.contains(&(*of, *modifier)),
             Action::Page { page } => pages.iter().any(|p| p.name == *page),
+            Action::ControlSet { name } => midi_sets.contains(name),
             _ => true,
         };
+        no_clips.retain(|c| cues.contains_key(c));
         midi.retain(|b| there(&b.action));
         keys.retain(|k| there(&k.action));
         midi_out.retain(|o| there(&o.action));
@@ -447,5 +579,50 @@ mod tests {
         assert_eq!(s.midi[0].action, Action::Page { page: "C".into() });
         s.remove_page(1).unwrap();
         assert!(s.midi.is_empty());
+    }
+
+    #[test]
+    fn control_sets() {
+        let mut s = Show::default();
+        let control = Control::Note { channel: 1, note: 1 };
+        let make = |set: &str, action| Binding { set: set.into(), ..Binding::new(None, control, action) };
+        s.bind(make("", Action::Blackout));
+        s.bind(Binding::new(None, Control::Note { channel: 1, note: 2 }, Action::Shift));
+        s.bind(Binding::new(None, Control::Note { channel: LIVE_TRIGGERS, note: 2 }, Action::Tap));
+        assert_eq!(s.first_set(), "");
+        s.add_control_set("Encore", None).unwrap();
+        assert_eq!((s.first_set(), s.midi_sets.len()), ("Standard", 2));
+        assert_eq!(s.midi.iter().map(|b| b.set.as_str()).collect::<Vec<_>>(), ["Standard", "", ""]);
+        // The same control does something else in the other set.
+        s.bind(make("Encore", Action::Freeze));
+        assert_eq!(s.midi.len(), 4);
+        s.add_control_set("Copy", Some("Encore")).unwrap();
+        assert_eq!(s.midi.last(), Some(&make("Copy", Action::Freeze)));
+        assert!(s.add_control_set(" copy ", None).is_err() && s.add_control_set(" ", None).is_err());
+        s.midi.push(Binding::new(None, Control::Note { channel: 1, note: 9 }, Action::ControlSet { name: "Copy".into() }));
+        s.rename_control_set("Copy", "Late").unwrap();
+        assert!(s.midi.iter().any(|b| b.set == "Late") && s.midi.iter().any(|b| b.action == Action::ControlSet { name: "Late".into() }));
+        s.remove_control_set("Late").unwrap();
+        assert_eq!(s.midi.len(), 4);
+        // One for all sets takes the control everywhere.
+        s.bind(make("", Action::Tap));
+        assert_eq!(s.midi.len(), 3);
+        s.remove_control_set("Standard").unwrap();
+        assert_eq!(s.first_set(), "Encore");
+        assert!(s.remove_control_set("Encore").is_err());
+    }
+
+    #[test]
+    fn lights_of_ones_own() {
+        let note = |note, velocity| Message::Note { channel: 1, note, velocity };
+        let b = Binding::new(None, Control::Note { channel: 1, note: 5 }, Action::Blackout);
+        let own = Binding { lit: Some(note(5, 21)), unlit: Some(note(5, 7)), ..b.clone() };
+        assert_eq!((own.show(1.0), own.show(0.0), own.dark()), (vec![vec![0x90, 5, 21]], vec![vec![0x90, 5, 7]], vec![vec![0x80, 5, 0]]));
+        assert_eq!(b.dark(), [vec![0x90, 5, 0]]);
+        let other = Binding { lit: Some(Message::Program { channel: 1, program: 3 }), unlit: Some(Message::Cc { channel: 2, cc: 9, value: 4 }), ..b };
+        assert_eq!(other.dark(), [vec![0xb1, 9, 0]]);
+        // Old shows know nothing of it, and new ones do not mention it.
+        let text = serde_json::to_string(&Binding { lit: None, unlit: None, ..other }).unwrap();
+        assert!(!text.contains("lit") && !text.contains("set"), "{text}");
     }
 }

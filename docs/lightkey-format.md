@@ -125,8 +125,18 @@ files; Lightkey has 14. Others are reported on import.
   held; `onOff` a button that sends on and off in turn. Faders have `inverted` and `fourteenBit`
   (two controls, 32 apart) and ignore `controllerValue`. `wheelSensitivity` is the share of the
   whole range per step, 0.01 if left alone.
-- `feedbackType` 0 is the usual feedback, 1 none, 3 a note with its own numbers. The other codes
-  were not looked at; such buttons get the usual feedback.
+- `feedbackType` 0 is the usual feedback, 1 none, 2 note on and off, 3 note on for both states,
+  4 a control change, 5 a program change, 6 a system message. The numbers are in
+  `activeFeedbackNote`, `…Velocity`, `…ControllerNumber`, `…ControllerValue`, `…ProgramNumber` and
+  `…SysExData`, and the same with `inactive` in front. They use the channel of the button.
+- `currentConfiguration` is the set in use. `SelectConfiguration` names another one with
+  `categoryID` (`LXMIDIBindingsCategory`) and `configurationUUID`, or a placeholder for the next or
+  previous one.
+- `ChangeFixtureProperty` moves a slider of the lights, such as `hue`, `saturation` or `brightness`.
+  On a button it has an `option`: a number from 0 (Lightkey shows `color0` with 2 as "colour 3"), or
+  `nextGobo` and `previousGobo`. Without `fixtureUUIDs` it means the selected lights. That the
+  number counts the slots of the wheel as we do is an assumption; numbers for prisms and shutters
+  are reported on import.
 - `action.params.type` names the action. "All", "next" and "previous" are placeholders instead of
   a UUID, such as `LXAllCuesPlaceholderObject` or `LXNextLivePagePlaceholderObject`.
   `PreviousNextCue` has `direction` 1 for next. `Reset…Modifier` has `resetMode` 1 for the start
@@ -135,8 +145,7 @@ files; Lightkey has 14. Others are reported on import.
   `charactersIgnoringModifiers`, the Mac's `keyCode` and `modifierFlags` (bit 17 Shift, 18 Ctrl,
   19 Alt, 20 Cmd).
 
-This was seen in a project made for it, with one binding of each kind. `SelectConfiguration` is
-reported on import.
+This was seen in a project made for it, with one binding of each kind.
 
 ## Cuelists
 

@@ -2,7 +2,7 @@
 //! input, and to a port of its own that other programs can send to.
 
 use crate::{elsewhere, view, Command, Live};
-use lichtwerk_core::{midi::*, Modifier, PresetBody, Show};
+use lichtwerk_core::{midi::*, modify::hsb, pattern::ColorModel, Modifier, PresetBody, Show};
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
@@ -60,6 +60,17 @@ struct State {
     down: HashMap<(String, Control), bool>,
     /// What each controller shows now.
     shown: HashMap<(String, Control), Vec<Vec<u8>>>,
+    /// Buttons that have a light now, and what turns it off.
+    lit: HashMap<(Option<String>, Control), Vec<Vec<u8>>>,
+    /// The control set in use; the show says which one comes first.
+    set: Option<String>,
+    /// In which set buttons went down.
+    down_in: HashMap<(String, Control), String>,
+    /// Where endless knobs aim: between two choices, or at something unknown.
+    aimed: HashMap<(String, Control), f64>,
+    /// Hue, saturation and brightness as faders set them. White has no hue,
+    /// and would forget it.
+    colors: HashMap<Uuid, [f64; 3]>,
     clock: Clock,
     outputs: Vec<String>,
     /// What sends something, and whether it was on.
@@ -184,6 +195,30 @@ impl Midi {
         midi
     }
 
+    /// The control set in use, empty if the show has none.
+    pub fn control_set(&self) -> String {
+        self.set_of(&self.live.show())
+    }
+
+    fn set_of(&self, show: &Show) -> String {
+        let s = crate::lock(&self.state);
+        s.set.as_ref().filter(|n| show.midi_sets.contains(n)).map_or_else(|| show.first_set().to_string(), String::clone)
+    }
+
+    /// Takes a control set in use, or without a name the one the show begins with.
+    pub fn choose_set(&self, name: Option<&str>) {
+        crate::lock(&self.state).set = name.map(str::to_string);
+    }
+
+    /// Another show has other controls and lights.
+    pub fn new_show(&self) {
+        let mut s = crate::lock(&self.state);
+        s.set = None;
+        s.down_in.clear();
+        s.aimed.clear();
+        s.colors.clear();
+    }
+
     pub fn status(&self) -> Status {
         let now = self.live.now();
         let s = crate::lock(&self.state);
@@ -237,7 +272,10 @@ impl Midi {
         let Some(e) = Event::read(bytes) else { return };
         let key = (input.to_string(), e.control);
         let show = self.live.show();
-        if let Some(b) = show.midi.iter().find(|b| b.action == Action::Shift && b.from(input) && b.near(&e)) {
+        let set = self.set_of(&show);
+        // Shift comes up in any set, but goes down only where it is one.
+        let is_shift = |b: &&Binding| b.action == Action::Shift && b.from(input) && b.near(&e) && (b.counts_in(&set) || b.pressed(&e) == Some(false) && !show.midi.iter().any(|o| o.action != Action::Shift && o.counts_in(&set) && o.from(input) && o.near(&e)));
+        if let Some(b) = show.midi.iter().find(is_shift) {
             let mut s = crate::lock(&self.state);
             s.last = Some((input.into(), e, now));
             match (b.pressed(&e), b.latch) {
@@ -267,7 +305,8 @@ impl Midi {
             }
         }
         let pages = self.live.pages();
-        let all: Vec<&Binding> = show.midi.iter().filter(|b| b.from(input) && b.near(&e)).collect();
+        let set = self.set_for(&show, set, &key, &e);
+        let all: Vec<&Binding> = show.midi.iter().filter(|b| b.counts_in(&set) && b.from(input) && b.near(&e)).collect();
         if all.is_empty() {
             return;
         }
@@ -342,10 +381,28 @@ impl Midi {
         }
     }
 
+    /// What a button began in one control set ends in it, also when another
+    /// one was chosen meanwhile.
+    fn set_for(&self, show: &Show, set: String, key: &(String, Control), e: &Event) -> String {
+        if show.midi_sets.is_empty() || show.midi.iter().any(|b| b.action.is_level() && b.counts_in(&set) && b.from(&key.0) && b.near(e)) {
+            return set;
+        }
+        let mut s = crate::lock(&self.state);
+        match e.control.pressed(e) {
+            Some(true) => {
+                s.down_in.insert(key.clone(), set.clone());
+                set
+            }
+            Some(false) => s.down_in.remove(key).filter(|n| show.midi_sets.contains(n)).unwrap_or(set),
+            None => set,
+        }
+    }
+
     /// Is the Shift button held? On any input if none is named.
     fn shifted(&self, show: &Show, input: Option<&str>) -> bool {
+        let set = self.set_of(show);
         let s = crate::lock(&self.state);
-        s.shift.iter().filter(|i| input.is_none_or(|n| n == *i)).any(|i| show.midi.iter().any(|b| b.action == Action::Shift && b.from(i)))
+        s.shift.iter().filter(|i| input.is_none_or(|n| n == *i)).any(|i| show.midi.iter().any(|b| b.action == Action::Shift && b.counts_in(&set) && b.from(i)))
     }
 
     /// Which jobs of a control count now, those with Shift or the others?
@@ -369,7 +426,21 @@ impl Midi {
         if b.steps {
             let turn = if e.raw < 64 { e.raw as f64 } else { e.raw as f64 - 128.0 };
             let turn = turn * b.speed / 100.0 * if b.inverted { -1.0 } else { 1.0 };
-            return Some((self.now(&b.action, &self.live.pages()) + turn).clamp(0.0, 1.0));
+            let key = (key.0.clone(), b.control);
+            let Action::Property { property, lights } = &b.action else {
+                return Some((self.now(&b.action, &self.live.pages()) + turn).clamp(0.0, 1.0));
+            };
+            let aimed = crate::lock(&self.state).aimed.get(&key).copied();
+            let from = match (self.place(property, lights.as_deref()), aimed) {
+                // Still at the choice it last came to: it goes on from in between.
+                (Some((at, half)), Some(aim)) if (at - aim).abs() <= half => aim,
+                (Some((at, _)), _) => at,
+                (None, aim) => aim.unwrap_or(0.0),
+            };
+            // The colours are a circle.
+            let to = if property == "hue" { (from + turn).rem_euclid(1.0) } else { (from + turn).clamp(0.0, 1.0) };
+            crate::lock(&self.state).aimed.insert(key, to);
+            return Some(to);
         }
         if !b.fine {
             return Some(b.turned(e.level));
@@ -406,6 +477,12 @@ impl Midi {
     fn property(&self, property: &str, lights: Option<&[Uuid]>, level: f64) -> Result<String, String> {
         let show = self.live.show();
         let lights = lights.map_or_else(|| self.live.selected(), <[Uuid]>::to_vec);
+        if let Some(part) = view::color_part(property) {
+            return self.paint(&lights, part, level);
+        }
+        if view::CHOICES.contains(&property) {
+            return self.pick_one(property, &lights, |_, n| Some((level * (n - 1) as f64).round() as usize));
+        }
         let mut same: Vec<(f64, Vec<String>)> = vec![];
         for f in show.fixtures.iter().filter(|f| lights.contains(&f.id)) {
             let Some((lo, hi)) = view::range(&view::controls(&show, f)[property]) else { continue };
@@ -419,6 +496,83 @@ impl Midi {
             self.live.apply(Command::SetFixtures { fixtures, values: [(property.to_string(), v.into())].into(), leds: vec![] })?;
         }
         Ok(property.into())
+    }
+
+    /// Hue, saturation and brightness of the colour lights have now.
+    fn colors(&self, lights: &[Uuid]) -> Vec<(Uuid, [f64; 3], bool)> {
+        let known = crate::lock(&self.state).colors.clone();
+        self.live.read(|e| {
+            let can = |f: &&lichtwerk_core::Fixture| lights.contains(&f.id) && !view::controls(e.show(), f)["color"].is_null();
+            e.show().fixtures.iter().filter(can).map(|f| {
+                let now = view::color_now(e, f).unwrap_or([1.0; 3]);
+                // What a fader set counts as long as it is still there.
+                match known.get(&f.id).filter(|k| view::hex(ColorModel::Hsb.rgb(**k)) == view::hex(now)) {
+                    Some(k) => (f.id, *k, true),
+                    None => (f.id, hsb(now), false),
+                }
+            }).collect()
+        })
+    }
+
+    /// Changes one part of the colour of each light.
+    fn paint(&self, lights: &[Uuid], part: usize, level: f64) -> Result<String, String> {
+        let mut same: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (id, mut c, known) in self.colors(lights) {
+            c[part] = level;
+            // White has every hue, so choosing one must show something.
+            if part == 0 && !known && c[1] == 0.0 {
+                c[1] = 1.0;
+                c[2] = if c[2] == 0.0 { 1.0 } else { c[2] };
+            }
+            same.entry(view::hex(ColorModel::Hsb.rgb(c))).or_default().push(id.to_string());
+            crate::lock(&self.state).colors.insert(id, c);
+        }
+        for (color, fixtures) in same {
+            self.live.apply(Command::SetFixtures { fixtures, values: [("color".to_string(), color.into())].into(), leds: vec![] })?;
+        }
+        Ok("colour".into())
+    }
+
+    /// Gives each light one of its choices. `which` hears what it has now and how many there are.
+    fn pick_one(&self, property: &str, lights: &[Uuid], which: impl Fn(usize, usize) -> Option<usize>) -> Result<String, String> {
+        let same: BTreeMap<String, Vec<Uuid>> = self.live.read(|e| {
+            let mut same: BTreeMap<String, Vec<Uuid>> = BTreeMap::new();
+            for f in e.show().fixtures.iter().filter(|f| lights.contains(&f.id)) {
+                let all = view::choices(e.show(), f, property);
+                let Some(i) = (!all.is_empty()).then(|| which(view::chosen(e, f, property, &all), all.len())).flatten() else { continue };
+                if let Some(c) = all.get(i) {
+                    same.entry(c.clone()).or_default().push(f.id);
+                }
+            }
+            same
+        });
+        for (state, fixtures) in same {
+            let props = view::choose(property, &state).ok_or("that has no choices")?;
+            self.live.apply(Command::SetProps { fixtures, props, leds: vec![] })?;
+        }
+        Ok(property.into())
+    }
+
+    /// Where the first light that has it stands, 0..1, and how far around
+    /// that still means the same.
+    fn place(&self, property: &str, lights: Option<&[Uuid]>) -> Option<(f64, f64)> {
+        let lights = lights.map_or_else(|| self.live.selected(), <[Uuid]>::to_vec);
+        if let Some(part) = view::color_part(property) {
+            return self.colors(&lights).first().map(|c| (c.1[part], 0.0));
+        }
+        self.live.read(|e| {
+            let show = e.show();
+            let mut lights = show.fixtures.iter().filter(|f| lights.contains(&f.id));
+            if view::CHOICES.contains(&property) {
+                return lights.find_map(|f| {
+                    let all = view::choices(show, f, property);
+                    let last = all.len().checked_sub(1)?.max(1) as f64;
+                    Some((view::chosen(e, f, property, &all) as f64 / last, 0.5 / last + 1e-9))
+                });
+            }
+            let (f, (lo, hi)) = lights.find_map(|f| Some((f, view::range(&view::controls(show, f)[property]).filter(|(lo, hi)| hi > lo)?)))?;
+            Some((((view::standing(e, f, property)? - lo) / (hi - lo)).clamp(0.0, 1.0), 0.01))
+        })
     }
 
     /// Does what a key is for. Cues on a page that is not shown are left alone.
@@ -522,6 +676,26 @@ impl Midi {
                 });
                 Ok("lights selected".into())
             }
+            Action::Choose { property, to, lights } => {
+                let lights = lights.clone().unwrap_or_else(|| self.live.selected());
+                self.pick_one(property, &lights, |now, n| match to {
+                    Choice::Next => Some((now + 1) % n),
+                    Choice::Back => Some((now + n - 1) % n),
+                    Choice::Number(i) => i.checked_sub(1),
+                })
+            }
+            Action::ControlSet { name } if show.midi_sets.contains(name) => {
+                self.choose_set(Some(name));
+                Ok(name.clone())
+            }
+            Action::ControlSet { .. } => Err("the control set is gone".into()),
+            Action::ControlSetStep { back } => {
+                let (all, now) = (&show.midi_sets, self.set_of(show));
+                let n = all.len().max(1);
+                let at = all.iter().position(|s| *s == now).unwrap_or(0) + if *back { n - 1 } else { 1 };
+                self.choose_set(all.get(at % n).map(String::as_str));
+                Ok(self.set_of(show))
+            }
             // The rest needs a fader, and Shift is up to each controller.
             _ => Ok(String::new()),
         }
@@ -543,16 +717,17 @@ impl Midi {
         if *a == Action::Crossfade {
             return self.live.crossfader();
         }
-        if let Action::Property { property, lights } = a {
-            let lights = lights.clone().unwrap_or_else(|| self.live.selected());
-            return self.live.read(|e| {
-                let f = e.show().fixtures.iter().find(|f| lights.contains(&f.id));
-                f.and_then(|f| {
-                    let (lo, hi) = view::range(&view::controls(e.show(), f)[property])?;
-                    let v = view::live_values(e, f)[property].as_f64()?;
-                    (hi > lo).then(|| ((v - lo) / (hi - lo)).clamp(0.0, 1.0))
-                }).unwrap_or(0.0)
-            });
+        match a {
+            Action::Property { property, lights } => return self.place(property, lights.as_deref()).map_or(0.0, |p| p.0),
+            Action::Choose { property, to: Choice::Number(n), lights } => {
+                let lights = lights.clone().unwrap_or_else(|| self.live.selected());
+                return on(self.live.read(|e| e.show().fixtures.iter().filter(|f| lights.contains(&f.id)).find_map(|f| {
+                    let all = view::choices(e.show(), f, property);
+                    (!all.is_empty()).then(|| view::chosen(e, f, property, &all) + 1 == *n)
+                })) == Some(true));
+            }
+            Action::ControlSet { name } => return on(self.control_set() == *name),
+            _ => {}
         }
         if *a == Action::Blind {
             return on(self.live.is_blind());
@@ -586,12 +761,13 @@ impl Midi {
     /// Lights buttons and moves motor faders. Sends changes only.
     fn feedback(&self, mut send: impl FnMut(Option<&str>, &[u8])) {
         let (show, pages) = (self.live.show(), self.live.pages());
-        let mut want: BTreeMap<(Option<String>, String), (&Binding, f64)> = BTreeMap::new();
+        let set = self.set_of(&show);
+        let mut want: BTreeMap<(Option<String>, String), (&Binding, bool, f64)> = BTreeMap::new();
         let any_shift = show.midi.iter().any(|b| b.shift);
-        for b in show.midi.iter().filter(|b| b.feedback) {
+        for b in show.midi.iter().filter(|b| b.feedback && b.counts_in(&set)) {
             let shifted = (any_shift || b.action == Action::Shift) && self.shifted(&show, b.input.as_deref());
             // With Shift held, a control shows its second job if it has one.
-            let second = || show.midi.iter().any(|o| o.shift && o.control == b.control && (o.input == b.input || o.input.is_none() || b.input.is_none()));
+            let second = || show.midi.iter().any(|o| o.shift && o.counts_in(&set) && o.control == b.control && (o.input == b.input || o.input.is_none() || b.input.is_none()));
             if b.shift != (shifted && (b.shift || second())) {
                 continue;
             }
@@ -602,16 +778,25 @@ impl Midi {
                 _ if hidden => 0.0,
                 _ => self.now(&b.action, &pages),
             };
-            let w = want.entry((b.input.clone(), describe(&b.control))).or_insert((b, 0.0));
-            if level > w.1 {
-                *w = (b, level);
+            // What is on show counts before what is not, which may have other colours.
+            let w = want.entry((b.input.clone(), describe(&b.control))).or_insert((b, !hidden, level));
+            if (!hidden, level) > (w.1, w.2) {
+                *w = (b, !hidden, level);
             }
         }
         let mut out = vec![];
         {
             let mut s = crate::lock(&self.state);
-            for ((input, _), (b, level)) in want {
-                let m = b.show(level);
+            // Buttons without a job now, such as in another control set, go dark.
+            let lit = want.iter().filter(|(_, (b, ..))| !b.action.is_level()).map(|((input, _), (b, ..))| ((input.clone(), b.control), b.dark())).collect();
+            let gone: Vec<_> = std::mem::replace(&mut s.lit, lit).into_iter()
+                .filter(|((i, c), _)| !want.contains_key(&(i.clone(), describe(c)))).collect();
+            for ((input, control), m) in gone {
+                s.shown.remove(&(input.clone().unwrap_or_default(), control));
+                out.extend(m.into_iter().map(|m| (input.clone(), m)));
+            }
+            for ((input, _), (b, visible, level)) in want {
+                let m = if visible || b.action.is_level() { b.show(level) } else { b.dark() };
                 let key = (input.clone().unwrap_or_default(), b.control);
                 if s.shown.get(&key) != Some(&m) {
                     s.shown.insert(key, m.clone());
@@ -672,8 +857,10 @@ impl Midi {
 
     /// Everything lit goes dark, except faders, which stay where they are.
     fn dark(&self, mut send: impl FnMut(Option<&str>, &[u8])) {
-        for b in self.live.show().midi.iter().filter(|b| b.feedback && !b.action.is_level()) {
-            for m in b.show(0.0) {
+        let show = self.live.show();
+        let set = self.set_of(&show);
+        for b in show.midi.iter().filter(|b| b.feedback && b.counts_in(&set) && !b.action.is_level()) {
+            for m in b.dark() {
                 send(b.input.as_deref(), &m);
             }
         }
@@ -851,5 +1038,162 @@ mod tests {
     fn port_names() {
         let n = names(["Pad:Pad MIDI 1 20:0", "Mix", "Mix", "Lichtwerk Output", "K 1:2x"].iter().map(|s| s.to_string()));
         assert_eq!(n, [Some("Pad:Pad MIDI 1".into()), Some("Mix".into()), Some("Mix (2)".into()), None, Some("K 1:2x".into())]);
+    }
+
+    /// Two lights of any colour and a head with wheels, all with ids in that order.
+    fn lights() -> (Show, Vec<Uuid>) {
+        use lichtwerk_core::{own::{Own, Part}, *};
+        let mut s = Show::default();
+        s.add_page("One");
+        let mut head = Own { name: "Head".into(), parts: ["dimmer", "pan", "tilt", "fixed", "fixed"].map(Part::new).to_vec(), pan: 360.0, tilt: 180.0, ..Own::default() }.build().unwrap();
+        let ranges = |all: &[&str]| all.iter().enumerate().map(|(i, s)| DmxRange { from: i as u8 * 10, to: i as u8 * 10 + 9, state: Some(s.to_string()), physical: None }).collect();
+        let m = &mut head.modes[0];
+        m.channels.retain(|c| c.offset < 3);
+        m.channels.push(Channel { offset: 3, function: Function::ColorWheel(0), beams: vec![], ranges: ranges(&["#ffffff", "#ff0000", "#00ff00", "#0000ff"]) });
+        m.channels.push(Channel { offset: 4, function: Function::Gobo(0), beams: vec![], ranges: ranges(&["open", "star", "dots"]) });
+        let rgb = patch::generic().into_iter().find(|p| p.modes[0].channels.iter().any(|c| c.function == Function::Color("Red".into())) && !p.per_pixel).unwrap();
+        let mut ids = vec![];
+        for (profile, count, address) in [(rgb, 2, 1), (head, 1, 100)] {
+            ids.extend(s.add_lights(patch::NewLights { profile, mode: 0, name: String::new(), count, pixels: 1, universe: 1, address }).unwrap());
+        }
+        (s, ids)
+    }
+
+    fn cc(cc: u8) -> Control {
+        Control::Cc { channel: 1, cc, value: None }
+    }
+
+    fn note(note: u8) -> Control {
+        Control::Note { channel: 1, note }
+    }
+
+    #[test]
+    fn faders_for_colours_and_wheels() {
+        let (mut s, id) = lights();
+        let fader = |p: &str, l: &[Uuid]| Action::Property { property: p.into(), lights: Some(l.to_vec()) };
+        for (n, a) in [(1, fader("hue", &id)), (2, fader("saturation", &id[..2])), (3, fader("brightness", &id[..2])), (4, fader("color_wheel", &id)), (5, fader("gobo", &id)), (6, fader("hue", &id)), (7, fader("gobo", &id)), (8, fader("focus", &id))] {
+            s.midi.push(Binding { steps: matches!(n, 6 | 7), ..Binding::new(None, cc(n), a) });
+        }
+        let choose = |property: &str, to| Action::Choose { property: property.into(), to, lights: Some(id.clone()) };
+        for (n, a) in [(1, choose("gobo", Choice::Next)), (2, choose("gobo", Choice::Back)), (3, choose("color_wheel", Choice::Number(3))), (4, choose("gobo", Choice::Number(9)))] {
+            s.midi.push(Binding::new(None, note(n), a));
+        }
+        let (live, _) = Live::start(Arc::new(s));
+        let m = Midi::new(live.clone());
+        let to = |n: u8, v: u8| m.receive("Pad", &[0xb0, n, v]);
+        let press = |n: u8| m.receive("Pad", &[0x90, n, 100]);
+        // The frame that shows it comes a moment later.
+        let now = |i: usize, what: &str| { std::thread::sleep(Duration::from_millis(60)); live.read(|e| view::live_values(e, &e.show().fixtures.iter().find(|f| f.id == id[i]).unwrap().clone())[what].as_str().unwrap_or("").to_string()) };
+        // White has no hue, so the first touch makes it strong. A wheel goes to the nearest.
+        to(1, 0);
+        assert_eq!((now(0, "color"), now(1, "color"), now(2, "color")), ("#ff0000".into(), "#ff0000".into(), "#ff0000".into()));
+        to(1, 85);
+        let blue = now(0, "color");
+        assert!(blue.ends_with("ff"), "{blue}");
+        // Pale, and strong again: still the same colour.
+        to(2, 0);
+        assert_eq!(now(0, "color"), "#ffffff");
+        to(2, 127);
+        assert_eq!(now(0, "color"), blue);
+        to(3, 0);
+        assert_eq!(now(1, "color"), "#000000");
+        to(3, 127);
+        assert_eq!(now(1, "color"), blue);
+        // The whole way is shared out among the choices.
+        for (v, want) in [(0, "#ffffff"), (40, "#ff0000"), (85, "#00ff00"), (127, "#0000ff")] {
+            to(4, v);
+            assert_eq!(now(2, "color"), want);
+            assert!((m.place("color_wheel", Some(&id)).unwrap().0 - v as f64 / 127.0).abs() < 0.03);
+        }
+        for (v, want) in [(127, "dots"), (60, "star"), (0, "")] {
+            to(5, v);
+            assert_eq!(now(2, "gobo"), want);
+        }
+        // An endless knob gets there in small steps, and back.
+        for _ in 0..30 {
+            to(7, 1);
+        }
+        assert_eq!(now(2, "gobo"), "star");
+        for _ in 0..30 {
+            to(7, 127);
+        }
+        assert_eq!(now(2, "gobo"), "");
+        // Around the circle of colours it never ends.
+        to(1, 0);
+        for _ in 0..67 {
+            to(6, 127);
+        }
+        assert!((m.place("hue", Some(&id)).unwrap().0 - 0.33).abs() < 1e-6);
+        // Buttons take one, or the next one, around the wheel.
+        for (n, want) in [(1, "star"), (1, "dots"), (1, ""), (2, "dots"), (4, "dots")] {
+            press(n);
+            assert_eq!(now(2, "gobo"), want);
+        }
+        press(3);
+        assert_eq!(now(2, "color"), "#00ff00");
+        assert_eq!(m.now(&choose("color_wheel", Choice::Number(3)), &[0]), 1.0);
+        assert_eq!(m.now(&choose("color_wheel", Choice::Number(2)), &[0]), 0.0);
+        // What no light has does no harm.
+        to(8, 60);
+        assert_eq!(m.now(&fader("focus", &id), &[0]), 0.0);
+        live.stop();
+    }
+
+    #[test]
+    fn own_lights_and_control_sets() {
+        let mut s = Show::default();
+        s.add_page("One");
+        s.add_page("Two");
+        let [a, b] = [0, 1].map(|p| s.add_button(p, "x", vec![], None).unwrap());
+        let cue = |cue| Action::Cue { cue, how: How::Hold };
+        let velocity = |v| Some(Message::Note { channel: 1, note: 5, velocity: v });
+        s.bind(Binding { lit: velocity(21), unlit: velocity(7), ..Binding::new(None, note(5), cue(a)) });
+        s.bind(Binding { lit: velocity(60), unlit: velocity(61), ..Binding::new(None, note(5), cue(b)) });
+        s.bind(Binding::new(None, note(6), Action::Freeze));
+        s.bind(Binding::new(None, note(9), Action::ControlSetStep { back: false }));
+        s.add_control_set("Encore", None).unwrap();
+        s.bind(Binding { set: "Encore".into(), ..Binding::new(None, note(5), Action::Blackout) });
+        s.bind(Binding::new(None, note(8), Action::ControlSet { name: "Encore".into() }));
+        let (live, _) = Live::start(Arc::new(s));
+        let m = Midi::new(live.clone());
+        let on = || live.read(|e| e.active_cues());
+        let press = |n: u8, v: u8| m.receive("Pad", &[0x90, n, v]);
+        let sent = |n: u8| {
+            let mut out = vec![];
+            m.feedback(|_, b| out.push(b.to_vec()));
+            out.retain(|b| b[1] == n);
+            out
+        };
+        assert_eq!(sent(5), [[0x90, 5, 7]]);
+        press(5, 100);
+        assert_eq!((on(), sent(5)), (vec![a], vec![vec![0x90, 5, 21]]));
+        // Another set while the button is down: what it began still ends.
+        press(8, 100);
+        assert_eq!(m.control_set(), "Encore");
+        assert_eq!(sent(5), [[0x90, 5, 0]]);
+        press(5, 0);
+        assert!(on().is_empty() && !live.read(|e| e.blackout));
+        press(5, 100);
+        assert!(live.read(|e| e.blackout) && on().is_empty());
+        assert_eq!(sent(5), [[0x90, 5, 127]]);
+        // The other one has no job here, and its light went out.
+        press(6, 100);
+        assert!(!live.read(|e| e.is_frozen()));
+        press(9, 100);
+        assert_eq!(m.control_set(), "Standard");
+        assert_eq!(sent(5), [[0x90, 5, 7]]);
+        // Each page has its own colours, and one without the cue none at all.
+        live.apply(Command::Page { page: "Two".into(), fade: None }).unwrap();
+        assert_eq!(sent(5), [[0x90, 5, 61]]);
+        live.edit("x", |s| { let gone = cue(b); s.midi.retain(|b| b.action != gone); Ok(()) }).unwrap();
+        assert_eq!(sent(5), [[0x80, 5, 0]]);
+        live.edit("x", |s| { s.midi.retain(|b| b.control != note(5)); Ok(()) }).unwrap();
+        assert_eq!(sent(5), [[0x80, 5, 0]]);
+        assert!(sent(5).is_empty());
+        // A show that is opened begins with its own set.
+        m.choose_set(Some("Encore"));
+        m.new_show();
+        assert_eq!(m.control_set(), "Standard");
+        live.stop();
     }
 }

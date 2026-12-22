@@ -32,7 +32,7 @@ impl Show {
             jobs.push((p.name.clone(), format!("Show page {}", p.name), Action::Page { page: p.name.clone() }));
             // A button is on as long as its clip; a cue in a list until the next one.
             let cues = p.cues.iter().map(|c| (c, How::Hold)).chain(p.cuelist.iter().map(|c| (c, How::On)));
-            for (n, (c, how)) in cues.enumerate() {
+            for (n, (c, how)) in cues.enumerate().filter(|(_, (c, _))| !self.no_clips.contains(c)) {
                 if let Some(cue) = self.cues.get(c) {
                     let name = if how == How::On { format!("{:03} {}", n + 1 - p.cues.len(), cue.name) } else { cue.name.clone() };
                     jobs.push((p.name.clone(), name, Action::Cue { cue: *c, how }));
@@ -159,7 +159,14 @@ mod tests {
         let n = s.midi.len();
         assert_eq!(files(&s.make_clips()), first);
         assert_eq!(s.midi.len(), n);
+        // Left out it has no clip, and later the same one again.
+        s.no_clips.insert(b);
+        assert_eq!(files(&s.make_clips()).len(), first.len() - 1);
+        s.no_clips.clear();
+        assert_eq!(files(&s.make_clips()), first);
+        s.no_clips.insert(b);
         s.remove_cues(&[b]).unwrap();
+        assert!(s.no_clips.is_empty());
         s.add_button(0, "Blue", vec![], None).unwrap();
         let after = files(&s.make_clips());
         assert_eq!(after[&("One".to_string(), "Red.mid".to_string())], first[&("One".to_string(), "Red.mid".to_string())]);

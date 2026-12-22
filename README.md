@@ -122,7 +122,18 @@ Right-click a cue, preset, page, the master or a button like Blackout, choose "A
 control" and press a button or move a fader on your controller. Lit buttons and motor
 faders follow the show. File > MIDI lists all assignments, and can take the tempo from
 MIDI clock. "Add" there has jobs without a button in the window: next page, next cue in a frame,
-half or double tempo, choosing lights, a fader for the zoom of the chosen lights and more.
+half or double tempo, choosing lights and more. "Faders for the selected lights" has hue,
+saturation, zoom and all else they can do; "Buttons for the selected lights" takes the next gobo or
+a certain colour of a colour wheel.
+
+**Coloured buttons:** under "Options" next to an assignment, tick "Own colours for this button" and
+choose what the controller gets while it is on and while it is off. Launchpad, APC and others have a
+colour for each velocity; their manual has the list.
+
+**Control sets:** with "Control sets" in the same window, the same buttons and faders can do
+something else for another song or another person. Choose the set in the list, or give a button the
+job "Next control set". A Shift button and buttons that change the set work in all of them, and so
+does everything with "In every control set" ticked under "Options".
 
 **A Shift button:** choose Add > "Shift button" and press the one on your controller. Hold it while
 you assign a control, and that control gets a second job. "Options" next to each assignment is for
@@ -147,7 +158,8 @@ port "Lichtwerk Output".
 **Ableton Live:** Lichtwerk appears as the MIDI port "Lichtwerk Input" (macOS and Linux;
 on Windows you need a virtual MIDI cable). Click "Make clips" in File > MIDI, and Live's User
 Library gets a clip for every cue, page and cuelist action. Drag them into your set and send their
-track to that port, channel 16. A button's cue stays on as long as its clip plays. After adding
+track to that port, channel 16. A button's cue stays on as long as its clip plays. Right-click
+a cue and choose "Make no clip for Ableton" to leave it out. After adding
 cues, click "Update clips"; clips already in your set stay right. Live Triggers in a Lightkey
 project are imported, so an existing set should work the same way.
 
@@ -207,7 +219,7 @@ target/debug/lichtwerk serve show.lightkeyproj --artnet 10.0.0.5     # no window
 | Keys of the computer for cues, presets, pages and more, also from Lightkey projects | |
 | Going on where a show was left after a restart, cues for the start and the end of a show | |
 | Locking with a password, full screen, playing from the keyboard, Live pages and preview in windows of their own | |
-| MIDI controllers with feedback and a Shift button, sending MIDI, MIDI clock, Ableton Link, VirtualDJ (OS2L), clips for Ableton Live, Lightkey's Live Triggers | MIDI time code, several sets of assignments |
+| MIDI controllers with feedback and a Shift button, several sets of controls, sending MIDI, MIDI clock, Ableton Link, VirtualDJ (OS2L), clips for Ableton Live, Lightkey's Live Triggers | MIDI time code |
 | OSC for cues, sliders, presets, single lights, output and beat, over UDP and TCP; AI over MCP | |
 
 The full list of what Lightkey does and Lichtwerk does not is in

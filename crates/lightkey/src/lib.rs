@@ -6,7 +6,7 @@
 mod archive;
 
 use archive::{number, Archive, Node};
-use lichtwerk_core::{effect::{By, Order, Start}, extra, feature::{Curves, FadePart, Feature}, list::CueGroup, midi::{Action, Binding, Control, How, Pick, Shortcut, LIVE_TRIGGERS}, modify::SPEEDS, motion::{Curve, Path, PathKind}, pattern::{ColorModel, Pattern}, reuse::Template, stage::{Picture, StageObject, Thing}, *};
+use lichtwerk_core::{effect::{By, Order, Start}, extra, feature::{Curves, FadePart, Feature}, list::CueGroup, midi::{Action, Binding, Choice, Control, How, Message, Pick, Shortcut, LIVE_TRIGGERS}, modify::SPEEDS, motion::{Curve, Path, PathKind}, pattern::{ColorModel, Pattern}, reuse::Template, stage::{Picture, StageObject, Thing}, *};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde_json::Value as J;
 use uuid::Uuid;
@@ -32,7 +32,7 @@ pub fn import(name: &str, bytes: &[u8]) -> Result<Import, Error> {
     if archive.top("universes").is_none() || archive.top("fixtureProfiles").is_none() {
         return Err(Error::Format("no fixtures or universes section".into()));
     }
-    let mut r = Reader { show: Show { name: name.into(), ..Show::default() }, warn: BTreeMap::new(), groups: 0, paths: HashMap::new() };
+    let mut r = Reader { show: Show { name: name.into(), ..Show::default() }, warn: BTreeMap::new(), groups: 0, paths: HashMap::new(), sets: vec![] };
     r.profiles(&archive);
     r.universes(&archive);
     r.placements(&archive);
@@ -63,6 +63,8 @@ struct Reader {
     groups: u32,
     /// Movement paths by identifier.
     paths: HashMap<String, Path>,
+    /// MIDI configurations and the names of their control sets here.
+    sets: Vec<(Uuid, String)>,
 }
 
 fn text(n: Node, key: &str) -> String {
@@ -959,20 +961,60 @@ impl Reader {
             }
         }
         let Some(all) = a.top("MIDIBindingsCategory") else { return };
-        // Live Triggers sit in a configuration of their own beside the chosen one.
         let chosen = all.get("currentConfiguration").and_then(|c| id(c, "UUID"));
-        let live = |c: Node| list(c).first().and_then(|b| b.get("trigger")).is_some_and(|t| int(t, "channel") == 15);
-        for c in all.get("configurations").map(Node::list).unwrap_or_default() {
-            if id(c, "UUID") != chosen && !live(c) {
-                continue;
+        // Live Triggers sit in a configuration of their own, and work with every other one.
+        let own = all.get("liveBindingsConfiguration").and_then(|c| id(c, "UUID"));
+        let live = |c: Node| own.is_some() && id(c, "UUID") == own || list(c).first().and_then(|b| b.get("trigger")).is_some_and(|t| int(t, "channel") == 15);
+        let configs = all.get("configurations").map(Node::list).unwrap_or_default();
+        let usual: Vec<Node> = configs.iter().copied().filter(|c| !live(*c)).collect();
+        if usual.len() > 1 {
+            for c in &usual {
+                let name = Some(text(*c, "name").trim().to_string()).filter(|n| !n.is_empty()).unwrap_or("Controls".into());
+                let taken = |n: &String| self.show.midi_sets.iter().any(|s| s.eq_ignore_ascii_case(n));
+                let name = (1..).map(|i| if i == 1 { name.clone() } else { format!("{name} {i}") }).find(|n| !taken(n)).unwrap_or(name.clone());
+                self.show.midi_sets.push(name.clone());
+                self.sets.extend(id(*c, "UUID").map(|u| (u, name.clone())));
+                if id(*c, "UUID") == chosen {
+                    self.show.midi_set = name;
+                }
             }
+        }
+        for c in configs {
+            let set = id(c, "UUID").and_then(|u| self.sets.iter().find(|s| s.0 == u)).map(|s| s.1.clone()).unwrap_or_default();
             for b in list(c) {
                 match self.binding(b, a) {
-                    Ok(b) => self.show.midi.push(b),
+                    Ok(b) => self.show.midi.push(Binding { set: set.clone(), ..b }),
                     Err(e) => self.warn(format!("MIDI binding skipped: {e}")),
                 }
             }
         }
+    }
+
+    /// What lights a button while it is on, and while it is off.
+    fn own_light(t: Node, channel: u8) -> Result<(Option<Message>, Option<Message>), String> {
+        let kind = int(t, "feedbackType");
+        let of = |state: &str| {
+            let small = |k: &str| u8::try_from(int(t, &format!("{state}Feedback{k}"))).ok().filter(|v| *v < 128).ok_or(format!("odd {k}"));
+            Ok(Some(match kind {
+                // In the first kind "off" is the end of the note.
+                2 | 3 => Message::Note { channel, note: small("Note")?, velocity: if kind == 2 && state == "inactive" { 0 } else { small("Velocity")? } },
+                4 => Message::Cc { channel, cc: small("ControllerNumber")?, value: small("ControllerValue")? },
+                5 => Message::Program { channel, program: small("ProgramNumber")? },
+                6 => {
+                    let bytes = t.get(&format!("{state}FeedbackSysExData")).and_then(Node::data).unwrap_or_default();
+                    let bytes = bytes.strip_prefix(&[0xf0]).unwrap_or(bytes);
+                    let bytes = bytes.strip_suffix(&[0xf7]).unwrap_or(bytes);
+                    if bytes.is_empty() {
+                        return Ok(None);
+                    }
+                    let m = Message::Sysex(bytes.to_vec());
+                    m.check()?;
+                    m
+                }
+                _ => return Err(format!("kind {kind} is unknown")),
+            }))
+        };
+        Ok((of("active")?, of("inactive")?))
     }
 
     fn binding(&mut self, b: Node, a: &Archive) -> Result<Binding, String> {
@@ -997,9 +1039,13 @@ impl Reader {
             return Err(if fader { "a fader cannot do what a button does" } else { "a button cannot move a slider" }.into());
         }
         // 0 is the usual feedback and 1 none.
-        if int(t, "feedbackType") > 1 {
-            self.warn("special light feedback of a MIDI button replaced by the usual one");
-        }
+        let (lit, unlit) = match int(t, "feedbackType") {
+            2.. if !fader => Reader::own_light(t, channel).unwrap_or_else(|e| {
+                self.warn(format!("special light feedback of a MIDI button replaced by the usual one: {e}"));
+                (None, None)
+            }),
+            _ => (None, None),
+        };
         let input = Some(text(t, "endpointName")).filter(|n| !n.is_empty());
         let wheel = int(t, "triggerType") == 2;
         Ok(Binding {
@@ -1010,6 +1056,8 @@ impl Reader {
             inverted: flag(t, "inverted"),
             fine: flag(t, "fourteenBit") && matches!(control, Control::Cc { cc: 0..32, .. }),
             latch: flag(t, "onOff"),
+            lit,
+            unlit,
             ..Binding::new(input, control, action)
         })
     }
@@ -1100,9 +1148,38 @@ impl Reader {
             }
             "ChangeFixtureProperty" => {
                 let key = word("property");
-                let property = PROPERTIES.iter().find(|p| p.0 == key).ok_or(format!("a fader for '{key}' is not supported yet"))?.1.to_string();
+                let property = PROPERTIES.iter().find(|p| p.0 == key).ok_or(format!("'{key}' of lights cannot be set from a controller yet"))?.1.to_string();
                 let lights = param("fixtureUUIDs").map(|l| l.list().iter().filter_map(|n| n.uuid()).collect::<Vec<_>>()).filter(|l| !l.is_empty());
-                Action::Property { property, lights }
+                match param("option") {
+                    None => Action::Property { property, lights },
+                    // These have other choices than ours, in an order nobody wrote down.
+                    Some(o) if matches!(property.as_str(), "shutter" | "prism") && o.i64().is_some() => return Err(format!("a button for one {property} state is not supported yet")),
+                    Some(o) => {
+                        let to = match (o.i64(), o.str().unwrap_or("")) {
+                            (Some(n), _) => Choice::Number(usize::try_from(n).map_err(|_| "odd choice")? + 1),
+                            (_, s) if s.starts_with("next") => Choice::Next,
+                            (_, s) if s.starts_with("prev") => Choice::Back,
+                            (_, s) => return Err(format!("the choice '{s}' is unknown")),
+                        };
+                        Action::Choose { property, to, lights }
+                    }
+                }
+            }
+            "SelectConfiguration" => {
+                if word("categoryID") != "LXMIDIBindingsCategory" {
+                    return Err("only sets of MIDI controls can be chosen".into());
+                }
+                if self.sets.len() < 2 {
+                    return Err("it chooses a set of controls, and there is only one".into());
+                }
+                match word("configurationUUID").as_str() {
+                    "LXNextConfigurationPlaceholderObject" => Action::ControlSetStep { back: false },
+                    s if s.starts_with("LXPrev") => Action::ControlSetStep { back: true },
+                    _ => {
+                        let to = param("configurationUUID").and_then(Node::uuid);
+                        Action::ControlSet { name: self.sets.iter().find(|s| Some(s.0) == to).ok_or("its set of controls is gone")?.1.clone() }
+                    }
+                }
             }
             other => return Err(format!("{other} is not supported yet")),
         })
@@ -1268,8 +1345,10 @@ impl Reader {
     }
 }
 
-/// Numbers a fader can set: Lightkey's name and ours.
-const PROPERTIES: [(&str, &str); 17] = [
+/// What controllers can set on lights: Lightkey's name and ours.
+const PROPERTIES: [(&str, &str); 27] = [
+    ("hue", "hue"), ("saturation", "saturation"), ("brightness", "brightness"), ("color0", "color_wheel"), ("lime", "lime"),
+    ("gobo0", "gobo"), ("gobo1", "gobo2"), ("gobo2", "gobo3"), ("prismType0", "prism"), ("shutterState", "shutter"),
     ("dimmer", "dimmer"), ("panAngle", "pan"), ("tiltAngle", "tilt"), ("zoomAngle", "zoom"), ("focus", "focus"), ("irisSize", "iris"),
     ("frostAmount", "frost"), ("fogAmount", "fog"), ("vectorSpeed", "move_speed"), ("strobeSpeed", "strobe_hz"), ("colorTemperature", "color_temperature"),
     ("greenSaturation", "green"), ("xfadeToColor", "white_to_color"), ("warmWhite", "warm_white"), ("coolWhite", "cool_white"), ("amber", "amber"), ("ultraviolet", "uv"),
@@ -1579,7 +1658,7 @@ mod tests {
             placement: Some(Placement { x: *x, y: 0.0, height_m: None, home_deg: 0.0, rotation_deg: 0.0, pan_inverted: false, size: (0.0, 0.0), line: vec![] }),
         }).collect();
         let show = Show { fixtures, ..Show::default() };
-        (Reader { show, warn: BTreeMap::new(), groups: 0, paths: HashMap::new() }, ids)
+        (Reader { show, warn: BTreeMap::new(), groups: 0, paths: HashMap::new(), sets: vec![] }, ids)
     }
 
     #[test]
@@ -1748,6 +1827,21 @@ mod tests {
             binding(cc(1, 29), json!({ "type": "TapBeat" })),
             binding(pad(127), json!({ "type": "SelectConfiguration" })),
         ];
+        let own = |kind: u8, on: &[(&str, u8)], off: &[(&str, u8)]| {
+            let mut t = json!({ "triggerType": 0, "commandType": 159, "channel": 0, "note": 50 + kind, "feedbackType": kind });
+            for (state, all) in [("active", on), ("inactive", off)] {
+                all.iter().for_each(|(k, v)| t[format!("{state}Feedback{k}")] = json!(v));
+            }
+            t
+        };
+        let set = |to: String| json!({ "type": "SelectConfiguration", "categoryID": "LXMIDIBindingsCategory", "configurationUUID": to });
+        let second = [
+            binding(own(2, &[("Note", 52), ("Velocity", 21)], &[("Note", 52), ("Velocity", 9)]), json!({ "type": "ChangeFixtureProperty", "property": "color0", "option": 2 })),
+            binding(own(3, &[("Note", 53), ("Velocity", 5)], &[("Note", 53), ("Velocity", 9)]), json!({ "type": "ChangeFixtureProperty", "property": "gobo0", "option": "previousGobo" })),
+            binding(own(4, &[("ControllerNumber", 7), ("ControllerValue", 5)], &[("ControllerNumber", 7), ("ControllerValue", 1)]), set("LXPreviousConfigurationPlaceholderObject".into())),
+            binding(own(5, &[("ProgramNumber", 3)], &[("ProgramNumber", 4)]), set(Uuid::from_u128(9).to_string())),
+            binding(cc(1, 40), json!({ "type": "ChangeFixtureProperty", "property": "hue" })),
+        ];
         let stroke = |c: &str, code: u8, flags: u32| json!({ "triggerType": 0, "shortcut": { "charactersIgnoringModifiers": c, "keyCode": code, "modifierFlags": flags } });
         let keys = [
             binding(stroke("k", 40, 0), json!({ "type": "SelectFixtures", "fixtureUUIDs": ["LXAllFixturesPlaceholderObject"] })),
@@ -1756,15 +1850,29 @@ mod tests {
             binding(stroke("\u{f708}", 96, 1 << 19), json!({ "type": "SelectLivePage", "livePageUUID": "LXNextLivePagePlaceholderObject" })),
             binding(stroke("s", 1, 1 << 20), json!({ "type": "TapBeat" })),
         ];
-        let config = |b: &[J]| json!({ "UUID": Uuid::from_u128(9).to_string(), "bindings": b });
+        let named = |id: u128, name: &str, b: &[J]| json!({ "UUID": Uuid::from_u128(id).to_string(), "name": name, "bindings": b });
+        let config = |b: &[J]| named(9, "Default", b);
         let top = json!({
-            "MIDIBindingsCategory": { "currentConfiguration": config(&[]), "configurations": [config(&midi)] },
+            "MIDIBindingsCategory": { "currentConfiguration": config(&[]), "configurations": [config(&midi), named(10, "default", &second)] },
             "keyBindingsCategory": { "currentConfiguration": config(&keys) },
         });
         r.bindings(&archive(&top));
 
         let cc = |cc, value| Control::Cc { channel: 1, cc, value };
-        let new = |c, a| Binding::new(None, c, a);
+        assert_eq!((r.show.midi_sets.clone(), r.show.first_set()), (vec!["Default".to_string(), "default 2".into()], "Default"));
+        let note = |note, velocity| Some(Message::Note { channel: 1, note, velocity });
+        let program = |program| Some(Message::Program { channel: 1, program });
+        let value = |value| Some(Message::Cc { channel: 1, cc: 7, value });
+        let new = |n, a, lit, unlit| Binding { set: "default 2".into(), lit, unlit, ..Binding::new(None, Control::Note { channel: 1, note: n }, a) };
+        let choose = |property: &str, to| Action::Choose { property: property.into(), to, lights: None };
+        assert_eq!(r.show.midi.split_off(8), [
+            new(52, choose("color_wheel", Choice::Number(3)), note(52, 21), note(52, 0)),
+            new(53, choose("gobo", Choice::Back), note(53, 5), note(53, 9)),
+            new(54, Action::ControlSetStep { back: true }, value(5), value(1)),
+            new(55, Action::ControlSet { name: "Default".into() }, program(3), program(4)),
+            Binding { set: "default 2".into(), ..Binding::new(None, cc(40, None), Action::Property { property: "hue".into(), lights: None }) },
+        ]);
+        let new = |c, a| Binding { set: "Default".into(), ..Binding::new(None, c, a) };
         assert_eq!(r.show.midi, [
             Binding { fine: true, inverted: true, shift: true, ..new(cc(7, None), Action::Master) },
             Binding { steps: true, speed: 3.0, ..new(cc(27, None), Action::Modifier { of, modifier: Modifier::Speed }) },

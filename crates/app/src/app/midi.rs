@@ -2,7 +2,7 @@
 
 use super::*;
 use egui::{containers::menu::{MenuButton, MenuConfig}, PopupCloseBehavior};
-use lichtwerk_core::{midi::{Action as Job, Binding, Control, How, Pick, LIVE_TRIGGERS}, modify::MODIFIERS};
+use lichtwerk_core::{midi::{Action as Job, Binding, Choice, Control, How, Message, Pick, LIVE_TRIGGERS}, modify::MODIFIERS};
 use lichtwerk_live::midi::{binding, describe, OWN_INPUT};
 
 /// How a button or key switches something.
@@ -32,8 +32,53 @@ fn slide(ui: &mut Ui, value: &mut f64, slider: impl FnOnce(&mut f64) -> Slider<'
     }
 }
 
+/// The two messages that light a button, changed in one go once the mouse is let go.
+fn own_light(ui: &mut Ui, b: &mut Binding) {
+    let mut on = b.has_own_light();
+    if ui.checkbox(&mut on, "Own colours for this button").on_hover_text("For controllers with coloured buttons").changed() {
+        let channel = b.control.channel();
+        let (a, z) = match b.control {
+            Control::Cc { cc, .. } => (Message::Cc { channel, cc, value: 127 }, Message::Cc { channel, cc, value: 0 }),
+            Control::Program { program, .. } => (Message::Program { channel, program }, Message::Program { channel, program }),
+            Control::Note { note, .. } | Control::Clip { note, .. } => (Message::Note { channel, note, velocity: 127 }, Message::Note { channel, note, velocity: 0 }),
+            Control::Pitch { .. } => return,
+        };
+        (b.lit, b.unlit) = if on { (Some(a), Some(z)) } else { (None, None) };
+    }
+    if !on {
+        return;
+    }
+    let id = ui.scope_id().with("own light");
+    let mut both = ui.data(|d| d.get_temp(id)).unwrap_or((b.lit.clone(), b.unlit.clone()));
+    let mut from = ui.data(|d| d.get_temp(id.with("from"))).unwrap_or(both.clone());
+    // Something else changed it meanwhile, such as undo.
+    if from != (b.lit.clone(), b.unlit.clone()) {
+        both = (b.lit.clone(), b.unlit.clone());
+        from = both.clone();
+    }
+    Grid::new(id).num_columns(3).show(ui, |ui| {
+        music::message(ui, (0, "lit"), "While on", &mut both.0);
+        ui.end_row();
+        music::message(ui, (1, "unlit"), "While off", &mut both.1);
+        ui.end_row();
+    });
+    ui.label(RichText::new("Launchpad, APC and others have a colour for each velocity (vel). Their manual has the list.").color(DIM));
+    if ui.input(|i| i.pointer.any_down()) {
+        ui.data_mut(|d| {
+            d.insert_temp(id, both);
+            d.insert_temp(id.with("from"), from);
+        });
+    } else {
+        ui.data_mut(|d| d.remove::<(Option<Message>, Option<Message>)>(id));
+        // With neither it would be the usual light again.
+        if both != (None, None) {
+            (b.lit, b.unlit) = both;
+        }
+    }
+}
+
 /// What is special about a control. Most need none of it.
-fn options(ui: &mut Ui, b: &mut Binding) {
+fn options(ui: &mut Ui, b: &mut Binding, set: &str) {
     let stay = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
     let (r, _) = MenuButton::new("Options").config(stay).ui(ui, |ui| {
         let level = b.action.is_level();
@@ -41,7 +86,16 @@ fn options(ui: &mut Ui, b: &mut Binding) {
         if b.action != Job::Shift {
             ui.checkbox(&mut b.shift, "Only with the Shift button held");
         }
+        if !set.is_empty() {
+            let mut always = b.set.is_empty();
+            if ui.checkbox(&mut always, "In every control set").changed() {
+                b.set = if always { String::new() } else { set.into() };
+            }
+        }
         ui.checkbox(&mut b.feedback, if level { "Move the fader on the controller" } else { "Light the button on the controller" });
+        if !level && b.feedback {
+            own_light(ui, b);
+        }
         if level {
             ui.checkbox(&mut b.inverted, "Upside down");
             if matches!(b.control, Control::Cc { cc: 0..32, .. }) && !b.steps {
@@ -99,7 +153,14 @@ impl App {
             Job::Everywhere { modifier } => format!("{} of all cues on the page", modifier.label()),
             Job::ResetModifier { of: None, modifier, .. } => format!("Reset {} of all cues on the page", modifier.label()),
             Job::ResetModifier { of: Some(of), modifier, .. } => format!("Reset {}", self.job_name(&Job::Modifier { of: *of, modifier: *modifier })),
-            Job::Property { property, .. } => format!("{} of the lights", view::SPREADS.iter().find(|s| s.0 == property).map_or(property.as_str(), |s| s.1)),
+            Job::Property { property, .. } => format!("{} of the lights", view::property_name(property)),
+            Job::Choose { property, to, .. } => match (view::property_name(property), to) {
+                (p, Choice::Next) => format!("Next: {p} of the lights"),
+                (p, Choice::Back) => format!("Previous: {p} of the lights"),
+                (p, Choice::Number(n)) => format!("{p} {n} of the lights"),
+            },
+            Job::ControlSet { name } => format!("Control set {name}"),
+            Job::ControlSetStep { back } => if *back { "Previous control set" } else { "Next control set" }.into(),
             Job::Select { what } => match what {
                 Pick::All => "Select all lights".into(),
                 Pick::None => "Select no light".into(),
@@ -118,7 +179,7 @@ impl App {
 
     /// Jobs that have no button of their own in the window.
     fn more_jobs(&mut self, ui: &mut Ui) {
-        let mut pick = None;
+        let (mut pick, mut choose) = (None, None);
         let mut item = |ui: &mut Ui, j: Job| {
             if ui.button(self.job_name(&j)).clicked() {
                 pick = Some(j);
@@ -154,10 +215,39 @@ impl App {
                 item(ui, Job::Select { what: Pick::These(self.selected.iter().copied().collect()) });
             }
             item(ui, Job::Clear);
-            ui.menu_button("Fader for the selected lights", |ui| for (key, ..) in view::SPREADS.iter().filter(|s| s.0 != "color") {
-                item(ui, Job::Property { property: key.to_string(), lights: None });
-            });
         });
+        // Only what some light can do.
+        let keys = view::fader_keys(&self.show, &self.selected);
+        if !keys.is_empty() {
+            ui.menu_button("Faders for the selected lights", |ui| ScrollArea::vertical().max_height(420.0).show(ui, |ui| for key in &keys {
+                item(ui, Job::Property { property: key.to_string(), lights: None });
+            }));
+        }
+        let some: Vec<&str> = view::CHOICES.into_iter().filter(|k| keys.contains(k)).collect();
+        if !some.is_empty() {
+            ui.menu_button("Buttons for the selected lights", |ui| for key in some {
+                ui.menu_button(view::property_name(key), |ui| ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                    let mut to = |ui: &mut Ui, name: &str, to| if ui.button(name).clicked() {
+                        choose = Some(Job::Choose { property: key.into(), to, lights: None });
+                    };
+                    to(ui, "Next", Choice::Next);
+                    to(ui, "Previous", Choice::Back);
+                    for (i, name) in view::choice_names(&self.show, &self.selected, key).iter().enumerate() {
+                        to(ui, &format!("{}. {name}", i + 1), Choice::Number(i + 1));
+                    }
+                }));
+            });
+        }
+        if !self.show.midi_sets.is_empty() {
+            ui.menu_button("Changing the control set", |ui| {
+                for j in [Job::ControlSetStep { back: false }, Job::ControlSetStep { back: true }] {
+                    item(ui, j);
+                }
+                for name in &self.show.midi_sets {
+                    item(ui, Job::ControlSet { name: name.clone() });
+                }
+            });
+        }
         ui.menu_button("Sliders of all cues on the page", |ui| for (modifier, ..) in MODIFIERS {
             item(ui, Job::Everywhere { modifier });
         });
@@ -171,7 +261,7 @@ impl App {
                 item(ui, Job::ResetModifier { of: None, modifier, start: false });
             }
         });
-        if let Some(j) = pick {
+        if let Some(j) = pick.or(choose) {
             self.midi.learn(true);
             self.learning = Some(j);
         }
@@ -185,6 +275,23 @@ impl App {
         }
         if job.is_state() && ui.button("Send MIDI with this").on_hover_text("Tells another program or device when this goes on or off").clicked() {
             self.add_sending(job.clone());
+        }
+        if let Some(c) = job.cue().filter(|_| self.show.midi.iter().any(|b| matches!(b.control, Control::Clip { .. }))) {
+            let out = self.show.no_clips.contains(&c);
+            if ui.button(if out { "Make a clip for Ableton again" } else { "Make no clip for Ableton" }).clicked() && !self.refuse() {
+                // All that are selected, if this is one of them.
+                let cues = if self.editor.cues.contains(&c) { self.editor.cues.clone() } else { [c].into() };
+                self.flush();
+                let r = self.live.edit("Choose clips for Ableton", |s| {
+                    if out {
+                        s.no_clips.retain(|c| !cues.contains(c));
+                    } else {
+                        s.no_clips.extend(cues);
+                    }
+                    Ok(())
+                });
+                self.edited(r, "This counts once you update the clips, under MIDI and keys");
+            }
         }
         let same = |a: &Job| match (a, &job) {
             (Job::Preset { preset: a, .. }, Job::Preset { preset: b, .. }) => a == b,
@@ -222,7 +329,10 @@ impl App {
             self.flush();
             let what = describe(&with.control);
             match binding(&self.show, job, with) {
-                Ok(b) => {
+                Ok(mut b) => {
+                    if !b.action.is_for_all_sets() {
+                        b.set = self.midi.control_set();
+                    }
                     let done = format!("{what} controls {}", self.job_name(&b.action));
                     let r = self.live.edit("Assign MIDI control", |s| {
                         s.bind(b);
@@ -305,9 +415,11 @@ impl App {
             ui.horizontal(|ui| {
                 ui.strong("Controls");
                 ui.menu_button("Add", |ui| self.more_jobs(ui));
+                self.control_sets(ui);
             });
+            let set = self.midi.control_set();
             let ours = show.midi.iter().filter(|b| matches!(b.control, Control::Clip { .. })).count();
-            let (clips, own): (Vec<_>, Vec<_>) = show.midi.iter().enumerate().filter(|(_, b)| !matches!(b.control, Control::Clip { .. })).partition(|(_, b)| b.control.channel() == LIVE_TRIGGERS);
+            let (clips, own): (Vec<_>, Vec<_>) = show.midi.iter().enumerate().filter(|(_, b)| !matches!(b.control, Control::Clip { .. })).filter(|(_, b)| b.counts_in(&set)).partition(|(_, b)| b.control.channel() == LIVE_TRIGGERS);
             if own.is_empty() {
                 ui.label(RichText::new("Right-click a cue, preset, page, the master or a button like Blackout to assign a MIDI control or a key.").color(DIM));
             }
@@ -326,6 +438,50 @@ impl App {
             self.sendings(ui);
         });
         self.midi_open = open;
+    }
+
+    /// Which set of controls is in use, and what to do with them.
+    fn control_sets(&mut self, ui: &mut Ui) {
+        let (all, now) = (self.show.midi_sets.clone(), self.midi.control_set());
+        if !all.is_empty() {
+            let mut to = now.clone();
+            let r = ComboBox::from_id_salt("control set").selected_text(&now).width(120.0).show_ui(ui, |ui| for s in &all {
+                ui.selectable_value(&mut to, s.clone(), s);
+            });
+            r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "Control set"));
+            if to != now {
+                self.midi.choose_set(Some(&to));
+            }
+        }
+        let new = |like| (Naming::NewSet(like), String::new());
+        let mut remove = false;
+        ui.menu_button("Control sets", |ui| {
+            if ui.button("New control set").on_hover_text("The same buttons and faders can do something else in each set").clicked() {
+                self.naming = Some(new(None));
+            }
+            if all.is_empty() {
+                return;
+            }
+            if ui.button(format!("New one like {now}")).clicked() {
+                self.naming = Some(new(Some(now.clone())));
+            }
+            if ui.button(format!("Rename {now}")).clicked() {
+                self.naming = Some((Naming::RenameSet(now.clone()), now.clone()));
+            }
+            remove = all.len() > 1 && ui.button(format!("Delete {now}")).clicked();
+            let mut first = self.show.first_set() == now;
+            if ui.add_enabled(!first, Checkbox::new(&mut first, "The show opens with this one")).changed() {
+                let r = self.live.edit("Choose the first control set", |s| {
+                    s.midi_set = now.clone();
+                    Ok(())
+                });
+                self.edited(r, "");
+            }
+        });
+        if remove {
+            let r = self.live.edit("Delete control set", |s| s.remove_control_set(&now));
+            self.edited(r, "Control set deleted. Undo brings it back");
+        }
     }
 
     fn assignments(&mut self, ui: &mut Ui, id: &str, list: &[(usize, &Binding)]) {
@@ -350,7 +506,7 @@ impl App {
                         ui.label("");
                     }
                 }
-                options(ui, &mut new);
+                options(ui, &mut new, &self.midi.control_set());
                 let x = ui.small_button("Remove");
                 x.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Remove {}", describe(&b.control))));
                 if x.clicked() {

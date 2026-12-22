@@ -169,6 +169,12 @@ thread, so a slow window does not disturb the output.
 - **MIDI assignments are part of the show.** One control can have a cue on each page; only
   the page on show listens. The end of a held note always counts, so no light stays on
   because the page changed. What went down with Shift is let go with it, whichever comes up first.
+- **Control sets are a name on each assignment** (`Binding::set`); without one it always works. Which
+  set is in use is not part of the show, only the first one is. A button that went down in one set
+  comes up in it. `Midi::feedback` turns off what has no job in the new set, by `Binding::dark`.
+- **Faders for hue and saturation remember the colour they made** (`State::colors`), because white
+  has no hue. It counts as long as the light still has that colour. Endless knobs on a wheel remember
+  where they aim between two slots (`State::aimed`).
 - **Clips for Ableton Live are notes on channel 16** whose velocity tells them apart once the 128
   notes are used up (`clips.rs`). Which clip has which note is part of the show, so sets stay right.
 - **MIDI on macOS needs the main thread.** New devices are only reported to the thread that

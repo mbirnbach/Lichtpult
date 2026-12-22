@@ -59,7 +59,8 @@ real show first.
 - [ ] Open DMX USB, Eurolite PRO MK2, ESP Net, OLA
 - [ ] DMX input; announcing OS2L on Windows and Linux (VirtualDJ needs the address there)
 - [x] MIDI: shift button, new Live Triggers, imported bindings for faders, wheels and sliders
-- [ ] MIDI: several configurations to switch between, faders for hue and wheels, feedback with chosen notes and colours, leaving a cue out of the Live Triggers
+- [x] MIDI: several sets of controls to switch between, faders and buttons for hue, colour wheels and gobos, feedback with chosen notes and colours, leaving a cue out of the clips
+- [ ] MIDI: saving a set of controls as a file for other shows; DMX input as a controller
 - [x] OSC over TCP, `skip`, lamps, commands and custom properties
 - [ ] OSC: `pause` for lists on hidden pages
 

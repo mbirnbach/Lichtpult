@@ -2428,3 +2428,85 @@ fn windows_come_back_with_their_show() {
     assert!(app.kept_windows().is_empty() && live.pages().len() == 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn midi_control_sets_own_colours_and_clips() {
+    use lichtwerk_core::midi::{Action, Binding, Choice, Control, Message};
+    let mut s = two_pages();
+    let head = patch::generic().into_iter().find(|p| p.name == "Moving head").unwrap();
+    let ids = s.add_lights(patch::NewLights { profile: head, mode: 0, name: String::new(), count: 1, pixels: 1, universe: 1, address: 100 }).unwrap();
+    let note = |note| Control::Note { channel: 1, note };
+    s.bind(Binding::new(None, note(1), Action::Blackout));
+    s.bind(Binding::new(None, note(2), Action::Freeze));
+    let gobo = Action::Choose { property: "gobo".into(), to: Choice::Next, lights: Some(ids) };
+    s.bind(Binding::new(None, note(3), gobo));
+    s.make_clips();
+    let clips = s.make_clips().len();
+    let (mut h, live) = harness(s);
+    let midi = h.state().as_ref().unwrap().midi();
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::M);
+    h.run_steps(3);
+    // Colours of its own for one button.
+    click(&mut h, "Options for Note 1, channel 1");
+    click(&mut h, "Own colours for this button");
+    h.get_by_label("While on velocity, 0 lets go of the note").focus();
+    h.run_steps(2);
+    shot(&mut h, "midi_own_colours");
+    assert_eq!(live.show().midi[0].lit, Some(Message::Note { channel: 1, note: 1, velocity: 127 }));
+    click(&mut h, "Own colours for this button");
+    assert_eq!((live.show().midi[0].lit.clone(), live.show().midi[0].unlit.clone()), (None, None));
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    // A second set of jobs for the same buttons.
+    click(&mut h, "Control sets");
+    click(&mut h, "New control set");
+    h.get_by_label("New name").type_text("Encore");
+    h.run_steps(2);
+    shot(&mut h, "midi_new_set");
+    click(&mut h, "Add control set");
+    assert_eq!((live.show().midi_sets.clone(), midi.control_set()), (vec!["Standard".to_string(), "Encore".into()], "Encore".to_string()));
+    assert!(h.query_by_label("Note 1, channel 1").is_none(), "nothing is in the new set yet");
+    midi.receive("Pad", &[0x90, 1, 100]);
+    assert!(!live.read(|e| e.blackout));
+    click(&mut h, "Add");
+    click(&mut h, "Changing the control set");
+    shot(&mut h, "midi_sets");
+    click(&mut h, "Next control set");
+    midi.receive("Pad", &[0x90, 9, 100]);
+    wait("learning", || { h.run_steps(1); live.show().midi.iter().any(|b| b.action == Action::ControlSetStep { back: false }) });
+    assert_eq!(live.show().midi.last().unwrap().set, "", "the way back works everywhere");
+    midi.receive("Pad", &[0x90, 9, 0]);
+    midi.receive("Pad", &[0x90, 9, 100]);
+    h.run_steps(3);
+    assert_eq!(midi.control_set(), "Standard");
+    h.get_by_label("Note 1, channel 1");
+    shot(&mut h, "midi_standard");
+    // What faders and buttons can do to the lights there are.
+    click(&mut h, "Add");
+    click(&mut h, "Faders for the selected lights");
+    h.get_by_label("Pan of the lights");
+    assert!(h.query_by_label("Prism of the lights").is_none());
+    shot(&mut h, "midi_faders");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    click(&mut h, "Control sets");
+    click(&mut h, "Delete Standard");
+    assert_eq!((live.show().midi_sets.clone(), midi.control_set()), (vec!["Encore".to_string()], "Encore".to_string()));
+    live.undo(false).unwrap();
+    h.run_steps(3);
+    assert_eq!(live.show().midi_sets.len(), 2);
+    // A cue without a clip.
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::M);
+    live.apply(lichtwerk_live::Command::Page { page: "Band".into(), fade: None }).unwrap();
+    h.run_steps(3);
+    h.get_by_label("Warm").click_secondary();
+    h.run_steps(3);
+    click(&mut h, "Make no clip for Ableton");
+    assert_eq!(live.show().no_clips.len(), 1);
+    assert_eq!((*live.show()).clone().make_clips().len(), clips - 1);
+    h.get_by_label("Warm").click_secondary();
+    h.run_steps(3);
+    shot(&mut h, "midi_no_clip");
+    click(&mut h, "Make a clip for Ableton again");
+    assert!(live.show().no_clips.is_empty());
+}

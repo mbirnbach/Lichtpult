@@ -42,7 +42,7 @@ fn hex_bytes(s: &str) -> Option<Vec<u8>> {
 }
 
 /// One line to choose a message.
-fn message(ui: &mut Ui, id: (usize, &'static str), label: &str, m: &mut Option<Message>) {
+pub fn message(ui: &mut Ui, id: (usize, &'static str), label: &str, m: &mut Option<Message>) {
     ui.label(label);
     let now = kind(m);
     let r = ComboBox::from_id_salt(id).selected_text(now).width(80.0).show_ui(ui, |ui| KINDS.into_iter().find(|k| ui.selectable_label(*k == now, *k).clicked())).inner.flatten();

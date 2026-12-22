@@ -199,6 +199,7 @@ impl App {
         self.patch.close();
         self.take(show);
         self.warnings = warnings;
+        self.midi.new_show();
         self.selected.clear();
         self.forget_windows();
         self.flashing = None;
@@ -420,12 +421,17 @@ impl App {
                 Naming::Preset => ("Save as preset", "Save preset"),
                 Naming::Template(_) => ("Save effect as template", "Save template"),
                 Naming::Rename(_) => ("Rename template", "Rename"),
+                Naming::NewSet(_) => ("New control set", "Add control set"),
+                Naming::RenameSet(_) => ("Rename control set", "Rename"),
             };
             let r = Modal::new(Id::unique("name")).show(ctx, |ui| {
                 ui.set_width(300.0);
                 ui.strong(title);
                 if matches!(what, Naming::Template(_)) {
                     ui.label(RichText::new("It will be under \"Your own\" when you choose an effect, for any lights of this show.").color(DIM));
+                }
+                if matches!(what, Naming::NewSet(_)) {
+                    ui.label(RichText::new("The same buttons and faders can do something else in each set, for another song or another person.").color(DIM));
                 }
                 let field = ui.add(TextEdit::singleline(&mut name).hint_text("Name").desired_width(f32::INFINITY));
                 field.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "New name"));
@@ -447,6 +453,21 @@ impl App {
                             }
                             Naming::Rename(id) => {
                                 let r = self.live.edit("Rename template", |s| s.rename_template(*id, &name));
+                                self.edited(r, "");
+                            }
+                            Naming::NewSet(like) => {
+                                let r = self.live.edit("Add control set", |s| s.add_control_set(&name, like.as_deref()));
+                                if r.is_ok() {
+                                    self.midi.choose_set(Some(name.trim()));
+                                }
+                                self.edited(r, "Control set added. Assign controls to fill it");
+                            }
+                            Naming::RenameSet(old) => {
+                                let now = self.midi.control_set();
+                                let r = self.live.edit("Rename control set", |s| s.rename_control_set(old, &name));
+                                if r.is_ok() && now == *old {
+                                    self.midi.choose_set(Some(name.trim()));
+                                }
                                 self.edited(r, "");
                             }
                         }
@@ -1849,7 +1870,14 @@ enum Fallback { Set, Load, Reset }
 enum Do { Edit, Sequence, Copy, Delete, Send, Cue(usize, Uuid) }
 
 /// What a name is asked for.
-enum Naming { Preset, Template(Effect), Rename(Uuid) }
+enum Naming {
+    Preset,
+    Template(Effect),
+    Rename(Uuid),
+    /// Another set of MIDI controls, empty or like this one.
+    NewSet(Option<String>),
+    RenameSet(String),
+}
 
 /// Shortcuts that a text field needs for itself.
 fn for_text(a: Action) -> bool {

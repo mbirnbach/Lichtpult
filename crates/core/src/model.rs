@@ -545,6 +545,16 @@ pub struct Show {
     pub pages: Vec<Page>,
     #[serde(default)]
     pub midi: Vec<crate::midi::Binding>,
+    /// Several sets of jobs for the same controls, one of them at a time. None
+    /// as long as one is enough.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub midi_sets: Vec<String>,
+    /// The one the show begins with.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub midi_set: String,
+    /// Cues that get no clip for Ableton Live.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub no_clips: std::collections::BTreeSet<Uuid>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<crate::midi::Shortcut>,
     /// Take the tempo from MIDI clock.

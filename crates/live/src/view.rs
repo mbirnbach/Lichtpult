@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use lichtwerk_core::{feature::{FadePart, FEATURES}, render::SHAKES, effect::Kind, modify::MODIFIERS, motion::{Curve, FADES}, stage::Thing, *};
 use serde_json::{json, Value as Json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 pub fn has(show: &Show, f: &Fixture, want: impl Fn(&Function) -> bool) -> bool {
@@ -577,9 +577,123 @@ pub const SPREADS: [(&str, &str, Prop); 17] = [
     ("warm_white", "Warm white", Prop::WarmWhite), ("cool_white", "Cool white", Prop::CoolWhite), ("amber", "Amber", Prop::Amber), ("lime", "Lime", Prop::Lime), ("uv", "UV", Prop::Ultraviolet),
 ];
 
+/// What a fader can move beside [`SPREADS`]: parts of the colour, speeds, and
+/// what has choices, where the way of the fader is shared out among them.
+pub const FADERS: [(&str, &str); 23] = [
+    ("hue", "Hue"), ("saturation", "Saturation"), ("brightness", "Colour brightness"), ("color_wheel", "Colour wheel"), ("color_spin", "Colour wheel spin"),
+    ("shutter", "Shutter"), ("strobe_hz", "Strobe"), ("move_speed", "Movement speed"),
+    ("gobo", "Gobo"), ("gobo_spin", "Gobo spin"), ("gobo_angle", "Gobo angle"), ("gobo_shake", "Gobo shake"), ("gobo2", "Second gobo"), ("gobo2_spin", "Second gobo spin"), ("gobo2_angle", "Second gobo angle"), ("gobo3", "Third gobo"),
+    ("prism", "Prism"), ("prism_spin", "Prism spin"), ("prism_angle", "Prism angle"), ("prism2", "Second prism"), ("prism2_spin", "Second prism spin"), ("prism2_angle", "Second prism angle"),
+    ("gobo_wheel_spin", "Gobo wheel spin"),
+];
+
+/// Properties with choices: a button can take the next one.
+pub const CHOICES: [&str; 7] = ["color_wheel", "gobo", "gobo2", "gobo3", "prism", "prism2", "shutter"];
+
+/// Which of [`SPREADS`] and [`FADERS`] a fader can move on some of these
+/// lights, or on any light if there are none.
+pub fn fader_keys(show: &Show, lights: &BTreeSet<Uuid>) -> Vec<&'static str> {
+    let mut seen = BTreeSet::new();
+    let kinds: Vec<&Fixture> = show.fixtures.iter().filter(|f| (lights.is_empty() || lights.contains(&f.id)) && seen.insert((f.profile, f.mode))).collect();
+    let can: Vec<Json> = kinds.iter().map(|f| controls(show, f)).collect();
+    let all = SPREADS.iter().map(|s| s.0).filter(|k| *k != "color").chain(FADERS.iter().map(|f| f.0));
+    all.filter(|k| match k {
+        _ if color_part(k).is_some() => can.iter().any(|c| !c["color"].is_null()),
+        _ if CHOICES.contains(k) => kinds.iter().any(|f| choices(show, f, k).len() > 1),
+        _ => can.iter().any(|c| range(&c[*k]).is_some()),
+    }).collect()
+}
+
+/// The names of what a button can choose, by the first light that has it.
+pub fn choice_names(show: &Show, lights: &BTreeSet<Uuid>, property: &str) -> Vec<String> {
+    let all = show.fixtures.iter().filter(|f| lights.is_empty() || lights.contains(&f.id)).map(|f| choices(show, f, property)).find(|c| c.len() > 1);
+    all.unwrap_or_default().iter().map(|c| wheel_name(c)).collect()
+}
+
+pub fn property_name(key: &str) -> &str {
+    SPREADS.iter().find(|s| s.0 == key).map(|s| s.1).or(FADERS.iter().find(|f| f.0 == key).map(|f| f.1)).unwrap_or(key)
+}
+
+/// One part of the colour circle: which of hue, saturation and brightness.
+pub(crate) fn color_part(property: &str) -> Option<usize> {
+    ["hue", "saturation", "brightness"].iter().position(|p| *p == property)
+}
+
+fn choice_slot(property: &str) -> Option<Prop> {
+    match property {
+        "color_wheel" => Some(Prop::ColorWheel(0)),
+        "shutter" => Some(Prop::Shutter),
+        _ => WHEELS.iter().find(|w| w.keys[0] == property).map(Wheel::slot),
+    }
+}
+
+/// All a light can have there, in the order of its wheel. Empty for anything else.
+pub(crate) fn choices(show: &Show, f: &Fixture, property: &str) -> Vec<String> {
+    let all = match property {
+        "color_wheel" => states(show, f, Function::ColorWheel(0)),
+        "shutter" => states(show, f, Function::Shutter),
+        _ => return WHEELS.iter().find(|w| w.keys[0] == property).map_or(vec![], |w| w.choices(show, f)),
+    };
+    let mut out: Vec<String> = vec![];
+    for s in all {
+        if !s.starts_with("rainbow") && !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    out
+}
+
+pub(crate) fn choose(property: &str, state: &str) -> Option<Props> {
+    Some([(choice_slot(property)?, Value::State(state.into()))].into())
+}
+
+/// Which of the [`choices`] a light has now, counted from 0.
+pub(crate) fn chosen(e: &Engine, f: &Fixture, property: &str, all: &[String]) -> usize {
+    let now = choice_slot(property).and_then(|k| beams_now(e, f).first()?.get(&k).cloned());
+    let Some(Value::State(now)) = now else { return all.iter().position(|c| c == "open").unwrap_or(0) };
+    // A wheel can also be told a colour, and takes the nearest it has.
+    let far = |c: &String| Some(rgb(c)?.iter().zip(rgb(&now)?).map(|(a, b)| (a - b).powi(2)).sum::<f64>());
+    all.iter().position(|c| *c == now)
+        .or_else(|| all.iter().enumerate().filter_map(|(i, c)| Some((i, far(c)?))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0))
+        .unwrap_or(0)
+}
+
+/// Where a number stands that a fader moves. `None` if nobody set it.
+pub(crate) fn standing(e: &Engine, f: &Fixture, property: &str) -> Option<f64> {
+    let prop = match property {
+        "move_speed" => Some(Prop::Other("vectorSpeed".into())),
+        "dimmer" => None,
+        _ => SPREADS.iter().find(|s| s.0 == property).map(|s| s.2.clone()),
+    };
+    let beams = beams_now(e, f);
+    prop.and_then(|k| beams[0].get(&k)?.num()).or_else(|| values_of(e, f, &beams)[property].as_f64())
+}
+
+/// What the LEDs of a light have, also what was set by hand since the last
+/// frame. A knob that turns fast asks more often than there are frames.
+fn beams_now(e: &Engine, f: &Fixture) -> Vec<Props> {
+    let mut beams = e.resolved().get(&f.id).cloned().unwrap_or_default();
+    if beams.is_empty() {
+        beams.push(Props::new());
+    }
+    if let Some(look) = e.overrides.get(&f.id) {
+        for (i, b) in beams.iter_mut().enumerate() {
+            b.extend(look.all.iter().chain(look.beams.get(&(i as u16)).into_iter().flatten()).map(|(k, v)| (k.clone(), v.clone())));
+        }
+    }
+    beams
+}
+
+/// The colour a light has now.
+pub(crate) fn color_now(e: &Engine, f: &Fixture) -> Option<[f64; 3]> {
+    rgb(&color_of(beams_now(e, f).first()?)?)
+}
+
 pub(crate) fn live_values(e: &Engine, f: &Fixture) -> Json {
-    let none = vec![];
-    let beams = e.resolved().get(&f.id).unwrap_or(&none);
+    values_of(e, f, e.resolved().get(&f.id).map_or(&[], |b| b))
+}
+
+fn values_of(e: &Engine, f: &Fixture, beams: &[Props]) -> Json {
     let empty = Props::new();
     let p = beams.first().unwrap_or(&empty);
     let state = |k: Prop| match p.get(&k) { Some(Value::State(s)) => Some(s.as_str()), _ => None };
