@@ -164,9 +164,38 @@ A cue's `fadeInConfigurationData` and `fadeOutConfigurationData` are nested plis
 `segmentTypes`, as in curve effects. Fade-in curves go from 0 to 1, fade-out curves from 1 to 0. How
 Lightkey bends the first and last curved segment was not measured; we let them go on in their direction.
 
-Items with criteria follow the manual; no file at hand has one, nor a curve in a sequence or step. The
-names of the features are those of the presets (`Intensity`, `PanTilt`, `Shutter`, ...). For sequences
-`fadeConfigurationData` and `crossfadeConfigurationData` are tried, which are guesses.
+Sequences, their steps and the cues of a cuelist have a single `fadeConfigurationData` in the same form.
+That a cuelist's cue follows it from cue to cue is inferred: Lightkey keeps it when saving, but its
+effect was not measured.
+
+The names of the features are those of the presets: `Intensity`, `Color`, `PanTilt`, `Shutter`, `Focus`,
+`Zoom`, `Iris`, `Frost`, `Speed` (of movements), and with a wheel number from 0 `ColorWheel0`,
+`GoboWheel0` and `PrismWheel0`. One unknown name and Lightkey drops all curves of the item's owner.
+
+These names, and those of the next three sections, were found by writing them into a copy of a project
+and looking at what Lightkey 6 shows and saves again.
+
+## Effect templates
+
+The top-level `effectTemplates` lists `LXEffectTemplate`s: `name`, `feature`, `effectClass`, `parameters`,
+`pixelOrder` (or null) and `pixelOrderGranularity`. They are like the effects in presets, except that
+`effectClass` is the name of a class (`LXCurveEffect` for 3000), `parameters` is a plain dictionary, and the
+`LXPixelOrder` calls its `repeatInterval` `repeat`. The class names of the other kinds of effect have not
+been seen; the import goes by words in them and reports what it cannot place.
+
+## Lights out of use
+
+A stage item has `disabled` when its light is out of use, and `virtualBeamsHidden` when its beam is not
+drawn. Lights in the Fixture Storage are the items of the top-level `fixtureStorageStage` (read from its
+structure; no file at hand has a light in there). They are imported as out of use.
+
+## Gobos and prisms that turn
+
+`goboRotationMode0` and `prismRotationMode0` in presets: 0 stands still, 1 turns clockwise, 2 the other
+way, 3 swings to and fro, 10 holds the angle in `goboAngle0` or `prismAngle0`, in degrees; the range of a
+light's channel is one full turn. In profiles, the ranges of `LXGoboRotationCapability` (`mode` 5) and
+`LXPrismRotationCapability` (`mode` 1) have a `direction`: 0 clockwise, 1 the other way, 2 to and fro.
+`LXGoboShakeCapability` shakes whatever gobo is in.
 
 ## Drawings on the stage
 
@@ -191,8 +220,8 @@ names of the features are those of the presets (`Intensity`, `PanTilt`, `Shutter
 
 ## Not decoded yet
 
-Fade curves of sequences (no sample yet), DMX bindings, JPEG 2000 images on the stage and the
-colours of its shapes.
+DMX bindings, JPEG 2000 images on the stage and the colours of its shapes. The settings of
+custom properties and commands: the import looks for a few likely names.
 
 ## Modifiers
 

@@ -188,7 +188,7 @@ target/debug/lichtwerk serve show.lightkeyproj --artnet 10.0.0.5     # no window
 
 | Works | Not yet |
 |---|---|
-| Lightkey import: patch, fixture data, positions, presets, sequences, cues, cuelists | Fade curves of sequences (no sample file yet) |
+| Lightkey import: patch, fixture data, positions, presets, sequences, cues, cuelists, fade curves, effect templates, lights out of use | Custom properties are untested (no sample file yet) |
 | Priorities, crossfades, sequences on time or beat, master, freeze, trying changes out without the lights | |
 | Sliders for speed, brightness, hue, position and more of a running cue, frame or cuelist | |
 | Colour temperature, green, warm and cool white, amber, lime and UV | |

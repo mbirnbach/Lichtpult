@@ -6,7 +6,7 @@
 mod archive;
 
 use archive::{number, Archive, Node};
-use lichtwerk_core::{extra, feature::{Curves, FadePart, Feature}, list::CueGroup, midi::{Action, Binding, Control, How, Pick, Shortcut, LIVE_TRIGGERS}, modify::SPEEDS, motion::{Curve, Path, PathKind}, pattern::{ColorModel, Pattern}, stage::{Picture, StageObject, Thing}, *};
+use lichtwerk_core::{effect::{By, Order, Start}, extra, feature::{Curves, FadePart, Feature}, list::CueGroup, midi::{Action, Binding, Control, How, Pick, Shortcut, LIVE_TRIGGERS}, modify::SPEEDS, motion::{Curve, Path, PathKind}, pattern::{ColorModel, Pattern}, reuse::Template, stage::{Picture, StageObject, Thing}, *};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde_json::Value as J;
 use uuid::Uuid;
@@ -36,14 +36,13 @@ pub fn import(name: &str, bytes: &[u8]) -> Result<Import, Error> {
     r.profiles(&archive);
     r.universes(&archive);
     r.placements(&archive);
+    r.stored(&archive);
     r.favorites(&archive);
     r.paths(&archive);
     if let Some(d) = archive.top("defaultsPreset") {
         r.show.defaults = r.store(d).0;
     }
-    if archive.top("effectTemplates").is_some_and(|t| !t.list().is_empty()) {
-        r.warn("effect templates are not imported");
-    }
+    r.templates(&archive);
     if let Some(root) = archive.top("rootPresetGroup") {
         r.show.palette = r.palette(root, 0);
     }
@@ -171,6 +170,7 @@ impl Reader {
                 "InfiniteTilt" => Function::InfiniteTilt,
                 "PanTiltSpeed" => Function::MoveSpeed,
                 "Gobo" => Function::Gobo(int(c, "goboWheelIndex").clamp(0, 9) as u8),
+                "GoboShake" => Function::GoboShake(int(c, "goboWheelIndex").clamp(0, 9) as u8),
                 "Lamp" => Function::Command,
                 // Properties people named themselves.
                 _ if !text(c, "customName").trim().is_empty() => Function::Extra(text(c, "customName").trim().into()),
@@ -184,9 +184,14 @@ impl Reader {
                 let bound = |k| s.get("$0").and_then(|b| b.get(k)).and_then(Node::i64).unwrap_or(0) as u8;
                 let p = params(*s);
                 let raw = |k| s.get("params").and_then(|d| d.entry(k));
-                let turn = |d: f64| if d == 0.0 { "rotatingCW" } else { "rotatingCCW" }.to_string();
+                let turn = |d: f64| match d as i64 {
+                    0 => "rotatingCW",
+                    1 => "rotatingCCW",
+                    _ => "bouncing",
+                }.to_string();
                 let state = match function {
                     Function::GoboRotation(_) | Function::PrismRotation(_) => p.get("direction").map(|d| turn(*d)),
+                    Function::GoboShake(_) => Some("shaking".into()),
                     Function::Prism(_) => p.get("type").map(|t| format!("prism{t}")),
                     Function::InfinitePan | Function::InfiniteTilt => p.get("mode").map(|m| rotation(*m as i64)),
                     Function::MoveSpeed => p.get("mode").map(|m| match *m as i64 {
@@ -301,6 +306,7 @@ impl Reader {
                     self.warn("inverted pan found; its direction is unverified, check it on the rig");
                 }
                 if let Some(f) = self.show.fixtures.iter_mut().find(|f| f.id == fid && f.placement.is_none()) {
+                    f.disabled = flag(item, "disabled");
                     f.placement = Some(Placement {
                         x,
                         y,
@@ -319,6 +325,16 @@ impl Reader {
                             }).collect(),
                     });
                 }
+            }
+        }
+    }
+
+    /// Lights in the storage are not in use, but keep their data.
+    fn stored(&mut self, a: &Archive) {
+        for item in a.top("fixtureStorageStage").and_then(|s| s.get("items")).map(Node::list).unwrap_or_default() {
+            let Some(fid) = item.get("fixture").and_then(|f| id(f, "UUID")) else { continue };
+            if let Some(f) = self.show.fixtures.iter_mut().find(|f| f.id == fid) {
+                f.disabled = true;
             }
         }
     }
@@ -480,6 +496,57 @@ impl Reader {
         }
     }
 
+    /// Effects kept for reuse. They have no lights, only a running order.
+    fn templates(&mut self, a: &Archive) {
+        for t in a.top("effectTemplates").map(Node::list).unwrap_or_default() {
+            let (name, class) = (text(t, "name"), text(t, "effectClass"));
+            let class = match class.as_str() {
+                "LXCurveEffect" => 3000,
+                // Only the name above has been seen in a file.
+                c if c.contains("Path") => 2000,
+                c if c.contains("Pattern") => 1000,
+                c if c.contains("Gradient") => 6000,
+                _ => t.get("effectClass").and_then(Node::i64).unwrap_or(0),
+            };
+            let Some(params) = t.get("parameters") else {
+                self.warn(format!("effect template \"{name}\" has no settings; left out"));
+                continue;
+            };
+            let mut effect = self.effect(class, &text(t, "feature"), &J::Null, vec![], &params.json());
+            if matches!(effect.shape, EffectShape::Unknown { .. }) {
+                self.warn(format!("effect template \"{name}\" is of an unknown kind; left out"));
+                continue;
+            }
+            let order = t.get("pixelOrder").map_or(J::Null, Node::json);
+            effect.shuffle = order["type"].as_f64() == Some(524289.0);
+            effect.order = Some(self.plain_order(&order, int(t, "pixelOrderGranularity") == 1));
+            self.show.templates.push(Template { id: id(t, "UUID").unwrap_or_else(Uuid::new_v4), name, effect });
+        }
+    }
+
+    /// The running order of a template, as near as ours come to it.
+    fn plain_order(&mut self, order: &J, leds: bool) -> Order {
+        let int = |k: &str| order[k].as_f64().unwrap_or(0.0) as i64;
+        let (kind, options) = (int("type"), int("options"));
+        let by = match kind {
+            0 | 65536 => By::LeftToRight,
+            65537 => By::RightToLeft,
+            65538 => By::FrontToBack,
+            65539 => By::BackToFront,
+            524289 => By::Shuffle,
+            k if k >> 16 == 2 && k & 0x400 != 0 => By::Name,
+            _ => {
+                self.warn("an effect template's running order became left to right");
+                By::LeftToRight
+            }
+        };
+        if int("blockSize") > 1 || int("repeatInterval").max(int("repeat")) > 0 {
+            self.warn("an effect template's blocks and repeats were left out");
+        }
+        let start = if options & 0x101 != 0 { Start::Centre } else if options & 0x200 != 0 { Start::Ends } else { Start::End };
+        Order { by, start, leds }
+    }
+
     /// The fixtures or, with `single`, the groups of beams an effect runs over.
     fn extent(&mut self, extent: &plist::Dictionary, single: bool) -> Vec<(Uuid, Vec<u16>)> {
         let mut out = vec![];
@@ -614,7 +681,7 @@ impl Reader {
                 }
             }
         }
-        if !matches!(kind >> 16, 1 | 2 | 3 | 8) {
+        if !pixels.is_empty() && !matches!(kind >> 16, 1 | 2 | 3 | 8) {
             self.warn("effect with a custom direction runs from left to right");
         }
         // Names sort like people count: L2 before L10.
@@ -746,7 +813,11 @@ impl Reader {
                     let v = match base {
                         "prismType" => Value::State(format!("prism{n}")),
                         "goboShakeMode" => Value::State(if n > 0.0 { "shaking" } else { "stopped" }.into()),
-                        "goboRotationMode" | "prismRotationMode" => Value::State(rotation(n as i64)),
+                        "goboRotationMode" | "prismRotationMode" => Value::State(match n as i64 {
+                            3 => "bouncing".into(),
+                            10 => "indexed".into(),
+                            n => rotation(n),
+                        }),
                         _ => Value::Num(n),
                     };
                     (p, v)
@@ -764,12 +835,6 @@ impl Reader {
         out
     }
 
-    /// No file at hand has a curve in a sequence, so the name is not certain.
-    fn step_curves(&mut self, n: Node) -> Curves {
-        let key = ["fadeConfigurationData", "crossfadeConfigurationData", "fadeInConfigurationData"].into_iter().find(|k| n.get(k).is_some());
-        key.map(|k| self.fade_curves(n, k)).unwrap_or_default()
-    }
-
     /// Registers a preset or sequence and returns its id.
     fn preset(&mut self, n: Node) -> Option<Uuid> {
         let pid = id(n, "UUID")?;
@@ -784,11 +849,11 @@ impl Reader {
                     hold: duration(c, "duration"),
                     fade: duration(c, "fadeDuration"),
                     beats: num(c, "length").max(1.0),
-                    fade_curve: self.step_curves(c).all,
+                    fade_curve: self.fade_curves(c, "fadeConfigurationData").all,
                 }))
                 .collect();
             let variable = flag(n, "hasVariableFadeTimes");
-            let curves = self.step_curves(n);
+            let curves = self.fade_curves(n, "fadeConfigurationData");
             let mut seq = Sequence {
                 steps,
                 hold: num(n, "holdDuration").max(0.0),
@@ -1133,10 +1198,15 @@ impl Reader {
         }
         // Only the ad hoc layer is unnamed to users; it goes on top.
         presets.sort_by_key(|p| self.show.presets[p].name.starts_with("#####"));
-        let fade_in = self.fade_curves(n, "fadeInConfigurationData");
+        let mut fade_in = self.fade_curves(n, "fadeInConfigurationData");
         let mut fade_out = self.fade_curves(n, "fadeOutConfigurationData");
         fade_out.all = fade_out.all.map(Curve::flipped);
         fade_out.parts.iter_mut().for_each(|p| p.curve = p.curve.clone().flipped());
+        // In a cuelist there is only one fade, from cue to cue.
+        if listed && n.get("fadeConfigurationData").is_some() {
+            fade_in = self.fade_curves(n, "fadeConfigurationData");
+            fade_out = fade_in.clone();
+        }
         let (i, o) = if listed { ("fadeDuration", "fadeDuration") } else { ("fadeInDuration", "fadeOutDuration") };
         let modifiers = self.modifiers(n);
         self.show.cues.insert(cid, Cue {
@@ -1273,7 +1343,7 @@ fn feature(name: &str) -> Option<Feature> {
     Some(match name {
         "Intensity" => Feature::Dimmer,
         "Shutter" => Feature::Shutter,
-        "PanTilt" => Feature::Position,
+        "PanTilt" | "Speed" => Feature::Position,
         "Zoom" => Feature::Zoom,
         "Focus" => Feature::Focus,
         "Iris" => Feature::Iris,
@@ -1297,7 +1367,7 @@ fn rotation(mode: i64) -> String {
 
 /// Per-wheel keys count from 0 in files; property names count from 1.
 fn indexed(key: &str) -> Option<(&'static str, Prop)> {
-    ["goboRotationMode", "goboRotationSpeed", "prismType", "prismRotationMode", "prismRotationSpeed", "rainbowSpeed",
+    ["goboRotationMode", "goboRotationSpeed", "goboAngle", "prismAngle", "prismType", "prismRotationMode", "prismRotationSpeed", "rainbowSpeed",
         "goboShakeMode", "goboShakeSpeed", "goboCycleSpeed"]
         .into_iter()
         .find_map(|base| Some((base, Prop::Other(format!("{base}{}", wheel(key, base)? + 1)))))
@@ -1513,6 +1583,92 @@ mod tests {
     }
 
     #[test]
+    fn templates_stored_lights_and_curves() {
+        use serde_json::json;
+        let (mut r, lights) = reader(&[10.0, 20.0, 30.0]);
+        let line = json!({ "controlPoints": [{ "x": 0, "y": 0 }, { "x": 0.25, "y": 1 }, { "x": 1, "y": 1 }], "segmentTypes": [{ "straight": {} }, { "straight": {} }] });
+        let template = |name: &str, class: &str, order: J, leds: u8| json!({
+            "name": name, "effectClass": class, "feature": "Intensity", "pixelOrder": order, "pixelOrderGranularity": leds,
+            "parameters": { "NS.keys": ["duration", "wrappedCurve0", "shift0"], "NS.objects": [5, { "curveData": line }, 0.25] },
+        });
+        let top = json!({
+            "fixtureStorageStage": { "items": { "NS.objects": [{ "fixture": { "UUID": lights[2].to_string() } }] } },
+            "effectTemplates": { "NS.objects": [
+                template("Swell", "LXCurveEffect", json!({ "type": 65537, "options": 0, "blockSize": 1 }), 1),
+                template("Plain", "LXCurveEffect", json!("$null"), 0),
+                template("Odd", "LXSomethingNew", json!("$null"), 0),
+            ] },
+        });
+        let a = archive(&top);
+        r.stored(&a);
+        assert_eq!(r.show.fixtures.iter().map(|f| f.disabled).collect::<Vec<_>>(), [false, false, true]);
+        r.templates(&a);
+        let t = &r.show.templates;
+        assert_eq!(t.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Swell", "Plain"]);
+        assert_eq!(t[0].effect.order, Some(Order { by: By::RightToLeft, start: Start::End, leds: true }));
+        assert_eq!(t[1].effect.order, Some(Order::default()));
+        assert_eq!(t[0].effect.length, EffectLength::Seconds(5.0));
+        // What is set from light to light stays, however many get the effect.
+        let mut e = t[1].effect.clone();
+        e.arrange(&r.show, &lights.iter().copied().collect(), Order::default());
+        let EffectShape::Level { shift, curve, .. } = &e.shape else { panic!("{:?}", e.shape) };
+        assert_eq!((*shift, curve.points[1], e.fixtures.len()), (0.25, (0.25, 1.0), 3));
+        assert_eq!(r.warn.keys().filter(|w| w.contains("Odd")).count(), 1);
+        assert!(!r.warn.keys().any(|w| w.contains("direction")));
+
+        // One fade from cue to cue, for a cue in a list and for a step.
+        let data = json!({ "items": [{ "criteria": { "features": [], "fixtureIDs": [] }, "curve": line },
+            { "criteria": { "features": ["Speed", "PanTilt"], "fixtureIDs": [] }, "curve": line }] });
+        let top = json!({ "cue": { "UUID": Uuid::from_u128(70).to_string(), "name": "One", "fadeDuration": 2, "fadeConfigurationData": { "DATA": data } } });
+        let a = archive(&top);
+        let id = r.cue(a.top("cue").unwrap(), [0; 3], None, false, true).unwrap();
+        let c = &r.show.cues[&id];
+        assert_eq!(c.fade_in_curve.as_ref().unwrap().points[1], (0.25, 1.0));
+        assert_eq!((&c.fade_in_curve, &c.fade_in_parts), (&c.fade_out_curve, &c.fade_out_parts));
+        assert_eq!(c.fade_out_parts[0].features, [Feature::Position]);
+    }
+
+    #[test]
+    fn turning_gobos() {
+        let (mut r, _) = reader(&[]);
+        let mut store = plist::Dictionary::new();
+        for (k, v) in [("goboRotationMode0", 3), ("prismRotationMode0", 10), ("prismAngle0", 90)] {
+            store.insert(k.into(), v.into());
+        }
+        let p = r.props(&store);
+        let get = |k: &str| p[&Prop::Other(k.into())].clone();
+        assert_eq!((get("goboRotationMode1"), get("prismRotationMode1")), (Value::State("bouncing".into()), Value::State("indexed".into())));
+        assert_eq!(get("prismAngle1"), Value::Num(90.0));
+        assert!(r.warn.is_empty());
+    }
+
+    /// An archive with everything written in place. `DATA` marks a plist in a plist.
+    fn archive(top: &J) -> Archive {
+        use plist::Value as P;
+        fn plain(v: &J) -> P {
+            match v {
+                J::Object(o) if o.contains_key("DATA") => {
+                    let mut b = vec![];
+                    plain(&o["DATA"]).to_writer_xml(&mut b).unwrap();
+                    P::Data(b)
+                }
+                J::Object(o) => P::Dictionary(o.iter().map(|(k, v)| (k.clone(), plain(v))).collect()),
+                J::Array(a) => P::Array(a.iter().map(plain).collect()),
+                J::String(s) => match Uuid::parse_str(s) {
+                    Ok(u) => P::Dictionary([("NS.uuidbytes".to_string(), P::Data(u.as_bytes().to_vec()))].into_iter().collect()),
+                    Err(_) => P::String(s.clone()),
+                },
+                J::Bool(b) => P::Boolean(*b),
+                v => P::Real(v.as_f64().unwrap()),
+            }
+        }
+        let root: plist::Dictionary = [("$objects".to_string(), P::Array(vec![P::String("$null".into())])), ("$top".to_string(), plain(top))].into_iter().collect();
+        let mut file = vec![];
+        P::Dictionary(root).to_writer_xml(&mut file).unwrap();
+        Archive::parse(&file).unwrap()
+    }
+
+    #[test]
     fn effect_order() {
         let (mut r, ids) = reader(&[30.0, 10.0, 20.0, 40.0]);
         // Numbers arrive as floats from `json`.
@@ -1564,20 +1720,7 @@ mod tests {
     /// The way Lightkey 4 writes them, seen in a project with one of each kind.
     #[test]
     fn midi_and_keys() {
-        use plist::{Dictionary, Value as P};
         use serde_json::json;
-        fn plain(v: &J) -> P {
-            match v {
-                J::Object(o) => P::Dictionary(o.iter().map(|(k, v)| (k.clone(), plain(v))).collect()),
-                J::Array(a) => P::Array(a.iter().map(plain).collect()),
-                J::String(s) => match Uuid::parse_str(s) {
-                    Ok(u) => P::Dictionary([("NS.uuidbytes".to_string(), P::Data(u.as_bytes().to_vec()))].into_iter().collect()),
-                    Err(_) => P::String(s.clone()),
-                },
-                J::Bool(b) => P::Boolean(*b),
-                v => P::Real(v.as_f64().unwrap()),
-            }
-        }
         let binding = |trigger: J, params: J| {
             let (keys, values): (Vec<J>, Vec<J>) = params.as_object().unwrap().iter().map(|(k, v)| (J::from(k.as_str()), v.clone())).unzip();
             json!({ "trigger": trigger, "action": { "params": { "NS.keys": keys, "NS.objects": values } } })
@@ -1618,10 +1761,7 @@ mod tests {
             "MIDIBindingsCategory": { "currentConfiguration": config(&[]), "configurations": [config(&midi)] },
             "keyBindingsCategory": { "currentConfiguration": config(&keys) },
         });
-        let root: Dictionary = [("$objects".to_string(), P::Array(vec![P::String("$null".into())])), ("$top".to_string(), plain(&top))].into_iter().collect();
-        let mut file = vec![];
-        P::Dictionary(root).to_writer_xml(&mut file).unwrap();
-        r.bindings(&Archive::parse(&file).unwrap());
+        r.bindings(&archive(&top));
 
         let cc = |cc, value| Control::Cc { channel: 1, cc, value };
         let new = |c, a| Binding::new(None, c, a);

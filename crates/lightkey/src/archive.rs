@@ -2,6 +2,7 @@
 //! whose entries point at each other by index.
 
 use plist::{Dictionary, Value};
+use serde_json::Value as J;
 use uuid::Uuid;
 
 pub struct Archive {
@@ -89,6 +90,39 @@ impl<'a> Node<'a> {
 
     pub fn data(self) -> Option<&'a [u8]> {
         self.value.as_data().or_else(|| self.get("NS.data")?.value.as_data())
+    }
+
+    /// A plain copy with every reference followed.
+    pub fn json(self) -> J {
+        self.plain(0)
+    }
+
+    fn plain(self, depth: usize) -> J {
+        if depth > crate::MAX_DEPTH {
+            return J::Null;
+        }
+        let list = |v: &[Value]| J::Array(v.iter().map(|v| self.archive.node(v).map_or(J::Null, |n| n.plain(depth + 1))).collect());
+        match self.value {
+            Value::Array(a) => list(a),
+            Value::Dictionary(d) => match (d.get("NS.keys"), d.get("NS.objects")) {
+                (Some(Value::Array(k)), Some(Value::Array(v))) => J::Object(k.iter().zip(v)
+                    .filter_map(|(k, v)| {
+                        let k = self.archive.node(k)?;
+                        let k = k.str().map(String::from).or_else(|| Some(k.f64()?.to_string()))?;
+                        Some((k, self.archive.node(v)?.plain(depth + 1)))
+                    })
+                    .collect()),
+                (None, Some(Value::Array(v))) => list(v),
+                _ => match self.str().map(J::from).or_else(|| self.uuid().map(|u| J::from(u.to_string()))) {
+                    Some(plain) => plain,
+                    None if d.contains_key("NS.data") => self.get("NS.data").map_or(J::Null, |n| n.plain(depth + 1)),
+                    None => J::Object(d.iter().filter(|(k, _)| *k != "$class")
+                        .filter_map(|(k, v)| Some((k.clone(), self.archive.node(v)?.plain(depth + 1))))
+                        .collect()),
+                },
+            },
+            v => crate::json(v, depth),
+        }
     }
 
     pub fn uuid(self) -> Option<Uuid> {

@@ -36,10 +36,10 @@ real show first.
 - [x] Gobos and prisms that swing to and fro, on every light that turns them both ways
 - [ ] 11 of the 14 built-in movement paths (we have ten of our own)
 - [x] Fade curves of sequences and steps, and for single lights or properties
-- [ ] Importing the fade curves of sequences and swinging gobos (no project at hand has any, so names are guesses)
+- [x] Importing the fade curves of sequences, and gobos and prisms that swing or hold an angle
 - [x] Effect templates; searching the palette, finding the cues that use a preset and presets in no cue
 - [x] Taking presets from another show, with other lights
-- [ ] Importing effect templates (none in the projects at hand)
+- [x] Importing effect templates (seen in a file for curve effects only)
 
 ## Lights
 
@@ -48,7 +48,7 @@ real show first.
 - [ ] Checking the import of Lightkey's own custom properties and commands (no project at hand has
   any, so the names of a setting's values are guesses)
 - [x] Taking lights out of use without deleting them; printing the patch
-- [ ] Importing which lights are out of use (no project at hand has any)
+- [x] Importing which lights are out of use
 - [x] Gobo and colour wheels, prisms and several heads in hand-made types; changing and copying types
 - [ ] Philips Hue
 

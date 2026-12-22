@@ -264,12 +264,15 @@ impl Effect {
 
     /// Other lights or another order. How far they are apart stays.
     pub fn arrange(&mut self, show: &Show, lights: &BTreeSet<Uuid>, order: Order) {
-        let (spread, before) = (self.spread(), self.turns());
+        // Without lights it is not known how many there were, so what is set
+        // from one light to the next stays instead.
+        let fresh = self.fixtures.is_empty();
+        let (spread, before) = (self.spread().filter(|_| !fresh), self.turns());
         self.fixtures = show.in_order(lights, order);
         let now = self.turns();
         if let EffectShape::Pattern { pattern: Pattern::Rain { length, distance, .. }, .. } = &mut self.shape {
             // One streak at a time stays one at a time.
-            if *length + *distance == before.max(*length + 1.0) {
+            if !fresh && *length + *distance == before.max(*length + 1.0) {
                 *distance = (now - *length).max(1.0);
             }
         }
