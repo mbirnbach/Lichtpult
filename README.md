@@ -122,15 +122,22 @@ target/debug/lichtwerk serve show.lightkeyproj --artnet 10.0.0.5     # no window
 | Works | Not yet |
 |---|---|
 | Lightkey import: patch, fixture data, positions, presets, sequences, cues, cuelists | Fade curves for single lights or properties, fade curves of sequences |
-| Priorities, crossfades, sequences on time or beat, master, freeze | Colour temperature |
-| Movement, colour, dimmer and pattern effects down to single LEDs, gobo and prism rotation, endless pan/tilt, split wheel colours | The other 11 of Lightkey's built-in movement paths |
+| Priorities, crossfades, sequences on time or beat, master, freeze, trying changes out without the lights | |
+| Sliders for speed, brightness, hue, position and more of a running cue, frame or cuelist | |
+| Colour temperature, green, warm and cool white, amber, lime and UV | |
+| Movement, colour, dimmer and pattern effects down to single LEDs, gobo and prism rotation, gobo shake, spinning colour and gobo wheels, endless pan/tilt, split wheel colours | The other 11 of Lightkey's built-in movement paths |
 | Art-Net, sACN, Enttec DMX USB Pro and compatibles | Open DMX USB, RDM, Hue |
-| Desktop app: preview, live pages, palette, manual control, saving presets and shows, drawing effect curves, movement paths and fades, editing effects, sequences, cues, cuelists and pages, undo | Gobo shake and wheel spin |
+| Desktop app: preview, live pages, palette, manual control, saving presets and shows, drawing effect curves, movement paths and fades, editing effects, sequences, cues, cuelists and pages, undo | Gobo bouncing |
 | Stage plan: trusses, risers, instruments, people, labels, pictures, imported from Lightkey and MVR files too | JPEG 2000 pictures and the original colours of Lightkey drawings |
-| Patching: light types from GDTF files and the Open Fixture Library, generic and hand-made ones, addresses, places on the stage | Updating a show from a newer MVR file, writing MVR files, effect channels of imported types, gobo and colour wheels and matrices in hand-made types |
-| Cuelists by hand or by hold time, pause, repeat | |
+| Patching: light types from GDTF files and the Open Fixture Library, generic and hand-made ones, addresses, places on the stage, changing the type of lights in a finished show | Updating a show from a newer MVR file, writing MVR files, effect channels of imported types, gobo and colour wheels and matrices in hand-made types |
+| Cuelists by hand, by hold time or with a crossfade slider, pause, repeat | Groups of cues in a list |
+| Keys of the computer for cues, presets, pages and more | Keyboard shortcuts from Lightkey projects |
+| Going on where a show was left after a restart, cues that go on at the start | |
 | MIDI controllers with feedback, MIDI clock, Ableton Link, Lightkey's Live Triggers | Making new Live Triggers, MIDI time code |
-| OSC, AI over MCP | Starting and stopping with Ableton Link, cue modifiers over OSC |
+| OSC for cues, sliders, presets, single lights, output and beat; AI over MCP | Starting and stopping with Ableton Link |
+
+The full list of what Lightkey does and Lichtwerk does not is in
+[docs/lightkey-parity.md](docs/lightkey-parity.md).
 
 Tests: `cargo test`. To include your own projects:
 `LIGHTKEY_PROJECTS=/path/to/folder cargo test`.

@@ -268,6 +268,7 @@ fn main() -> Result<()> {
                 println!("Sending to {name}");
                 live.add_output(name, o);
             }
+            live.startup();
             println!("OSC on {}", osc::serve(live.clone(), (listen, osc_port).into()).context("cannot open the OSC port")?);
             // The AI interface has no password, so it never leaves this computer.
             let ai = mcp::serve(live.clone(), ([127, 0, 0, 1], ai_port).into(), Arc::new(AtomicBool::new(!ai_read_only)))

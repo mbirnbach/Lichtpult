@@ -60,11 +60,11 @@ fn small() -> Show {
     for (n, name, preset) in [(30, "Half", 20), (31, "Fade", 21)] {
         s.cues.insert(id(n), Cue {
             id: id(n), name: name.into(), presets: vec![id(preset)], fade_in: 0.0, fade_out: 0.0, fade_in_curve: None, fade_out_curve: None, hold: None,
-            priority: [0; 3], group: None, flash: false, sticky: false, level: 1.0, skip: false,
+            priority: [0; 3], group: None, flash: false, sticky: false, level: 1.0, skip: false, startup: false, modifiers: Default::default(),
         });
     }
     let button = |n, x, fader| Button { cue: id(n), rect: [x, 10.0, 110.0, 120.0], fader, vertical: fader };
-    s.pages.push(Page { name: "Main".into(), cues: vec![id(30), id(31)], frames: vec![], buttons: vec![button(30, 10.0, false), button(31, 140.0, true)], fade: 0.0, cuelist: vec![], loops: false, priority: 5 });
+    s.pages.push(Page { name: "Main".into(), cues: vec![id(30), id(31)], frames: vec![], buttons: vec![button(30, 10.0, false), button(31, 140.0, true)], fade: 0.0, cuelist: vec![], loops: false, priority: 5, modifiers: Default::default() });
     s
 }
 
@@ -339,12 +339,12 @@ fn assign_midi_controls() {
         let role = if sliders { Role::Slider } else { Role::Button };
         h.get_by_role_and_label(role, what).click_secondary();
         h.run_steps(3);
-        click(h, "Assign MIDI control");
-        h.get_by_label("Press a button or move a fader on your MIDI controller.");
+        click(h, "Assign MIDI or key");
+        assert!(h.query_by_label("Cancel").is_some());
         messages.iter().for_each(|m| midi.receive("Pad", m));
         std::thread::sleep(Duration::from_millis(400));
         h.run_steps(4);
-        assert!(h.query_by_label("Press a button or move a fader on your MIDI controller.").is_none());
+        assert!(h.query_by_label("Cancel").is_none());
     };
     assign(&mut h, "Half", &[[0x90, 36, 100], [0x80, 36, 0]]);
     assign(&mut h, "Master", &[[0xb0, 7, 90], [0xb0, 7, 80]]);
@@ -421,7 +421,7 @@ fn draws_midi() {
     h.render().unwrap().save(format!("{shots}/cuelist.png")).unwrap();
     h.get_by_role_and_label(Role::Slider, "Master").click_secondary();
     h.run_steps(3);
-    click(&mut h, "Assign MIDI control");
+    click(&mut h, "Assign MIDI or key");
     h.render().unwrap().save(format!("{shots}/midi_learn.png")).unwrap();
     [70, 80].iter().for_each(|v| midi.receive("Launch Control", &[0xb0, 7, *v]));
     std::thread::sleep(Duration::from_millis(400));
@@ -1162,4 +1162,270 @@ fn open_a_stage_plan() {
     let show = live.show();
     assert_eq!((show.name.as_str(), show.fixtures.len(), show.stage.len()), ("stage", 6, 3));
     shot(&mut h, "mvr");
+}
+
+#[test]
+fn change_the_type_of_lights() {
+    let (mut h, live) = harness(small());
+    click(&mut h, "Patch");
+    click(&mut h, "L10");
+    click(&mut h, "Select all 2");
+    click(&mut h, "Change type");
+    h.get_by_label_contains("Pick the new type on the left");
+    // Looking at one and leaving changes nothing.
+    click(&mut h, "LED PAR");
+    click(&mut h, "Cancel");
+    assert!(live.steps().0.is_none());
+    click(&mut h, "Change type");
+    h.get_by_role_and_label(Role::TextInput, "Find a light type").focus();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::TextInput, "Find a light type").type_text("moving");
+    h.run_steps(3);
+    click(&mut h, "Moving head");
+    shot(&mut h, "swap");
+    h.get_by_label_contains("1 light gets a new address");
+    click(&mut h, "Change");
+    let show = live.show();
+    assert!(show.fixtures.iter().all(|f| show.profiles[&f.profile].name == "Moving head"));
+    assert!(show.patch_problems().is_empty());
+    assert_eq!(show.fixtures.iter().map(|f| f.placement.as_ref().unwrap().x).collect::<Vec<_>>(), [0.0, 50.0]);
+    shot(&mut h, "swapped");
+    live.undo(false).unwrap();
+    assert_eq!(live.show().fixtures, small().fixtures);
+}
+
+#[test]
+fn shake_a_gobo_and_spin_the_wheels() {
+    let profile = lichtwerk_ofl::import(include_bytes!("../../ofl/tests/files/shaker.json"), None).unwrap();
+    let mut s = Show::default();
+    let id = s.add_lights(lichtwerk_core::patch::NewLights { profile, mode: 0, name: "Spot".into(), count: 1, pixels: 1, universe: 1, address: 0 }).unwrap()[0];
+    let (mut h, live) = harness(s);
+    let hand = |k: &str| live.read(|e| e.overrides.get(&id).and_then(|l| l.all.get(&Prop::from(k.to_string())).cloned()));
+    let state = |s: &str| Some(Value::State(s.into()));
+    click(&mut h, "Spot");
+    let slide = |h: &mut Harness<'static, Option<App>>, name: &str| {
+        let r = h.get_all_by_role_and_label(Role::Slider, name).next().unwrap().rect();
+        drag(h, r.center(), r.right_center() - vec2(12.0, 0.0));
+        h.run_steps(3);
+    };
+    slide(&mut h, "Colour wheel turns per second");
+    assert_eq!(hand("colorWheel1"), state("rainbowCW"));
+    click(&mut h, "2 Star");
+    wait("the gobo", || live.read(|e| crate::stage::lamps(e)[0].gobo.is_some()));
+    h.run_steps(3);
+    slide(&mut h, "Shakes per second");
+    assert_eq!(hand("goboShakeMode1"), state("shaking"));
+    shot(&mut h, "shake");
+    slide(&mut h, "Whole wheel spin");
+    assert_eq!(hand("gobo1"), state("cycleCW"));
+    shot(&mut h, "wheel_spin");
+}
+
+#[test]
+fn sliders_on_the_page() {
+    use lichtwerk_core::Modifier;
+    let (mut h, live) = harness(small());
+    let sliders = || live.show().cues[&Uuid::from_u128(30)].modifiers.values.clone();
+    click(&mut h, "Edit page");
+    click(&mut h, "Half");
+    h.get_by_label("Add slider").scroll_to_me();
+    h.run_steps(30);
+    click(&mut h, "Add slider");
+    shot(&mut h, "add_slider");
+    click(&mut h, "Hue");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    click(&mut h, "Done");
+    assert_eq!(sliders(), [(Modifier::Hue, 0.0)].into());
+    live.edit("x", |s| {
+        s.cues.get_mut(&Uuid::from_u128(30)).unwrap().modifiers.values.insert(Modifier::Dimmer, 1.0);
+        Ok(())
+    }).unwrap();
+    h.run_steps(3);
+    // The slider carries the name of the cue as well.
+    h.get_by_role_and_label(Role::Button, "Half").click();
+    h.run_steps(3);
+    wait("cue", || level(&live, 10) == 0.5);
+    let bar = h.get_by_role_and_label(Role::Slider, "Dimmer of Half").rect();
+    let end = Pos2::new(bar.right() - 2.0, bar.center().y);
+    drag(&mut h, bar.center(), end);
+    wait("brighter", || level(&live, 10) == 1.0);
+    shot(&mut h, "sliders");
+    // The number leads back.
+    click(&mut h, "200 %");
+    wait("back", || level(&live, 10) == 0.5);
+    // One that another program moved shows up as long as it does something.
+    let of = live.show().cues[&Uuid::from_u128(30)].modifiers.id;
+    live.apply(lichtwerk_live::Command::Modify { of, modifier: Modifier::Speed, value: Some(1.5) }).unwrap();
+    h.run_steps(3);
+    click(&mut h, "1.50×");
+    h.run_steps(3);
+    assert!(h.query_by_label("1.00×").is_none());
+}
+
+#[test]
+fn try_out_without_the_lights() {
+    let (mut h, live) = harness(small());
+    click(&mut h, "Try out");
+    assert!(live.is_blind());
+    click(&mut h, "Half");
+    wait("cue", || level(&live, 10) == 0.5);
+    shot(&mut h, "blind");
+    click(&mut h, "Drop changes");
+    assert!(!live.is_blind());
+    wait("dropped", || level(&live, 10) == 0.0);
+}
+
+/// Two cues in a list, for the two lights of the small show.
+fn listed() -> (Show, [Uuid; 2]) {
+    let mut s = small();
+    let looks: Vec<Uuid> = s.cues[&Uuid::from_u128(30)].presets.iter().chain(&s.cues[&Uuid::from_u128(31)].presets).copied().collect();
+    let ids = [0, 1].map(|i| s.add_to_cuelist(0, None, ["Intro", "Verse"][i], vec![looks[i]]).unwrap());
+    for id in ids {
+        let c = s.cues.get_mut(&id).unwrap();
+        (c.fade_in, c.fade_out) = (0.0, 0.0);
+    }
+    (s, ids)
+}
+
+#[test]
+fn crossfade_by_hand() {
+    let (s, ids) = listed();
+    let (mut h, live) = harness(s);
+    let on = || live.read(|e| e.active_cues());
+    click(&mut h, "Start");
+    wait("the first cue", || level(&live, 10) == 0.5);
+    let slider = |h: &Harness<'static, Option<App>>| h.get_by_role_and_label(Role::Slider, "Crossfade").rect();
+    let r = slider(&h);
+    // A click alone does nothing.
+    h.get_by_role_and_label(Role::Slider, "Crossfade").click();
+    h.run_steps(3);
+    assert_eq!((on(), live.crossfader()), (vec![ids[0]], 0.0));
+    let from = Pos2::new(r.left() + 20.0, r.center().y);
+    let half = (r.width() - 40.0) / 2.0;
+    drag(&mut h, from, from + vec2(half, 0.0));
+    let at = live.crossfader();
+    assert!((0.3..0.7).contains(&at), "{at}");
+    wait("half way", || (level(&live, 10) - 0.5 * (1.0 - at)).abs() < 0.01);
+    shot(&mut h, "crossfade");
+    // Far beyond the end: it is over, and does not begin again.
+    drag(&mut h, from + vec2(half, 0.0), from + vec2(half * 4.0, 0.0));
+    assert_eq!((on(), live.crossfader()), (vec![ids[1]], 1.0));
+    wait("the first is out", || level(&live, 10) == 0.0);
+}
+
+#[test]
+fn keys_for_cues() {
+    let (mut h, live) = harness(small());
+    let on = |n: u128| live.read(|e| e.active_cues().contains(&Uuid::from_u128(n)));
+    let assign = |h: &mut Harness<'static, Option<App>>, role: Role, what: &str, m: Modifiers, key: Key| {
+        h.get_by_role_and_label(role, what).click_secondary();
+        h.run_steps(3);
+        click(h, "Assign MIDI or key");
+        h.key_press_modifiers(m, key);
+        h.run_steps(4);
+    };
+    assign(&mut h, Role::Button, "Half", Modifiers::NONE, Key::T);
+    assert!(h.query_by_label("Cancel").is_none());
+    assert_eq!(live.show().keys[0].key, "T");
+    assert!(live.read(|e| e.active_cues().is_empty()), "assigning is not using");
+    let tempo = live.read(|e| e.bpm);
+    for want in [true, false] {
+        h.key_press(Key::T);
+        h.run_steps(3);
+        assert_eq!(on(30), want);
+    }
+    assert_eq!(live.read(|e| e.bpm), tempo, "the show's key comes before our own");
+    // With Shift it is another key.
+    h.key_press_modifiers(Modifiers::SHIFT, Key::T);
+    h.run_steps(3);
+    assert!(!on(30));
+
+    // On while held.
+    live.edit("x", |s| { s.keys[0].action = midi::Action::Cue { cue: Uuid::from_u128(30), how: midi::How::Hold }; Ok(()) }).unwrap();
+    h.run_steps(2);
+    h.key_down(Key::T);
+    h.run_steps(5);
+    assert!(on(30));
+    h.key_up(Key::T);
+    h.run_steps(3);
+    assert!(!on(30));
+
+    // Typing a name is not playing.
+    click(&mut h, "Edit page");
+    click(&mut h, "New page");
+    h.run_steps(3);
+    let field = h.get_all_by_role(Role::TextInput).next().unwrap();
+    field.click();
+    h.run_steps(3);
+    h.key_down(Key::T);
+    h.run_steps(3);
+    assert!(!on(30));
+    h.key_up(Key::T);
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    live.undo(false).unwrap();
+
+    // Some keys are taken.
+    h.run_steps(3);
+    click(&mut h, "Done");
+    assign(&mut h, Role::Button, "Half", Modifiers::NONE, Key::Delete);
+    assert!(h.query_by_label("Cancel").is_some());
+    click(&mut h, "Cancel");
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::M);
+    h.run_steps(3);
+    shot(&mut h, "keys");
+    click(&mut h, "Remove key T");
+    assert!(live.show().keys.is_empty());
+}
+
+#[test]
+fn go_on_after_a_restart() {
+    let dir = std::env::temp_dir().join(format!("lichtwerk-test-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (file, book) = (dir.join("club.json"), dir.join("last.json"));
+    let mut s = small();
+    s.cues.get_mut(&Uuid::from_u128(31)).unwrap().startup = true;
+    std::fs::write(&file, serde_json::to_vec(&s).unwrap()).unwrap();
+    let start = |open: bool| {
+        let (mut h, live) = harness(Show::default());
+        let app = h.state_mut().as_mut().unwrap();
+        app.remember(Some(book.clone()));
+        if open {
+            app.open(&file);
+        }
+        h.run_steps(3);
+        (h, live)
+    };
+    let on = |live: &lichtwerk_live::Live, n: u128| live.read(|e| e.active_cues().contains(&Uuid::from_u128(n)));
+    let bar = |h: &Harness<'static, Option<App>>| h.query_by_label("Bring it back").is_some();
+
+    let (mut h, live) = start(true);
+    assert!(on(&live, 31) && !bar(&h), "the first time only the startup cue");
+    live.apply(lichtwerk_live::Command::Activate { cue: "Half".into(), fade: None }).unwrap();
+    live.apply(lichtwerk_live::Command::Master { level: 0.6 }).unwrap();
+    h.state_mut().as_mut().unwrap().quit();
+
+    let (mut h, live) = start(false);
+    click(&mut h, "Open club again");
+    assert!(on(&live, 31) && !on(&live, 30), "nothing comes back unasked");
+    shot(&mut h, "last_time");
+    click(&mut h, "Bring it back");
+    assert!(on(&live, 30) && live.read(|e| e.master) == 0.6 && !bar(&h));
+    h.state_mut().as_mut().unwrap().quit();
+
+    let (mut h, live) = start(true);
+    click(&mut h, "Always");
+    assert!(on(&live, 30));
+    h.state_mut().as_mut().unwrap().quit();
+    let (mut h, live) = start(true);
+    assert!(on(&live, 30) && !bar(&h));
+    h.state_mut().as_mut().unwrap().quit();
+
+    // A damaged file is as good as none.
+    std::fs::write(&book, "{").unwrap();
+    let (h, live) = start(true);
+    assert!(!on(&live, 30) && !bar(&h));
+    drop(h);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

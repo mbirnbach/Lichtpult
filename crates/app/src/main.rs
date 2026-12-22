@@ -31,10 +31,12 @@ fn main() -> eframe::Result {
     };
     eframe::run_native("Lichtwerk", options, Box::new(move |cc| {
         let mut app = App::new(&cc.egui_ctx, Default::default(), vec![], true);
+        let dir = lichtwerk_live::library::folder().and_then(|d| Some(d.parent()?.to_path_buf()));
+        app.remember(dir.as_ref().map(|d| d.join("last.json")));
         if let Some(f) = file {
             app.open(&f);
         }
-        app.welcome(lichtwerk_live::library::folder().and_then(|d| Some(d.parent()?.join("settings.json"))));
+        app.welcome(dir.map(|d| d.join("settings.json")));
         Ok(Box::new(app))
     }))
 }

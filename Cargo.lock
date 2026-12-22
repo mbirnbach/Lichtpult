@@ -2288,6 +2288,7 @@ dependencies = [
  "lichtwerk-output",
  "muda",
  "rfd",
+ "serde",
  "serde_json",
  "uuid",
  "zip",

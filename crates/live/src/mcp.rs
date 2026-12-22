@@ -2,7 +2,7 @@
 //! HTTP, JSON replies only).
 
 use crate::view;
-use lichtwerk_core::{effect::{Kind, Order, READY}, motion::{Curve, Path, PathKind, CURVES, FADES, PATHS}, patch::NewLights, pattern::Pattern, stage::{Thing, THINGS}, Effect, EffectLength, EffectShape, Look, Preset, PresetBody, Sequence, Show, Step, Value};
+use lichtwerk_core::{effect::{Kind, Order, READY}, motion::{Curve, Path, PathKind, CURVES, FADES, PATHS}, patch::NewLights, modify::MODIFIERS, pattern::Pattern, stage::{Thing, THINGS}, Effect, EffectLength, EffectShape, Look, Modifier, Preset, PresetBody, Sequence, Show, Step, Value};
 use crate::{find_cue, find_preset, Command, Live, Place};
 use serde_json::{json, Value as Json};
 use std::{io, net::SocketAddr, sync::{atomic::{AtomicBool, Ordering}, Arc}};
@@ -14,7 +14,7 @@ const MAX_BODY: usize = 1 << 20;
 const INTRO: &str = "Lichtwerk controls stage lighting. Start with list_fixtures to learn where every light hangs \
 and what it can do, and list_cues for looks that already exist. Prefer existing cues; use preview_cue to see a cue \
 without anyone in the room noticing. set_lights overrides cues until clear_lights; create_cue keeps such a look \
-as a button, save_preset as a building block. create_effect makes rainbows, chases and movements that run by themselves, create_sequence plays presets one after the other. undo takes back the last change to the show, whoever made it. Changes are visible to the \
+as a button, save_preset as a building block. create_effect makes rainbows, chases and movements that run by themselves, create_sequence plays presets one after the other. modify makes a running cue faster, darker or turned without changing it. undo takes back the last change to the show, whoever made it. Changes are visible to the \
 audience at once: avoid blackouts, fast strobe and big jumps unless asked. Positions are on the drawn plan: x runs \
 from 0 (left) to 1 (right) and y from 0 (bottom) to 1 (top), as the operator sees it. list_stage tells what stands around the lights, such as trusses, drums and the audience; if it is empty, offer to add it. Whether up means higher or \
 further back depends on the drawing, and heights are unknown unless height_m is set, so do not claim to aim at an \
@@ -184,9 +184,17 @@ fn tools() -> Json {
             "fixtures": names,
             "values": {
                 "type": "object",
-                "description": "Keys and ranges as in `controls` of list_fixtures, e.g. {\"dimmer\": 0.8, \"color\": \"#ff8800\", \"pan\": 30}. A gobo is a pattern in the beam; gobo_spin and prism_spin are turns per second, below 0 to the left, and 0 stops. gobo_angle and prism_angle hold still at an angle",
+                "description": "Keys and ranges as in `controls` of list_fixtures, e.g. {\"dimmer\": 0.8, \"color\": \"#ff8800\", \"pan\": 30}. A gobo is a pattern in the beam; gobo_spin and prism_spin are turns per second, below 0 to the left, and 0 stops. gobo_angle and prism_angle hold still at an angle. gobo_shake shakes the gobo so many times a second. color_spin and gobo_wheel_spin turn the whole wheel, so all its colours or gobos pass by",
             },
         }), &["fixtures", "values"], false),
+        tool("modify", "Change what a cue, a frame of buttons or a cuelist gives out while it runs, e.g. slower, darker, turned to the left. Give exactly one of cue, frame, cuelist. It does not switch anything on and does not change the show, unless slider is set.", json!({
+            "cue": { "type": "string", "description": "Name or id" },
+            "frame": { "type": "string", "description": "Name of a frame from list_cues" },
+            "cuelist": { "type": "string", "description": "Name of the page with the cuelist" },
+            "modifier": { "type": "string", "enum": MODIFIERS.iter().map(|m| m.1).collect::<Vec<_>>(), "description": "1 changes nothing for speed, beatMultiplier, fadeTime, dimmer, xfadeToColor, focus, zoomAngle, irisSize, frostAmount and fogAmount, which are multiplied; 0 for the others, which are added. A beatMultiplier of 2 is half as fast" },
+            "value": { "type": "number", "description": "Back to the start value if left out. hue, panAngle and tiltAngle in degrees, colorTemperature in Kelvin, timeOffset and greenSaturation -1..1" },
+            "slider": { "type": "boolean", "description": "true gives it a slider on the page that starts at value; false takes the slider away" },
+        }), &["modifier"], false),
         tool("list_presets", "Every preset of the palette: the building blocks of cues.", json!({}), &[], true),
         tool("switch_preset", "Turn a preset on or off, above all cues.", json!({ "preset": preset, "on": { "type": "boolean" } }), &["preset", "on"], false),
         tool("save_preset", "Keep what set_lights holds right now as a new preset. It takes over from set_lights and stays on.", json!({ "name": { "type": "string" } }), &["name"], false),
@@ -249,6 +257,12 @@ fn tools() -> Json {
             "height_m": { "type": "number", "minimum": 0, "maximum": 100, "description": "Measured height above the floor" },
             "home_deg": { "type": "number", "description": "Where it points at pan 0: 0 is right, 90 is up on the plan" },
         }), &["light"], false),
+        tool("change_light_type", "Make lights in the show another type, for example when the venue has different ones or a stand-in becomes the real light. Places, presets, cues and effects stay as far as the new type can do them. The answer tells which lights got a new address, which must then be set on the real light, and what is lost. Ask the operator for type and mode if unsure.", json!({
+            "fixtures": names,
+            "type": { "type": "string", "description": "Name from list_light_types" },
+            "mode": { "type": "integer", "minimum": 0, "description": "Number of the mode; the first that lights up if left out" },
+            "leds": { "type": "integer", "minimum": 1, "maximum": 512, "description": "LEDs per strip, for types with channels per LED; as before if left out" },
+        }), &["fixtures", "type"], false),
         tool("remove_lights", "Take lights out of the show, also from its presets. undo brings them back.", json!({ "fixtures": names }), &["fixtures"], false),
         tool("list_stage", "What stands and hangs around the lights: trusses, risers, people, instruments, the audience, labels. x and y are on the same scale as the lights, so things outside of them go below 0 or above 1.", json!({}), &[], true),
         tool("add_to_stage", "Draw something on the plan. It does not touch any light.", with(json!({ "kind": kind }), &thing), &["kind"], false),
@@ -260,6 +274,8 @@ fn tools() -> Json {
             "master": { "type": "number", "minimum": 0, "maximum": 1 },
             "blackout": { "type": "boolean" },
             "freeze": { "type": "boolean", "description": "Hold the output as it is" },
+            "blind": { "type": "boolean", "description": "true: the lights go on as they are and only the operator's preview shows what changes, to try things out. false: the lights take over the changes at once" },
+            "discard": { "type": "boolean", "description": "With blind false: go back to what the lights show instead" },
             "bpm": { "type": "number", "minimum": 20, "maximum": 400 },
             "follow_link": { "type": "boolean", "description": "Take tempo and beat from music programs like Ableton Live over Ableton Link. bpm cannot be set while another program takes part" },
         }), &[], false),
@@ -560,10 +576,7 @@ fn edit(live: &Live, name: &str, a: &Json) -> Result<String, String> {
                 Json::Null => Ok(default),
                 v => v.as_u64().and_then(|n| u16::try_from(n).ok()).filter(|n| *n > 0).ok_or_else(|| format!("\"{k}\" must be a whole number from 1")),
             };
-            let kind = text("type")?.trim();
-            let profile = view::light_types(&show, &live.library().types()).into_iter()
-                .find(|p| view::type_name(p).eq_ignore_ascii_case(kind) || p.name.eq_ignore_ascii_case(kind))
-                .ok_or_else(|| format!("no light type \"{kind}\"; see list_light_types"))?;
+            let profile = find_type(live, &show, text("type")?)?;
             let mode = a["mode"].as_u64().unwrap_or(0) as usize;
             let (count, pixels) = (whole("count", 1)?, whole("leds", 1)?);
             let each = profile.modes.get(mode).ok_or("this light type has no such mode")?.footprint as u32;
@@ -619,6 +632,32 @@ fn edit(live: &Live, name: &str, a: &Json) -> Result<String, String> {
                 Ok(())
             })?;
             Ok("changed".into())
+        }
+        "change_light_type" => {
+            let names: Vec<String> = a["fixtures"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)).collect();
+            if names.is_empty() {
+                return Err("\"fixtures\" must name at least one light".into());
+            }
+            let ids = crate::find_fixtures(&show, &names)?;
+            let profile = find_type(live, &show, text("type")?)?;
+            let whole = |k: &str| match &a[k] {
+                Json::Null => Ok(None),
+                v => v.as_u64().and_then(|n| u16::try_from(n).ok()).map(Some).ok_or_else(|| format!("\"{k}\" must be a whole number")),
+            };
+            let mode = whole("mode")?.map_or_else(|| (0..profile.modes.len()).find(|m| profile.lights_up(*m)).unwrap_or(0), |m| m as usize);
+            let leds = whole("leds")?.or_else(|| show.fixtures.iter().find(|f| f.id == ids[0]).map(|f| f.pixels)).unwrap_or(1);
+            let done = live.edit("Change light type", |s| s.change_type(&ids, (*profile).clone(), mode, leds))?;
+            let now = live.show();
+            let moved: Vec<String> = now.fixtures.iter().filter(|f| done.moved.contains(&f.id))
+                .map(|f| format!("{} at {}/{}", f.name, f.universe, f.address + 1)).collect();
+            let mut out = format!("{} now {} {}, {}", names.join(", "), if ids.len() == 1 { "is" } else { "are" }, view::type_name(&profile), profile.mode_label(mode));
+            if !moved.is_empty() {
+                out += &format!(". New addresses, to be set on the lights too: {}", moved.join(", "));
+            }
+            if !done.lost.is_empty() {
+                out += &format!(". Used in presets, but the new type cannot do it: {}", done.lost.join(", "));
+            }
+            Ok(out)
         }
         "remove_lights" => {
             let names: Vec<String> = a["fixtures"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)).collect();
@@ -690,7 +729,7 @@ fn find_thing(show: &Show, words: &str) -> Result<uuid::Uuid, String> {
 
 fn call(live: &Live, allow: bool, name: &str, a: &Json) -> Result<Json, String> {
     let text = |k: &str| a[k].as_str().map(str::to_string).ok_or_else(|| format!("\"{k}\" is missing"));
-    if matches!(name, "create_cue" | "edit_cue" | "delete_cue" | "save_preset" | "create_effect" | "edit_effect" | "create_sequence" | "edit_sequence" | "delete_preset" | "undo" | "add_lights" | "edit_light" | "remove_lights" | "add_to_stage" | "edit_stage" | "remove_from_stage") {
+    if matches!(name, "create_cue" | "edit_cue" | "delete_cue" | "save_preset" | "create_effect" | "edit_effect" | "create_sequence" | "edit_sequence" | "delete_preset" | "undo" | "add_lights" | "edit_light" | "change_light_type" | "remove_lights" | "add_to_stage" | "edit_stage" | "remove_from_stage") {
         return if allow { edit(live, name, a).map(Json::String) } else { Err(OFF.into()) };
     }
     let mut commands = vec![];
@@ -729,6 +768,41 @@ fn call(live: &Live, allow: bool, name: &str, a: &Json) -> Result<Json, String> 
             let preset = find_preset(&live.show(), &text("preset")?)?;
             commands.push(if a["on"].as_bool().ok_or("\"on\" is missing")? { Command::PresetOn { preset } } else { Command::PresetOff { preset } });
         }
+        "modify" => {
+            let key = text("modifier")?;
+            let modifier = Modifier::named(&key).ok_or_else(|| format!("no modifier \"{key}\""))?;
+            let show = live.show();
+            let of = match (a["cue"].as_str(), a["frame"].as_str(), a["cuelist"].as_str()) {
+                (Some(c), None, None) => &show.cues[&find_cue(&show, c)?].modifiers,
+                (None, Some(f), None) => {
+                    let hits: Vec<_> = show.pages.iter().flat_map(|p| &p.frames).filter(|x| x.name.eq_ignore_ascii_case(f.trim())).collect();
+                    match hits[..] {
+                        [f] => &f.modifiers,
+                        [] => return Err(format!("no frame named \"{f}\"")),
+                        _ => return Err(format!("{} frames are named \"{f}\"; rename them first", hits.len())),
+                    }
+                }
+                (None, None, Some(p)) => {
+                    let p = show.pages.iter().find(|x| x.name.eq_ignore_ascii_case(p.trim()) && !x.cuelist.is_empty());
+                    &p.ok_or("no page with a cuelist has that name")?.modifiers
+                }
+                _ => return Err("give one of cue, frame, cuelist".into()),
+            };
+            let value = a["value"].as_f64().map(|v| modifier.limit(v));
+            if let Some(on) = a["slider"].as_bool() {
+                if !allow {
+                    return Err(OFF.into());
+                }
+                let mut new = of.clone();
+                if on {
+                    new.values.insert(modifier, value.unwrap_or(modifier.neutral()));
+                } else {
+                    new.values.remove(&modifier);
+                }
+                live.edit(if on { "Add slider" } else { "Remove slider" }, |s| s.set_modifiers(new))?;
+            }
+            commands.push(Command::Modify { of: of.id, modifier, value: value.filter(|_| a["slider"] != json!(true)) });
+        }
         "show_page" => commands.push(Command::Page { page: text("page")?, fade: None }),
         "set_lights" | "clear_lights" => {
             let mut c = if a.is_object() { a.clone() } else { json!({}) };
@@ -741,6 +815,7 @@ fn call(live: &Live, allow: bool, name: &str, a: &Json) -> Result<Json, String> 
             commands.extend(num("bpm").map(|bpm| Command::Tempo { bpm }));
             commands.extend(a["blackout"].as_bool().map(|on| Command::Blackout { on }));
             commands.extend(a["freeze"].as_bool().map(|on| Command::Freeze { on }));
+            commands.extend(a["blind"].as_bool().map(|on| Command::Blind { on, keep: a["discard"].as_bool() != Some(true) }));
             if let Some(on) = a["follow_link"].as_bool() {
                 if !allow {
                     return Err(OFF.into());
@@ -761,4 +836,11 @@ fn call(live: &Live, allow: bool, name: &str, a: &Json) -> Result<Json, String> 
     }
     let done: Result<Vec<String>, String> = commands.into_iter().map(|c| live.apply(c)).collect();
     Ok(Json::String(done?.join(", ")))
+}
+
+fn find_type(live: &Live, show: &Show, name: &str) -> Result<Arc<lichtwerk_core::Profile>, String> {
+    let name = name.trim();
+    view::light_types(show, &live.library().types()).into_iter()
+        .find(|p| view::type_name(p).eq_ignore_ascii_case(name) || p.name.eq_ignore_ascii_case(name))
+        .ok_or_else(|| format!("no light type \"{name}\"; see list_light_types"))
 }

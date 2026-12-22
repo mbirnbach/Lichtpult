@@ -2,6 +2,7 @@
 //! raw DMX, so a show survives swapping a fixture for a different one.
 
 use crate::{motion::{Curve, Path}, pattern::{ColorModel, Pattern}};
+use crate::modify::Modifiers;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
@@ -18,6 +19,12 @@ pub enum Prop {
     Amber,
     Lime,
     Ultraviolet,
+    /// Of white light, in Kelvin.
+    ColorTemperature,
+    /// From -1, no green, to 1.
+    GreenSaturation,
+    /// From 0, pure white, to 1, the full colour.
+    XfadeToColor,
     /// Degrees from the centre of the pan range.
     Pan,
     /// Degrees from the centre of the tilt range.
@@ -47,6 +54,9 @@ impl From<Prop> for String {
             Amber => "amber",
             Lime => "lime",
             Ultraviolet => "ultraviolet",
+            ColorTemperature => "colorTemperature",
+            GreenSaturation => "greenSaturation",
+            XfadeToColor => "xfadeToColor",
             Pan => "pan",
             Tilt => "tilt",
             Zoom => "zoom",
@@ -80,6 +90,9 @@ impl From<String> for Prop {
             "amber" => Amber,
             "lime" => Lime,
             "ultraviolet" => Ultraviolet,
+            "colorTemperature" => ColorTemperature,
+            "greenSaturation" => GreenSaturation,
+            "xfadeToColor" => XfadeToColor,
             "pan" => Pan,
             "tilt" => Tilt,
             "zoom" => Zoom,
@@ -168,6 +181,10 @@ pub enum Function {
     DimmerFine,
     /// Component name, e.g. "Red" or "CoolWhite".
     Color(String),
+    /// Its ranges are in Kelvin.
+    ColorTemperature,
+    GreenSaturation,
+    XfadeToColor,
     Pan,
     PanFine,
     Tilt,
@@ -185,6 +202,8 @@ pub enum Function {
     Gobo(u8),
     GoboRotation(u8),
     GoboAngle(u8),
+    /// Shakes whatever gobo is in, on a channel apart from the wheel.
+    GoboShake(u8),
     Prism(u8),
     PrismRotation(u8),
     PrismAngle(u8),
@@ -202,7 +221,9 @@ pub struct DmxRange {
     pub from: u8,
     pub to: u8,
     /// State selected by this range: shutter mode, gobo id, or wheel colour
-    /// as "#rrggbb" ("#rrggbb/#rrggbb" for a split position).
+    /// as "#rrggbb" ("#rrggbb/#rrggbb" for a split position). "shake:x" is
+    /// gobo x shaking; "rainbowCW" and "cycleCW" turn a whole colour or gobo
+    /// wheel, "CCW" the other way.
     pub state: Option<String>,
     /// Physical value at `from` and `to`, e.g. zoom degrees or Hz.
     pub physical: Option<(f64, f64)>,
@@ -426,6 +447,11 @@ pub struct Cue {
     /// A cuelist passes over it.
     #[serde(default)]
     pub skip: bool,
+    /// Goes on when the show is opened.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub startup: bool,
+    #[serde(default, skip_serializing_if = "Modifiers::is_empty")]
+    pub modifiers: Modifiers,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -446,6 +472,9 @@ pub struct Page {
     /// Goes into the priority of cues added later.
     #[serde(default = "middle")]
     pub priority: i32,
+    /// They act on the cuelist.
+    #[serde(default, skip_serializing_if = "Modifiers::is_empty")]
+    pub modifiers: Modifiers,
 }
 
 fn middle() -> i32 {
@@ -461,6 +490,8 @@ pub struct Frame {
     pub rect: [f64; 4],
     #[serde(default = "middle")]
     pub priority: i32,
+    #[serde(default, skip_serializing_if = "Modifiers::is_empty")]
+    pub modifiers: Modifiers,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -485,6 +516,8 @@ pub struct Show {
     pub pages: Vec<Page>,
     #[serde(default)]
     pub midi: Vec<crate::midi::Binding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<crate::midi::Shortcut>,
     /// Take the tempo from MIDI clock.
     #[serde(default)]
     pub midi_clock: bool,

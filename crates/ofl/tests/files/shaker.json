@@ -1,0 +1,33 @@
+{
+  "name": "Shaker", "categories": ["Moving Head"], "manufacturerKey": "acme",
+  "meta": { "authors": ["Test"], "createDate": "2026-12-22", "lastModifyDate": "2026-12-22" },
+  "wheels": {
+    "Color Wheel": { "slots": [{ "type": "Open" }, { "type": "Color", "name": "Red", "colors": ["#ff0000"] }, { "type": "Color", "name": "Blue", "colors": ["#0000ff"] }] },
+    "Gobo Wheel": { "slots": [{ "type": "Open" }, { "type": "Gobo", "name": "Star" }, { "type": "Gobo", "name": "Dots" }] },
+    "Second Wheel": { "slots": [{ "type": "Open" }, { "type": "Gobo", "name": "Cone" }] }
+  },
+  "availableChannels": {
+    "Dimmer": { "capability": { "type": "Intensity" } },
+    "Color Wheel": { "capabilities": [
+      { "dmxRange": [0, 9], "type": "WheelSlot", "slotNumber": 1 },
+      { "dmxRange": [10, 19], "type": "WheelSlot", "slotNumber": 2 },
+      { "dmxRange": [20, 29], "type": "WheelSlot", "slotNumber": 3 },
+      { "dmxRange": [100, 200], "type": "WheelRotation", "speedStart": "fast CW", "speedEnd": "slow CW" },
+      { "dmxRange": [201, 255], "type": "WheelRotation", "speedStart": "slow CCW", "speedEnd": "fast CCW" } ] },
+    "Gobo Wheel": { "capabilities": [
+      { "dmxRange": [0, 9], "type": "WheelSlot", "slotNumber": 1 },
+      { "dmxRange": [10, 19], "type": "WheelSlot", "slotNumber": 2 },
+      { "dmxRange": [20, 29], "type": "WheelSlot", "slotNumber": 3 },
+      { "dmxRange": [30, 50], "type": "WheelShake", "slotNumber": 2, "shakeSpeedStart": "0Hz", "shakeSpeedEnd": "5Hz" },
+      { "dmxRange": [60, 80], "type": "WheelShake", "slotNumber": 3, "shakeSpeedStart": "slow", "shakeSpeedEnd": "fast" },
+      { "dmxRange": [200, 255], "type": "WheelRotation", "speedStart": "0rpm", "speedEnd": "60rpm" } ] },
+    "Second Wheel": { "capabilities": [
+      { "dmxRange": [0, 9], "type": "WheelSlot", "slotNumber": 1 },
+      { "dmxRange": [10, 19], "type": "WheelSlot", "slotNumber": 2 } ] },
+    "Second Rotation": { "capabilities": [
+      { "dmxRange": [0, 9], "type": "NoFunction" },
+      { "dmxRange": [10, 109], "type": "WheelSlotRotation", "wheel": "Second Wheel", "speedStart": "slow CW", "speedEnd": "fast CW" },
+      { "dmxRange": [110, 210], "type": "WheelShake", "wheel": "Second Wheel", "shakeSpeedStart": "0Hz", "shakeSpeedEnd": "10Hz" } ] }
+  },
+  "modes": [{ "name": "6-channel", "channels": ["Dimmer", "Color Wheel", "Gobo Wheel", "Second Wheel", "Second Rotation", null] }]
+}

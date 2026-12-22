@@ -1,7 +1,7 @@
 //! Edit mode of the Live view: arrange buttons, change cues, frames and pages.
 
 use super::*;
-use lichtwerk_core::edit::{BUTTON, GRID, OWN};
+use lichtwerk_core::{edit::{BUTTON, GRID, OWN}, modify::SPEEDS, Modifiers as Sliders};
 use lichtwerk_live::Place;
 
 /// What the inspector shows. Changes stay here until the user is done with a
@@ -9,9 +9,9 @@ use lichtwerk_live::Place;
 #[derive(Clone, PartialEq)]
 pub enum Draft {
     Cue { cue: Cue, fader: Option<bool> },
-    Frame { at: usize, name: String },
+    Frame { at: usize, name: String, modifiers: Sliders },
     /// `loops` only if there is a cuelist.
-    Page { at: usize, name: String, fade: f64, loops: Option<bool> },
+    Page { at: usize, name: String, fade: f64, loops: Option<bool>, modifiers: Sliders },
 }
 
 impl Draft {
@@ -68,10 +68,10 @@ impl App {
         let at = self.live.page();
         let page = show.pages.get(at)?;
         if let Some(f) = self.editor.frame {
-            return Some(Draft::Frame { at: f, name: page.frames.get(f)?.name.clone() });
+            return Some(Draft::Frame { at: f, name: page.frames.get(f)?.name.clone(), modifiers: page.frames[f].modifiers.clone() });
         }
         match self.editor.cues.len() {
-            0 => Some(Draft::Page { at, name: page.name.clone(), fade: page.fade, loops: (!page.cuelist.is_empty()).then_some(page.loops) }),
+            0 => Some(Draft::Page { at, name: page.name.clone(), fade: page.fade, loops: (!page.cuelist.is_empty()).then_some(page.loops), modifiers: page.modifiers.clone() }),
             1 => {
                 let cue = show.cues.get(self.editor.cues.first()?)?.clone();
                 let fader = page.buttons.iter().find(|b| b.cue == cue.id).map(|b| b.fader);
@@ -139,23 +139,26 @@ impl App {
                     }
                 })
             }
-            Draft::Frame { at, name } => {
+            Draft::Frame { at, name, modifiers } => {
                 let page = self.live.page();
-                if self.show.pages.get(page).and_then(|p| p.frames.get(*at)).is_none_or(|f| f.name == *name) {
+                if self.show.pages.get(page).and_then(|p| p.frames.get(*at)).is_none_or(|f| f.name == *name && f.modifiers == *modifiers) {
                     return;
                 }
-                self.live.edit("Rename frame", |s| s.rename_frame(page, *at, name))
+                self.live.edit("Change frame", |s| {
+                    s.rename_frame(page, *at, name)?;
+                    s.set_modifiers(modifiers.clone())
+                })
             }
-            Draft::Page { at, name, fade, loops } => {
+            Draft::Page { at, name, fade, loops, modifiers } => {
                 let loops = loops.unwrap_or(false);
-                let Some(p) = self.show.pages.get(*at).filter(|p| p.name != *name || p.fade != *fade || p.loops != loops) else { return };
+                let Some(p) = self.show.pages.get(*at).filter(|p| p.name != *name || p.fade != *fade || p.loops != loops || p.modifiers != *modifiers) else { return };
                 let renamed = p.name != *name;
                 self.live.edit("Change page", |s| {
                     if renamed {
                         s.rename_page(*at, name)?;
                     }
                     (s.pages[*at].fade, s.pages[*at].loops) = (*fade, loops);
-                    Ok(())
+                    s.set_modifiers(modifiers.clone())
                 })
             }
         };
@@ -527,20 +530,22 @@ impl App {
                     self.delete_selected();
                 }
             }
-            Some(Draft::Frame { name, .. }) => {
+            Some(Draft::Frame { name, modifiers, .. }) => {
                 ui.strong("Frame");
                 field(ui, "Frame name", name);
                 ui.label(RichText::new("Buttons dropped inside belong to it.").color(DIM));
+                slider_list(ui, "All buttons in this frame follow them.", modifiers);
                 if ui.button("Remove frame").on_hover_text("Its buttons stay").clicked() {
                     self.delete_selected();
                 }
             }
-            Some(Draft::Page { at, name, fade, loops }) => {
+            Some(Draft::Page { at, name, fade, loops, modifiers }) => {
                 ui.strong("Page");
                 field(ui, "Page name", name);
                 seconds(ui, "Fade when shown", fade);
                 if let Some(loops) = loops {
                     ui.checkbox(loops, "Start the cuelist again after its last cue");
+                    slider_list(ui, "All cues in the list follow them.", modifiers);
                 }
                 ui.add_space(4.0);
                 ui.label(RichText::new("Drag presets from the palette onto the page to make buttons. Click a button to change it.").color(DIM));
@@ -650,6 +655,7 @@ impl App {
             if !*fader {
                 ui.checkbox(&mut cue.flash, "On only while held");
             }
+            ui.checkbox(&mut cue.startup, "Goes on when the show opens");
         }
         if fader.is_some() && cue.group.is_some() {
             ui.label(RichText::new("Touches other buttons, so only one of them can be on.").color(DIM));
@@ -659,6 +665,7 @@ impl App {
             ui.add(DragValue::new(&mut cue.priority[2]).range(0..=9).clamp_existing_to_range(false).speed(0.05));
             ui.label("Priority").on_hover_text("When two cues want the same light, the higher one wins");
         });
+        slider_list(ui, "They change this cue while it runs.", &mut cue.modifiers);
         ui.horizontal(|ui| {
             if fader.is_none() {
                 for (name, by) in [("Up", -1), ("Down", 1)] {
@@ -677,6 +684,53 @@ impl App {
             }
         });
     }
+}
+
+/// Choose which modifiers get a slider on the page.
+fn slider_list(ui: &mut Ui, about: &str, m: &mut Sliders) {
+    ui.add_space(4.0);
+    ui.label("Sliders").on_hover_text(about);
+    let mut gone = None;
+    for k in m.values.keys().copied().collect::<Vec<_>>() {
+        ui.horizontal(|ui| {
+            ui.label(k.label());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.small_button("Remove").clicked() {
+                    gone = Some(k);
+                }
+                if k == Modifier::Speed {
+                    ui.menu_button("Acts on", |ui| {
+                        for (key, label) in SPEEDS {
+                            let mut on = m.speeds.as_ref().is_none_or(|s| s.contains(key));
+                            if ui.checkbox(&mut on, label).changed() {
+                                let mut s = m.speeds.take().unwrap_or_else(|| SPEEDS.iter().map(|s| s.0.to_string()).collect());
+                                if on {
+                                    s.insert(key.into());
+                                } else {
+                                    s.remove(key);
+                                }
+                                m.speeds = Some(s).filter(|s| s.len() < SPEEDS.len());
+                            }
+                        }
+                    });
+                }
+            });
+        });
+    }
+    if let Some(k) = gone {
+        m.values.remove(&k);
+        if k == Modifier::Speed {
+            m.speeds = None;
+        }
+    }
+    ui.menu_button("Add slider", |ui| {
+        for (k, _, label) in MODIFIERS.into_iter().filter(|k| !m.values.contains_key(&k.0)).collect::<Vec<_>>() {
+            if ui.button(label).clicked() {
+                m.values.insert(k, k.neutral());
+            }
+        }
+    });
+    ui.add_space(4.0);
 }
 
 fn moved(page: &Page, cues: &BTreeSet<Uuid>, dx: f64, dy: f64) -> Vec<(Uuid, [f64; 4])> {

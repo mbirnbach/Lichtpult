@@ -1,6 +1,6 @@
 //! What MIDI messages do in a show. Sending and receiving is not in here.
 
-use crate::model::*;
+use crate::{model::*, Modifier};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -114,15 +114,29 @@ pub enum Action {
     CuesOff,
     Blackout,
     Freeze,
+    /// Try things out without sending them.
+    Blind,
     Tap,
     /// Fader or knob from here on.
     CueLevel { cue: Uuid },
+    /// `of` is the id of the [`Modifiers`].
+    Modifier { of: Uuid, modifier: Modifier },
     Master,
+    /// The slider that fades to the next cue of the list.
+    Crossfade,
+}
+
+/// A key on the computer's keyboard.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Shortcut {
+    /// Such as "Shift+F1".
+    pub key: String,
+    pub action: Action,
 }
 
 impl Action {
     pub fn is_level(&self) -> bool {
-        matches!(self, Action::CueLevel { .. } | Action::Master)
+        matches!(self, Action::CueLevel { .. } | Action::Modifier { .. } | Action::Master | Action::Crossfade)
     }
 
     pub fn cue(&self) -> Option<Uuid> {
@@ -151,26 +165,40 @@ impl Show {
     /// Adds a binding. What the control did before is replaced, unless the two
     /// are for cues on different pages and so never meet.
     pub fn bind(&mut self, new: Binding) {
-        let page = |b: &Binding| b.action.cue().and_then(|c| self.pages.iter().position(|p| p.cues.contains(&c) || p.cuelist.contains(&c)));
-        let mine = page(&new);
         let keep: Vec<bool> = self.midi.iter().map(|b| {
-            b.control != new.control || b.input != new.input
-                || matches!((page(b), mine), (Some(a), Some(b)) if a != b)
+            b.control != new.control || b.input != new.input || self.never_meet(&b.action, &new.action)
         }).collect();
         let mut keep = keep.into_iter();
         self.midi.retain(|_| keep.next().unwrap_or(true));
         self.midi.push(new);
     }
 
+    /// Are the two for cues on different pages?
+    fn never_meet(&self, a: &Action, b: &Action) -> bool {
+        let page = |a: &Action| a.cue().and_then(|c| self.pages.iter().position(|p| p.cues.contains(&c) || p.cuelist.contains(&c)));
+        matches!((page(a), page(b)), (Some(a), Some(b)) if a != b)
+    }
+
+    /// Like `bind`, for a key.
+    pub fn bind_key(&mut self, new: Shortcut) {
+        let keep: Vec<Shortcut> = self.keys.iter().filter(|k| k.key != new.key || self.never_meet(&k.action, &new.action)).cloned().collect();
+        self.keys = keep;
+        self.keys.push(new);
+    }
+
     /// Bindings whose target is gone go too.
     pub(crate) fn check_bindings(&mut self) {
-        let Show { midi, cues, presets, pages, .. } = self;
-        midi.retain(|b| match &b.action {
+        let sliders: Vec<(Uuid, Modifier)> = self.all_modifiers().flat_map(|m| m.values.keys().map(|k| (m.id, *k))).collect();
+        let Show { midi, keys, cues, presets, pages, .. } = self;
+        let there = |a: &Action| match a {
             Action::Cue { cue, .. } | Action::CueLevel { cue } => cues.contains_key(cue),
             Action::Preset { preset, .. } => presets.contains_key(preset),
+            Action::Modifier { of, modifier } => sliders.contains(&(*of, *modifier)),
             Action::Page { page } => pages.iter().any(|p| p.name == *page),
             _ => true,
-        });
+        };
+        midi.retain(|b| there(&b.action));
+        keys.retain(|k| there(&k.action));
     }
 }
 

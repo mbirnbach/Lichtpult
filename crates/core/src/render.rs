@@ -6,6 +6,9 @@
 
 use crate::model::*;
 
+/// Shakes per second at the end of a range that does not say.
+pub const SHAKES: f64 = 10.0;
+
 fn high(frac: f64) -> u8 {
     ((frac.clamp(0.0, 1.0) * 65535.0) as u16 >> 8) as u8
 }
@@ -132,6 +135,10 @@ pub fn render_fixture<'a>(
                 Function::IrisFine => Some(low(num(Prop::Iris, 1.0))),
                 Function::Frost => whole(num(Prop::Frost, 0.0)),
                 Function::Fog => whole(num(Prop::Fog, 0.0)),
+                // Unset, white is daylight and colours are full.
+                Function::ColorTemperature => first.map(|r| scaled(r, num(Prop::ColorTemperature, 5600.0), (2700.0, 6500.0))),
+                Function::GreenSaturation => first.map(|r| scaled(r, num(Prop::GreenSaturation, 0.0), (-1.0, 1.0))),
+                Function::XfadeToColor => whole(num(Prop::XfadeToColor, 1.0)),
                 Function::Color(name) => {
                     let rgb = match value(beam, &Prop::Color) {
                         Some(Value::Rgb(c)) => *c,
@@ -175,7 +182,24 @@ pub fn render_fixture<'a>(
                     Some(s) => wheel_slot(&ch.ranges, s).map(centre),
                     None => None,
                 }.or_else(|| first.map(centre)),
-                Function::Gobo(n) => state(Prop::Gobo(*n)).and_then(named).or(first).map(centre),
+                Function::Gobo(n) => {
+                    let gobo = state(Prop::Gobo(*n));
+                    let shakes = state(numbered("goboShakeMode", *n)) == Some("shaking");
+                    let shaking = gobo.filter(|_| shakes).and_then(|g| named(&format!("shake:{g}")));
+                    let speed = value(beam, &numbered("goboCycleSpeed", *n)).and_then(Value::num);
+                    match (gobo, speed) {
+                        _ if shaking.is_some() => shaking.map(|r| scaled(r, num(numbered("goboShakeSpeed", *n), 1.0), (0.0, SHAKES))),
+                        (Some(g), Some(v)) if g.starts_with("cycle") => named(g).map(|r| scaled(r, v, (0.0, 1.0))),
+                        (Some(g), _) => named(g).map(centre),
+                        _ => None,
+                    }.or_else(|| first.map(centre))
+                }
+                Function::GoboShake(n) => {
+                    let shakes = state(numbered("goboShakeMode", *n)) == Some("shaking") && !wheel_open(Function::Gobo(*n), Prop::Gobo(*n));
+                    named("shaking").filter(|_| shakes)
+                        .map(|r| scaled(r, num(numbered("goboShakeSpeed", *n), 1.0), (0.0, SHAKES)))
+                        .or_else(|| named("stopped").map(centre))
+                }
                 Function::GoboRotation(n) | Function::GoboAngle(n) => {
                     let open = wheel_open(Function::Gobo(*n), Prop::Gobo(*n));
                     let rotation = state(numbered("goboRotationMode", *n)).filter(|_| !open);
@@ -232,7 +256,7 @@ pub fn render_fixture<'a>(
                 match (out, &ch.function, &ch.ranges[..]) {
                     (Some(v), ..) => *d = v,
                     // The angle half of the pair decides where it rests.
-                    (None, Function::GoboRotation(_) | Function::PrismRotation(_), _) => {}
+                    (None, Function::GoboRotation(_) | Function::PrismRotation(_) | Function::GoboShake(_), _) => {}
                     // Selectors rest on their first choice, sliders at the bottom.
                     (None, Function::Unsupported(_), [r, _, ..]) => *d = centre(r),
                     (None, _, [r, ..]) => *d = r.from,

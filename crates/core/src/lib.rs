@@ -8,12 +8,15 @@ pub mod effect;
 pub mod engine;
 pub mod midi;
 pub mod model;
+pub mod modify;
 pub mod motion;
 pub mod patch;
 pub mod pattern;
 pub mod preset;
 pub mod render;
 pub mod stage;
+pub mod swap;
 
 pub use engine::Engine;
 pub use model::*;
+pub use modify::{Modifier, Modifiers};

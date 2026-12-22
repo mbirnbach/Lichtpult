@@ -6,7 +6,7 @@
 mod archive;
 
 use archive::{number, Archive, Node};
-use lichtwerk_core::{midi::{Action, Binding, Control, How}, motion::{Curve, Path, PathKind}, pattern::{ColorModel, Pattern}, stage::{Picture, StageObject, Thing}, *};
+use lichtwerk_core::{midi::{Action, Binding, Control, How}, modify::SPEEDS, motion::{Curve, Path, PathKind}, pattern::{ColorModel, Pattern}, stage::{Picture, StageObject, Thing}, *};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde_json::Value as J;
 use uuid::Uuid;
@@ -153,6 +153,9 @@ impl Reader {
                 "IrisFine" => Function::IrisFine,
                 "Frost" => Function::Frost,
                 "Fog" => Function::Fog,
+                "ColorTemperature" => Function::ColorTemperature,
+                "GreenSaturation" => Function::GreenSaturation,
+                "XfadeToColor" => Function::XfadeToColor,
                 "ShutterStrobe" => Function::Shutter,
                 "ColorWheel" => Function::ColorWheel(int(c, "colorWheelIndex").clamp(0, 9) as u8),
                 "GoboRotation" => Function::GoboRotation(int(c, "goboWheelIndex").clamp(0, 9) as u8),
@@ -188,7 +191,12 @@ impl Reader {
                         .map(|d| if *d == 0.0 { "rainbowCW" } else { "rainbowCCW" }.into()),
                     Function::ColorWheel(_) => raw("color").and_then(slot_color),
                     Function::Shutter => p.get("mode").map(|m| shutter(*m as i64)),
-                    Function::Gobo(_) => raw("goboIdentifier").and_then(Node::str).map(str::to_string),
+                    // The whole wheel turns.
+                    Function::Gobo(_) if p.get("mode") == Some(&3.0) => p.get("direction")
+                        .map(|d| if *d == 0.0 { "cycleCW" } else { "cycleCCW" }.into()),
+                    Function::Gobo(_) => raw("goboIdentifier").and_then(Node::str).map(|g| {
+                        if raw("shaking").and_then(Node::bool) == Some(true) { format!("shake:{g}") } else { g.to_string() }
+                    }),
                     _ => None,
                 };
                 DmxRange {
@@ -672,6 +680,9 @@ impl Reader {
                 "coolWhite" => n.map(|n| (Prop::CoolWhite, Value::Num(n))),
                 "amber" => n.map(|n| (Prop::Amber, Value::Num(n))),
                 "lime" => n.map(|n| (Prop::Lime, Value::Num(n))),
+                "colorTemperature" => n.map(|n| (Prop::ColorTemperature, Value::Num(n))),
+                "greenSaturation" => n.map(|n| (Prop::GreenSaturation, Value::Num(n))),
+                "xfadeToColor" => n.map(|n| (Prop::XfadeToColor, Value::Num(n))),
                 "ultraviolet" => n.map(|n| (Prop::Ultraviolet, Value::Num(n))),
                 "shutterState" => n.map(|n| (Prop::Shutter, Value::State(shutter(n as i64)))),
                 "strobeSpeed" => n.map(|n| (Prop::StrobeSpeed, Value::Num(n))),
@@ -689,6 +700,7 @@ impl Reader {
                 k if indexed(k).is_some() => indexed(k).zip(n).map(|((base, p), n)| {
                     let v = match base {
                         "prismType" => Value::State(format!("prism{n}")),
+                        "goboShakeMode" => Value::State(if n > 0.0 { "shaking" } else { "stopped" }.into()),
                         "goboRotationMode" | "prismRotationMode" => Value::State(rotation(n as i64)),
                         _ => Value::Num(n),
                     };
@@ -696,7 +708,7 @@ impl Reader {
                 }),
                 k if wheel(k, "gobo").is_some() => wheel(k, "gobo")
                     .zip(v.as_dictionary().and_then(|d| d.get("identifier")?.as_string()))
-                    .map(|(i, g)| (Prop::Gobo(i), Value::State(g.into()))),
+                    .map(|(i, g)| (Prop::Gobo(i), Value::State(if g == "special.gobowheelrot" { "cycleCW" } else { g }.into()))),
                 k => {
                     self.warn(format!("property '{k}' kept but not output yet"));
                     n.map(|n| (Prop::Other(k.into()), Value::Num(n)))
@@ -774,7 +786,7 @@ impl Reader {
     fn pages(&mut self, a: &Archive) {
         for page in a.top("livePanels").map(Node::list).unwrap_or_default() {
             let prio = int(page, "priority") as i32;
-            let mut p = Page { name: text(page, "name"), cues: vec![], frames: vec![], buttons: vec![], cuelist: vec![], loops: false, fade: num(page, "fadeDuration").max(0.0), priority: prio };
+            let mut p = Page { name: text(page, "name"), cues: vec![], frames: vec![], buttons: vec![], cuelist: vec![], loops: false, fade: num(page, "fadeDuration").max(0.0), priority: prio, modifiers: Default::default() };
             // Buttons inside a frame are listed again at page level. Frames go
             // first so the second mention cannot replace the frame's priority.
             let mut items = page.get("items").map(Node::list).unwrap_or_default();
@@ -795,12 +807,13 @@ impl Reader {
                         let members = item.get("members").map(Node::list).unwrap_or_default();
                         let from = p.cues.len();
                         self.buttons(&members, prio, int(item, "priority") as i32, &mut p);
-                        p.frames.push(Frame { name: text(item, "name"), cues: p.cues[from..].to_vec(), rect: rect(item), priority: int(item, "priority") as i32 });
+                        p.frames.push(Frame { name: text(item, "name"), cues: p.cues[from..].to_vec(), rect: rect(item), priority: int(item, "priority") as i32, modifiers: self.modifiers(item) });
                     }
                     "LXCpanCuelist" => {
                         self.groups += 1;
                         let group = self.groups;
                         p.loops = flag(item, "loops");
+                        p.modifiers = self.modifiers(item);
                         if let Some(root) = item.get("rootCueGroup") {
                             self.cuelist(root, [prio, int(item, "priority") as i32, 0], group, &mut p.cuelist, 0);
                         }
@@ -955,6 +968,7 @@ impl Reader {
         let fade_in_curve = self.fade_curve(n, "fadeInConfigurationData");
         let fade_out_curve = self.fade_curve(n, "fadeOutConfigurationData").map(Curve::flipped);
         let (i, o) = if listed { ("fadeDuration", "fadeDuration") } else { ("fadeInDuration", "fadeOutDuration") };
+        let modifiers = self.modifiers(n);
         self.show.cues.insert(cid, Cue {
             id: cid,
             name: text(n, "name"),
@@ -969,9 +983,44 @@ impl Reader {
             flash,
             sticky: false,
             skip: false,
+            // Lightkey has this for buttons only.
+            startup: !listed && n.get("activateAtStartup").and_then(Node::bool).unwrap_or(false),
+            modifiers,
             level: n.get("intensity").and_then(Node::f64).unwrap_or(1.0).clamp(0.0, 1.0),
         });
         Some(cid)
+    }
+}
+
+impl Reader {
+    /// Sliders of a cue, frame or cuelist. They start where they do nothing,
+    /// unless the file has a value of its own.
+    fn modifiers(&mut self, n: Node) -> Modifiers {
+        let start: HashMap<String, f64> = n.get("metaModifierDefaults").map(Node::entries).unwrap_or_default().into_iter()
+            .filter_map(|(k, v)| Some((k, v.f64()?))).collect();
+        let mut out = Modifiers::default();
+        // The same with every import, so where the sliders stood can be found again.
+        if let Some(of) = id(n, "UUID") {
+            out.id = Uuid::from_u128(!of.as_u128());
+        }
+        for (key, _) in n.get("metaModifiers").map(Node::entries).unwrap_or_default() {
+            let Some(m) = Modifier::named(if key == "intensity" { "dimmer" } else { &key }) else {
+                self.warn(format!("slider '{key}' skipped"));
+                continue;
+            };
+            let v = match (start.get(&key), m) {
+                (None, _) => m.neutral(),
+                (Some(v), Modifier::BeatMultiplier) => v / 24.0,
+                (Some(v), Modifier::PanAngle | Modifier::TiltAngle) => v.to_degrees(),
+                (Some(v), _) => *v,
+            };
+            out.values.insert(m, m.limit(v));
+        }
+        if out.values.contains_key(&Modifier::Speed) {
+            let on: std::collections::BTreeSet<String> = n.get("activeSpeedModifiers").map(Node::list).unwrap_or_default().into_iter().filter_map(Node::str).map(str::to_string).collect();
+            out.speeds = Some(on).filter(|s| !s.is_empty() && s.len() < SPEEDS.len());
+        }
+        out
     }
 }
 
@@ -1023,7 +1072,8 @@ fn rotation(mode: i64) -> String {
 
 /// Per-wheel keys count from 0 in files; property names count from 1.
 fn indexed(key: &str) -> Option<(&'static str, Prop)> {
-    ["goboRotationMode", "goboRotationSpeed", "prismType", "prismRotationMode", "prismRotationSpeed", "rainbowSpeed"]
+    ["goboRotationMode", "goboRotationSpeed", "prismType", "prismRotationMode", "prismRotationSpeed", "rainbowSpeed",
+        "goboShakeMode", "goboShakeSpeed", "goboCycleSpeed"]
         .into_iter()
         .find_map(|base| Some((base, Prop::Other(format!("{base}{}", wheel(key, base)? + 1)))))
 }

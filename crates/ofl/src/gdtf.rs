@@ -434,6 +434,11 @@ impl<'a, 'd> File<'a, 'd> {
             ("Focus", 1, "") => slider("Focus", "distance"),
             ("Iris", 1, "") => slider("Iris", "openPercent"),
             ("Frost", 1, "") => slider("Frost", "frostIntensity"),
+            // Kelvin, if the file says so.
+            ("CTC" | "CTO" | "CTB", ..) if f.physical.is_some_and(|(a, b)| a.min(b) >= 1000.0) => {
+                let (a, b) = f.physical.unwrap_or_default();
+                vec![cap(f, json!({ "type": "ColorTemperature", "colorTemperatureStart": format!("{a}K"), "colorTemperatureEnd": format!("{b}K") }))]
+            }
             ("Fog" | "Haze", 1, "") => slider("Fog", "fogOutput"),
             ("Shutter", 1, "") | ("StrobeModeShutter", 1, "") => {
                 let effect = |s: &Span| {
@@ -470,6 +475,18 @@ impl<'a, 'd> File<'a, 'd> {
                 let (a, b) = f.physical.unwrap_or((0.0, 360.0));
                 let kind = if kind == "Gobo" { "WheelSlotRotation" } else { "PrismRotation" };
                 vec![cap(f, json!({ "type": kind, "wheel": format!("Gobo{n}"), "angleStart": format!("{a:.3}deg"), "angleEnd": format!("{b:.3}deg") }))]
+            }
+            (kind @ ("Gobo" | "Color"), n, "WheelSpin") => turning("WheelRotation", Some(format!("{kind}{n}"))),
+            ("Gobo", n, "SelectShake" | "WheelShake" | "PosShake") => {
+                let slots: Vec<&Span> = sets.iter().filter(|s| s.node.attribute("WheelSlotIndex").is_some_and(|i| i.trim() != "0")).collect();
+                let shake = |s: &Span| {
+                    // Each gobo has the whole speed range unless it says otherwise.
+                    let (a, b) = if s.node.has_attribute("PhysicalFrom") { s.physical } else { f.physical }
+                        .map_or(("1%".into(), "100%".into()), |(a, b)| (format!("{a:.3}Hz"), format!("{b:.3}Hz")));
+                    let slot = s.node.attribute("WheelSlotIndex").and_then(|i| i.trim().parse::<u32>().ok());
+                    cap(s, json!({ "type": "WheelShake", "wheel": format!("Gobo{n}"), "slotNumber": slot, "shakeSpeedStart": a, "shakeSpeedEnd": b }))
+                };
+                if slots.is_empty() { vec![shake(f)] } else { slots.into_iter().map(shake).collect() }
             }
             ("Gobo", n, "PosRotate") => turning("WheelSlotRotation", Some(format!("Gobo{n}"))),
             ("Prism", _, "PosRotate") => turning("PrismRotation", None),

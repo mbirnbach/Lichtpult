@@ -103,3 +103,54 @@ fn fade_curves_come_along() {
     println!("{all} fade curves");
     assert!(all > 0);
 }
+
+/// The moving head of the demo project has every gobo twice, still and shaking.
+#[test]
+fn gobos_shake() {
+    use lichtwerk_core::*;
+    let Some(dir) = std::env::var_os("LIGHTKEY_PROJECTS") else { return };
+    let Some(path) = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).find(|p| p.to_string_lossy().contains("Demo Project")) else { return };
+    let show = lichtwerk_lightkey::import("Demo", &std::fs::read(path).unwrap()).unwrap().show;
+    let f = show.fixtures.iter().find(|f| show.mode(f).is_some_and(|(_, m)| m.channels.iter().any(|c| c.function == Function::Gobo(0)))).unwrap().clone();
+    let mut e = Engine::new(std::sync::Arc::new(show));
+    let mut gobo = |more: &[(&str, Value)]| {
+        let all = more.iter().map(|(k, v)| (Prop::from(k.to_string()), v.clone())).collect();
+        e.overrides.insert(f.id, FixtureLook { all, ..Default::default() });
+        e.tick(0.0)[&f.universe][f.address as usize + 10]
+    };
+    let state = |s: &str| Value::State(s.into());
+    let heart = ("gobo1", state("builtin.symbol_40_heart2"));
+    assert_eq!(gobo(&[heart.clone()]), 87);
+    let shaking = gobo(&[heart, ("goboShakeMode1", state("shaking")), ("goboShakeSpeed1", Value::Num(10.0))]);
+    assert_eq!(shaking, 207);
+    assert!(gobo(&[("gobo1", state("cycleCW"))]) >= 240);
+}
+
+#[test]
+fn sliders_come_along() {
+    let Ok(dir) = std::env::var("LIGHTKEY_PROJECTS") else { return };
+    let path = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).find(|p| p.to_string_lossy().contains("Demo Project")).unwrap();
+    let show = lichtwerk_lightkey::import("demo", &std::fs::read(path).unwrap()).unwrap().show;
+    use lichtwerk_core::Modifier::*;
+    let of: Vec<_> = show.all_modifiers().filter(|m| !m.values.is_empty()).collect();
+    let all: std::collections::BTreeSet<_> = of.iter().flat_map(|m| m.values.keys().copied()).collect();
+    assert_eq!(all, [Speed, BeatMultiplier, FadeTime, Dimmer, Hue].into());
+    // They start where they change nothing.
+    assert!(of.iter().all(|m| m.values.iter().all(|(k, v)| *v == k.neutral())));
+}
+
+#[test]
+fn cues_for_the_start() {
+    let Ok(dir) = std::env::var("LIGHTKEY_PROJECTS") else { return };
+    for (name, n) in [("Demo Project", 5), ("Effects Showcase", 3)] {
+        let path = std::fs::read_dir(&dir).unwrap().flatten().map(|f| f.path()).find(|p| p.to_string_lossy().contains(name)).unwrap();
+        let read = || lichtwerk_lightkey::import("x", &std::fs::read(&path).unwrap()).unwrap().show;
+        let show = read();
+        assert_eq!(show.cues.values().filter(|c| c.startup).count(), n, "{name}");
+        // What was on can be found again after the next import.
+        let ids = |s: &lichtwerk_core::Show| s.cues.values().map(|c| c.modifiers.id).chain(s.pages.iter().flat_map(|p| p.frames.iter().map(|f| f.modifiers.id))).collect::<Vec<_>>();
+        assert_eq!(ids(&show), ids(&read()));
+        let unique: std::collections::BTreeSet<_> = ids(&show).into_iter().collect();
+        assert_eq!(unique.len(), ids(&show).len());
+    }
+}

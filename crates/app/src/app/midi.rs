@@ -4,8 +4,23 @@ use super::*;
 use lichtwerk_core::midi::{Action as Job, Binding, Control, How, LIVE_TRIGGERS};
 use lichtwerk_live::midi::{binding, describe, OWN_INPUT};
 
+/// How a button or key switches something.
+pub fn how_box(ui: &mut Ui, id: (&str, usize), how: &mut How) {
+    let name = |h: How| match h {
+        How::Toggle => "On and off",
+        How::Hold => "While held",
+        How::On => "On only",
+        How::Off => "Off only",
+    };
+    ComboBox::from_id_salt(id).selected_text(name(*how)).width(100.0).show_ui(ui, |ui| {
+        for h in [How::Toggle, How::Hold, How::On, How::Off] {
+            ui.selectable_value(how, h, name(h));
+        }
+    });
+}
+
 impl App {
-    fn job_name(&self, j: &Job) -> String {
+    pub fn job_name(&self, j: &Job) -> String {
         let cue = |c: &Uuid| self.show.cues.get(c).map_or("a cue that is gone".into(), |c| c.name.clone());
         match j {
             Job::Cue { cue: c, .. } => cue(c),
@@ -19,14 +34,20 @@ impl App {
             Job::CuesOff => "All cues off".into(),
             Job::Blackout => "Blackout".into(),
             Job::Freeze => "Freeze".into(),
+            Job::Blind => "Try out".into(),
+            Job::Modifier { of, modifier } => {
+                let owner = (0..self.show.pages.len()).flat_map(|p| view::sliders(&self.show, p)).find(|s| s.of.id == *of).map_or("", |s| s.name);
+                format!("{} of {owner}", modifier.label())
+            }
             Job::Tap => "Tap the beat".into(),
             Job::Master => "Master".into(),
+            Job::Crossfade => "Crossfade slider".into(),
         }
     }
 
     /// Entries for the context menu of anything a controller can operate.
     pub fn midi_menu(&mut self, ui: &mut Ui, job: Job) {
-        if ui.button("Assign MIDI control").clicked() {
+        if ui.button("Assign MIDI or key").clicked() {
             self.midi.learn(true);
             self.learning = Some(job.clone());
         }
@@ -40,6 +61,11 @@ impl App {
         for b in show.midi.iter().filter(|b| same(&b.action) && b.control.channel() != LIVE_TRIGGERS) {
             if ui.button(format!("Remove {}", describe(&b.control))).clicked() {
                 self.unbind(b);
+            }
+        }
+        for k in show.keys.iter().filter(|k| same(&k.action)) {
+            if ui.button(format!("Remove key {}", k.key)).clicked() {
+                self.remove_key(k);
             }
         }
     }
@@ -73,11 +99,15 @@ impl App {
             }
             return;
         }
+        let slider = job.is_level() && job.cue().is_none();
+        if !slider {
+            self.learn_key(ctx);
+        }
         let mut cancel = false;
         let r = Modal::new(Id::unique("learn")).show(ctx, |ui| {
             ui.set_width(320.0);
             ui.strong(format!("Assign a control to \"{}\"", self.job_name(&job)));
-            ui.label("Press a button or move a fader on your MIDI controller.");
+            ui.label(if slider { "Move a fader or knob on your MIDI controller." } else { "Press a key, or press a button or move a fader on your MIDI controller." });
             let inputs = self.midi.status().inputs;
             let devices: Vec<&String> = inputs.iter().filter(|i| *i != OWN_INPUT).collect();
             ui.label(RichText::new(if devices.is_empty() {
@@ -95,7 +125,7 @@ impl App {
 
     pub fn midi_window(&mut self, ctx: &Context) {
         let mut open = self.midi_open;
-        egui::Window::new("MIDI").open(&mut open).resizable(false).default_width(520.0).show(ctx, |ui| {
+        egui::Window::new("MIDI and keys").open(&mut open).resizable(false).default_width(520.0).show(ctx, |ui| {
             let s = self.midi.status();
             ui.strong("Inputs");
             if let Some(p) = &s.problem {
@@ -130,12 +160,17 @@ impl App {
                     ui.label(RichText::new(format!("receiving {bpm:.0} bpm")).color(DIM));
                 }
             });
+            let show = self.show.clone();
+            if !show.keys.is_empty() {
+                ui.separator();
+                ui.strong("Keys");
+                self.key_list(ui);
+            }
             ui.separator();
             ui.strong("Controls");
-            let show = self.show.clone();
             let (clips, own): (Vec<_>, Vec<_>) = show.midi.iter().enumerate().partition(|(_, b)| b.control.channel() == LIVE_TRIGGERS);
             if own.is_empty() {
-                ui.label(RichText::new("Right-click a cue, preset, page, the master or a button like Blackout to assign one.").color(DIM));
+                ui.label(RichText::new("Right-click a cue, preset, page, the master or a button like Blackout to assign a MIDI control or a key.").color(DIM));
             }
             ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                 self.assignments(ui, "own", &own);
@@ -164,19 +199,7 @@ impl App {
                     ui.add(Label::new(self.job_name(&b.action)).truncate());
                 });
                 match &mut new.action {
-                    Job::Cue { how, .. } | Job::Preset { how, .. } => {
-                        let name = |h: How| match h {
-                            How::Toggle => "On and off",
-                            How::Hold => "While held",
-                            How::On => "On only",
-                            How::Off => "Off only",
-                        };
-                        ComboBox::from_id_salt((id, i)).selected_text(name(*how)).width(100.0).show_ui(ui, |ui| {
-                            for h in [How::Toggle, How::Hold, How::On, How::Off] {
-                                ui.selectable_value(how, h, name(h));
-                            }
-                        });
-                    }
+                    Job::Cue { how, .. } | Job::Preset { how, .. } => how_box(ui, (id, *i), how),
                     a if a.is_level() && matches!(b.control, Control::Cc { .. }) => {
                         ui.checkbox(&mut new.steps, "Endless knob");
                     }

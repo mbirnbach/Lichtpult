@@ -17,6 +17,7 @@ pub const PARTS: &[(&str, &str)] = &[
     ("amber", "Amber"),
     ("lime", "Lime"),
     ("uv", "UV"),
+    ("color_temperature", "Colour temperature"),
     ("cyan", "Cyan"),
     ("magenta", "Magenta"),
     ("yellow", "Yellow"),
@@ -37,7 +38,7 @@ pub const PARTS: &[(&str, &str)] = &[
 const GAP: f64 = 30.0;
 /// Lights per row before a new one starts.
 const ROW: usize = 12;
-const SIZE: f64 = 9.0;
+pub(crate) const SIZE: f64 = 9.0;
 pub const LAST_UNIVERSE: u16 = 32767;
 
 /// One channel of a hand-made light.
@@ -69,6 +70,10 @@ impl Part {
             "amber" => color("Amber"),
             "lime" => color("Lime"),
             "uv" => color("Ultraviolet"),
+            "color_temperature" => {
+                ranges[0].physical = Some((2700.0, 6500.0));
+                Function::ColorTemperature
+            }
             "cyan" => color("Cyan"),
             "magenta" => color("Magenta"),
             "yellow" => color("Yellow"),
@@ -202,6 +207,24 @@ pub fn generic() -> Vec<Profile> {
     ]
 }
 
+/// LEDs per row, and the size on the plan.
+pub(crate) fn drawing(profile: &Profile, m: &Mode, pixels: u16) -> (u16, (f64, f64)) {
+    // Lights with many beams show them all, in a line or in rows.
+    let beams = if profile.per_pixel { pixels } else {
+        m.channels.iter().flat_map(|c| &c.beams).max().map_or(1, |b| b.saturating_add(1))
+    };
+    let columns = if profile.per_pixel || beams < 2 { 0 } else { profile.columns };
+    let size = if columns > 0 {
+        let n = |v: u16| (v as f64 * 4.0).clamp(SIZE, 80.0);
+        (n(columns), n(beams.div_ceil(columns)))
+    } else if beams > if profile.per_pixel { 1 } else { 5 } {
+        ((beams as f64 * 1.5).clamp(20.0, 120.0), SIZE)
+    } else {
+        (SIZE, SIZE)
+    };
+    (columns, size)
+}
+
 /// Lights to add.
 pub struct NewLights {
     pub profile: Profile,
@@ -291,7 +314,7 @@ impl Show {
         name
     }
 
-    fn universe(&mut self, number: u16) {
+    pub(crate) fn universe(&mut self, number: u16) {
         if !self.universes.iter().any(|u| u.number == number) {
             self.universes.push(Universe { number, label: String::new(), refresh_hz: 40.0, priority: 100 });
             self.universes.sort_by_key(|u| u.number);
@@ -311,19 +334,7 @@ impl Show {
             return Err(p);
         }
         let first = if name.trim().is_empty() { self.light_name(&profile) } else { name.trim().to_string() };
-        // Lights with many beams show them all, in a line or in rows.
-        let beams = if profile.per_pixel { pixels } else {
-            m.channels.iter().flat_map(|c| &c.beams).max().map_or(1, |b| b.saturating_add(1))
-        };
-        let columns = if profile.per_pixel || beams < 2 { 0 } else { profile.columns };
-        let (wide, tall) = if columns > 0 {
-            let n = |v: u16| (v as f64 * 4.0).clamp(SIZE, 80.0);
-            (n(columns), n(beams.div_ceil(columns)))
-        } else if beams > if profile.per_pixel { 1 } else { 5 } {
-            ((beams as f64 * 1.5).clamp(20.0, 120.0), SIZE)
-        } else {
-            (SIZE, SIZE)
-        };
+        let (columns, (wide, tall)) = drawing(&profile, m, pixels);
         let gap = GAP.max(wide + 10.0);
         let below = GAP.max(tall + 10.0);
         let low = self.fixtures.iter().filter_map(|f| f.placement.as_ref()).map(|p| p.y).reduce(f64::min);

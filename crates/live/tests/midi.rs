@@ -245,3 +245,57 @@ fn over_real_ports() {
     live.stop();
     wait("the pad to go dark", 1.0, || got.lock().unwrap().last() == Some(&vec![0x90, 40, 0]));
 }
+
+#[test]
+fn a_knob_for_a_modifier() {
+    let (mut s, id) = show();
+    let of = {
+        let m = &mut s.cues.get_mut(&id[0]).unwrap().modifiers;
+        m.values.insert(Modifier::Speed, 1.0);
+        m.id
+    };
+    let knob = Control::Cc { channel: 1, cc: 20, value: None };
+    bind(&mut s, knob, Action::Modifier { of, modifier: Modifier::Speed });
+    let (live, _) = Live::start(Arc::new(s));
+    let m = Midi::new(live.clone());
+    let speed = || live.read(|e| e.modifier(&e.show().cues[&id[0]].modifiers, Modifier::Speed));
+    m.receive("Any", &[0xb0, 20, 127]);
+    assert_eq!(speed(), 2.0);
+    m.receive("Any", &[0xb0, 20, 0]);
+    assert_eq!(speed(), 0.0);
+    // The control goes with the slider.
+    live.edit("x", |s| s.set_modifiers(Modifiers { id: of, ..Default::default() })).unwrap();
+    assert!(live.show().midi.is_empty());
+    live.stop();
+}
+
+#[test]
+fn a_fader_to_crossfade() {
+    let (mut s, id) = show();
+    let fader = Control::Cc { channel: 1, cc: 21, value: None };
+    bind(&mut s, fader, Action::Crossfade);
+    let list = s.pages.iter().position(|p| p.cuelist.contains(&id[4])).unwrap();
+    s.add_to_cuelist(list, None, "Next", vec![]).unwrap();
+    let page = s.pages[list].name.clone();
+    let (live, _) = Live::start(Arc::new(s));
+    live.apply(Command::Page { page, fade: None }).unwrap();
+    live.apply(Command::Activate { cue: id[4].to_string(), fade: Some(0.0) }).unwrap();
+    let m = Midi::new(live.clone());
+    let to = |v: u8| m.receive("Any", &[0xb0, 21, v]);
+    let on = || live.read(|e| e.active_cues());
+    // The fader stands at the top while ours is at the bottom. It must not
+    // throw the lights over when it is touched.
+    for v in [70, 90, 120, 127] {
+        to(v);
+        assert_eq!(on(), [id[4]], "{v}");
+    }
+    assert_eq!(live.crossfader(), 1.0);
+    to(110);
+    assert_ne!(on(), [id[4]]);
+    assert!(live.read(|e| e.crossfading()).is_some_and(|x| x < 0.2));
+    for v in [60, 20, 0] {
+        to(v);
+    }
+    assert_eq!((live.crossfader(), live.read(|e| e.crossfading())), (0.0, None));
+    live.stop();
+}

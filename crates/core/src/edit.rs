@@ -65,7 +65,7 @@ impl Frame {
 
 impl Page {
     pub fn new(name: String) -> Page {
-        Page { name, cues: vec![], frames: vec![], buttons: vec![], fade: 0.0, cuelist: vec![], loops: false, priority: 5 }
+        Page { name, cues: vec![], frames: vec![], buttons: vec![], fade: 0.0, cuelist: vec![], loops: false, priority: 5, modifiers: Default::default() }
     }
 
     /// A spot that touches nothing, as far left as possible.
@@ -146,7 +146,7 @@ impl Show {
         let name = self.cue_name(name);
         self.cues.insert(id, Cue {
             id, name, presets, fade_in: fade, fade_out: fade, fade_in_curve: None, fade_out_curve: None, hold: None, priority,
-            group: None, flash: false, sticky: false, level: 1.0, skip: false,
+            group: None, flash: false, sticky: false, level: 1.0, skip: false, startup: false, modifiers: Default::default(),
         });
         id
     }
@@ -306,6 +306,7 @@ impl Show {
             (c.fade_in, c.fade_out, c.hold, c.flash, c.level) = (old.fade_in, old.fade_out, old.hold, old.flash, old.level);
             (c.fade_in_curve, c.fade_out_curve) = (old.fade_in_curve, old.fade_out_curve);
             c.priority[2] = old.priority[2];
+            c.modifiers = old.modifiers.copy();
         }
         Ok(new)
     }
@@ -332,7 +333,7 @@ impl Show {
             let [x, y] = p.free_place([129.0, 137.0]);
             [x - EDGE, y, 129.0, 137.0]
         });
-        let mut f = Frame { name, cues: cues.to_vec(), rect, priority: 5 };
+        let mut f = Frame { name, cues: cues.to_vec(), rect, priority: 5, modifiers: Default::default() };
         f.enclose(&p.buttons);
         p.frames.push(f);
         let at = p.frames.len() - 1;
@@ -395,8 +396,8 @@ impl Show {
             return Err(format!("there is a page \"{name}\" already"));
         }
         let old = std::mem::replace(&mut self.page_mut(page)?.name, name.into());
-        for b in &mut self.midi {
-            if let Action::Page { page } = &mut b.action {
+        for a in self.midi.iter_mut().map(|b| &mut b.action).chain(self.keys.iter_mut().map(|k| &mut k.action)) {
+            if let Action::Page { page } = a {
                 if *page == old {
                     *page = name.into();
                 }

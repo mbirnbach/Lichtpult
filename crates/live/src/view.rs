@@ -1,7 +1,7 @@
 //! JSON views of the show for the UI and for AI clients.
 
 use std::sync::Arc;
-use lichtwerk_core::{effect::Kind, motion::{Curve, FADES}, stage::Thing, *};
+use lichtwerk_core::{render::SHAKES, effect::Kind, modify::MODIFIERS, motion::{Curve, FADES}, stage::Thing, *};
 use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -24,23 +24,24 @@ pub fn states(show: &Show, f: &Fixture, want: Function) -> Vec<String> {
 
 /// The words for one wheel that puts something into the beam.
 pub struct Wheel {
-    /// What is in the beam, how fast it turns, to which angle it is turned.
-    pub keys: [&'static str; 3],
+    /// What is in the beam, how fast it turns, to which angle it is turned,
+    /// how fast it shakes, how fast the whole wheel turns.
+    pub keys: [&'static str; 5],
     pub label: &'static str,
     pub gobo: bool,
     pub n: u8,
 }
 
-const fn wheel(gobo: bool, n: u8, label: &'static str, keys: [&'static str; 3]) -> Wheel {
+const fn wheel(gobo: bool, n: u8, label: &'static str, keys: [&'static str; 5]) -> Wheel {
     Wheel { keys, label, gobo, n }
 }
 
 pub const WHEELS: [Wheel; 5] = [
-    wheel(true, 0, "Gobos", ["gobo", "gobo_spin", "gobo_angle"]),
-    wheel(true, 1, "Second gobo wheel", ["gobo2", "gobo2_spin", "gobo2_angle"]),
-    wheel(true, 2, "Third gobo wheel", ["gobo3", "gobo3_spin", "gobo3_angle"]),
-    wheel(false, 0, "Prism", ["prism", "prism_spin", "prism_angle"]),
-    wheel(false, 1, "Second prism", ["prism2", "prism2_spin", "prism2_angle"]),
+    wheel(true, 0, "Gobos", ["gobo", "gobo_spin", "gobo_angle", "gobo_shake", "gobo_wheel_spin"]),
+    wheel(true, 1, "Second gobo wheel", ["gobo2", "gobo2_spin", "gobo2_angle", "gobo2_shake", "gobo2_wheel_spin"]),
+    wheel(true, 2, "Third gobo wheel", ["gobo3", "gobo3_spin", "gobo3_angle", "gobo3_shake", "gobo3_wheel_spin"]),
+    wheel(false, 0, "Prism", ["prism", "prism_spin", "prism_angle", "prism_shake", "prism_wheel_spin"]),
+    wheel(false, 1, "Second prism", ["prism2", "prism2_spin", "prism2_angle", "prism2_shake", "prism2_wheel_spin"]),
 ];
 
 /// What a wheel does now. A light without a value there is open and still.
@@ -50,6 +51,10 @@ pub struct Turned {
     /// Turns per second, to the left below 0.
     pub spin: f64,
     pub angle: Option<f64>,
+    /// Shakes per second.
+    pub shake: f64,
+    /// Turns per second of the whole wheel, one gobo after the other.
+    pub wheel: f64,
 }
 
 impl Wheel {
@@ -76,7 +81,7 @@ impl Wheel {
         }
         let mut out = vec!["open".to_string()];
         for s in states(show, f, self.function()) {
-            if !out.contains(&s) {
+            if !out.contains(&s) && !s.starts_with("shake:") && !s.starts_with("cycle") {
                 out.push(s);
             }
         }
@@ -96,6 +101,14 @@ impl Wheel {
         has(show, f, |x| *x == want).then(|| physical(show, f, want).map_or((0.0, 360.0), |(a, b)| (a.min(b), a.max(b))))
     }
 
+    /// Most shakes per second.
+    fn shakes(&self, show: &Show, f: &Fixture) -> Option<f64> {
+        let (_, m) = show.mode(f).filter(|_| self.gobo)?;
+        m.channels.iter().filter(|c| c.function == self.function() || c.function == Function::GoboShake(self.n)).flat_map(|c| &c.ranges)
+            .filter(|r| r.state.as_deref().is_some_and(|s| s == "shaking" || s.starts_with("shake:")))
+            .map(|r| r.physical.map_or(SHAKES, |(a, b)| a.max(b))).filter(|m| *m > 0.0).reduce(f64::max)
+    }
+
     pub fn now(&self, p: &Props) -> Turned {
         let state = |k: Prop| match p.get(&k) { Some(Value::State(s)) => s.as_str(), _ => "" };
         let num = |k: Prop| p.get(&k).and_then(Value::num);
@@ -103,10 +116,37 @@ impl Wheel {
         let speed = num(self.prop("RotationSpeed")).unwrap_or(0.0);
         let what = state(self.slot());
         Turned {
-            what: if what.is_empty() { "open".into() } else { what.into() },
+            what: if what.is_empty() || what.starts_with("cycle") { "open".into() } else { what.into() },
             spin: match mode { "rotatingCW" => speed, "rotatingCCW" => -speed, _ => 0.0 },
             angle: num(self.prop("Angle")).filter(|_| mode == "indexed"),
+            shake: if state(self.prop("ShakeMode")) == "shaking" { num(self.prop("ShakeSpeed")).unwrap_or(1.0) } else { 0.0 },
+            wheel: turning(what, num(self.prop("CycleSpeed"))),
         }
+    }
+}
+
+/// Signed turns per second of a wheel in this state.
+fn turning(state: &str, speed: Option<f64>) -> f64 {
+    // Imports may only say that it turns.
+    let speed = speed.unwrap_or(0.5);
+    if state.ends_with("CCW") { -speed } else if state.ends_with("CW") { speed } else { 0.0 }
+}
+
+/// Fastest turns of a whole wheel to the left and right per second.
+fn wheel_spins(show: &Show, f: &Fixture, wheel: Function, word: &str) -> Option<(f64, f64)> {
+    let (_, m) = show.mode(f)?;
+    let ranges = &m.channels.iter().find(|c| c.function == wheel)?.ranges;
+    let top = |way: &str| ranges.iter().find(|r| r.state.as_deref().is_some_and(|s| s.strip_prefix(word) == Some(way)))
+        .map_or(0.0, |r| r.physical.map_or(1.0, |(a, b)| a.max(b)));
+    Some((-top("CCW"), top("CW"))).filter(|r| r.0 < r.1)
+}
+
+/// How fast the colour wheel turns now.
+pub fn color_spin(p: &Props) -> f64 {
+    let speed = p.get(&Prop::Other("rainbowSpeed1".into())).and_then(Value::num);
+    match p.get(&Prop::ColorWheel(0)) {
+        Some(Value::State(s)) if s.starts_with("rainbow") => turning(s, speed),
+        _ => 0.0,
     }
 }
 
@@ -127,6 +167,34 @@ pub fn wheel_name(state: &str) -> String {
     c
 }
 
+/// Extra light sources beside red, green and blue: key, value, name in a
+/// light type, and what people read.
+pub const EMITTERS: [(&str, Prop, &str, &str); 5] = [
+    ("warm_white", Prop::WarmWhite, "WarmWhite", "Warm white"),
+    ("cool_white", Prop::CoolWhite, "CoolWhite", "Cool white"),
+    ("amber", Prop::Amber, "Amber", "Amber"),
+    ("lime", Prop::Lime, "Lime", "Lime"),
+    ("uv", Prop::Ultraviolet, "Ultraviolet", "UV"),
+];
+
+/// Not one of [`EMITTERS`].
+fn colored(x: &Function) -> bool {
+    matches!(x, Function::Color(c) if !EMITTERS.iter().any(|e| e.2 == c))
+}
+
+fn mixes(show: &Show, f: &Fixture) -> bool {
+    has(show, f, |x| matches!(x, Function::Color(c) if matches!(c.as_str(), "Red" | "Cyan")))
+}
+
+/// Warmest and coldest white in Kelvin. Lights without a channel for it mix
+/// it from their colours.
+fn whites(show: &Show, f: &Fixture) -> Option<(f64, f64)> {
+    if has(show, f, |x| *x == Function::ColorTemperature) {
+        return Some(physical(show, f, Function::ColorTemperature).map_or((2700.0, 6500.0), |(a, b)| (a.min(b), a.max(b))));
+    }
+    mixes(show, f).then_some((2000.0, 10000.0))
+}
+
 /// What can be set on a fixture, in the words `set_fixtures` takes.
 pub fn controls(show: &Show, f: &Fixture) -> Json {
     let mut c = serde_json::Map::new();
@@ -136,10 +204,27 @@ pub fn controls(show: &Show, f: &Fixture) -> Json {
     if has(show, f, |x| matches!(x, Function::Dimmer | Function::Color(_))) {
         put("dimmer", level.clone());
     }
-    if has(show, f, |x| matches!(x, Function::Color(_))) {
+    if has(show, f, colored) {
         put("color", json!("any, as #rrggbb"));
     } else if has(show, f, |x| matches!(x, Function::ColorWheel(_))) {
-        put("color", json!({ "wheel": states(show, f, Function::ColorWheel(0)) }));
+        put("color", json!({ "wheel": states(show, f, Function::ColorWheel(0)).into_iter().filter(|s| !s.starts_with("rainbow")).collect::<Vec<_>>() }));
+    }
+    for (key, _, name, _) in EMITTERS {
+        if has(show, f, |x| matches!(x, Function::Color(c) if c == name)) {
+            put(key, level.clone());
+        }
+    }
+    if let Some((lo, hi)) = whites(show, f) {
+        put("color_temperature", json!({ "kelvin": [lo, hi] }));
+    }
+    if has(show, f, |x| *x == Function::GreenSaturation) {
+        put("green", json!("-1..1"));
+    }
+    if has(show, f, |x| *x == Function::XfadeToColor) {
+        put("white_to_color", level.clone());
+    }
+    if let Some((lo, hi)) = wheel_spins(show, f, Function::ColorWheel(0), "rainbow") {
+        put("color_spin", json!({ "turns_per_second": [lo, hi] }));
     }
     if let Some((p, _)) = show.mode(f) {
         if has(show, f, |x| *x == Function::Pan) {
@@ -175,6 +260,12 @@ pub fn controls(show: &Show, f: &Fixture) -> Json {
         }
         if let Some((lo, hi)) = w.angles(show, f) {
             put(w.keys[2], json!({ "degrees": [lo, hi] }));
+        }
+        if let Some(hi) = w.shakes(show, f) {
+            put(w.keys[3], json!({ "shakes_per_second": [0.0, hi] }));
+        }
+        if let Some((lo, hi)) = w.gobo.then(|| wheel_spins(show, f, w.function(), "cycle")).flatten() {
+            put(w.keys[4], json!({ "turns_per_second": [lo, hi] }));
         }
     }
     Json::Object(c)
@@ -222,10 +313,36 @@ pub fn parse_values(show: &Show, f: &Fixture, values: &BTreeMap<String, Json>) -
             "dimmer" => drop(out.insert(Prop::Dimmer, num(0.0, 1.0)?)),
             "color" => {
                 let c = v.as_str().and_then(rgb).ok_or("color must look like #ff8800")?;
-                if has(show, f, |x| matches!(x, Function::Color(_))) {
+                if has(show, f, colored) {
                     out.insert(Prop::Color, Value::Rgb(c));
                 } else {
                     out.insert(Prop::ColorWheel(0), Value::State(hex(c)));
+                }
+            }
+            "color_temperature" => {
+                let (lo, hi) = whites(show, f).unwrap_or_default();
+                let kelvin = num(lo, hi)?;
+                if has(show, f, |x| *x == Function::ColorTemperature) {
+                    out.insert(Prop::ColorTemperature, kelvin);
+                } else if values.contains_key("color") {
+                    return Err(format!("{} mixes its white from its colours, so give either color or color_temperature", f.name));
+                } else {
+                    out.insert(Prop::Color, Value::Rgb(lichtwerk_core::modify::white(kelvin.num().unwrap_or(5600.0))));
+                }
+            }
+            "green" => drop(out.insert(Prop::GreenSaturation, num(-1.0, 1.0)?)),
+            "white_to_color" => drop(out.insert(Prop::XfadeToColor, num(0.0, 1.0)?)),
+            "color_spin" => {
+                let (lo, hi) = wheel_spins(show, f, Function::ColorWheel(0), "rainbow").unwrap_or_default();
+                let turns = num(lo, hi)?.num().unwrap_or(0.0);
+                if turns != 0.0 {
+                    if values.contains_key("color") && allowed["color"]["wheel"].is_array() {
+                        return Err("color_spin runs through all colours, so leave color out".into());
+                    }
+                    out.insert(Prop::ColorWheel(0), Value::State(if turns > 0.0 { "rainbowCW" } else { "rainbowCCW" }.into()));
+                    out.insert(Prop::Other("rainbowSpeed1".into()), Value::Num(turns.abs()));
+                } else {
+                    out.entry(Prop::ColorWheel(0)).or_insert(Value::State("open".into()));
                 }
             }
             "pan" => drop(out.insert(Prop::Pan, num(-half(false), half(false))?)),
@@ -245,6 +362,10 @@ pub fn parse_values(show: &Show, f: &Fixture, values: &BTreeMap<String, Json>) -
                 out.insert(Prop::Shutter, Value::State(if on { "strobe" } else { "open" }.into()));
                 out.insert(Prop::StrobeSpeed, hz);
             }
+            k if EMITTERS.iter().any(|e| e.0 == k) => {
+                let prop = EMITTERS.iter().find(|e| e.0 == k).map(|e| e.1.clone());
+                out.extend(prop.zip(Some(num(0.0, 1.0)?)));
+            }
             _ => {
                 let w = WHEELS.iter().find(|w| w.keys.contains(&key.as_str())).ok_or_else(|| format!("unknown value \"{key}\""))?;
                 let mode = |s: &str| (w.prop("RotationMode"), Value::State(s.into()));
@@ -257,6 +378,22 @@ pub fn parse_values(show: &Show, f: &Fixture, values: &BTreeMap<String, Json>) -
                     let turns = num(lo, hi)?.num().unwrap_or(0.0);
                     out.extend([mode(if turns > 0.0 { "rotatingCW" } else if turns < 0.0 { "rotatingCCW" } else { "stopped" })]);
                     out.insert(w.prop("RotationSpeed"), Value::Num(turns.abs()));
+                } else if *key == w.keys[3] {
+                    let hz = num(0.0, w.shakes(show, f).unwrap_or(0.0))?;
+                    out.insert(w.prop("ShakeMode"), Value::State(if hz.num() > Some(0.0) { "shaking" } else { "stopped" }.into()));
+                    out.insert(w.prop("ShakeSpeed"), hz);
+                } else if *key == w.keys[4] {
+                    let (lo, hi) = wheel_spins(show, f, w.function(), "cycle").unwrap_or_default();
+                    let turns = num(lo, hi)?.num().unwrap_or(0.0);
+                    if turns != 0.0 {
+                        if values.contains_key(w.keys[0]) {
+                            return Err(format!("{key} runs through all gobos, so leave {} out", w.keys[0]));
+                        }
+                        out.insert(w.slot(), Value::State(if turns > 0.0 { "cycleCW" } else { "cycleCCW" }.into()));
+                        out.insert(w.prop("CycleSpeed"), Value::Num(turns.abs()));
+                    } else if !values.contains_key(w.keys[0]) {
+                        out.insert(w.slot(), Value::State("open".into()));
+                    }
                 } else {
                     if values.get(w.keys[1]).is_some_and(|v| v.as_f64() != Some(0.0)) {
                         return Err(format!("{key} holds still, so leave {} out", w.keys[1]));
@@ -316,11 +453,31 @@ fn live_values(e: &Engine, f: &Fixture) -> Json {
             v[k] = json!(round(n));
         }
     }
+    for (key, prop, name, _) in &EMITTERS {
+        if let Some(n) = p.get(prop).and_then(Value::num).filter(|n| *n > 0.0 && has(e.show(), f, |x| matches!(x, Function::Color(c) if c == name))) {
+            v[*key] = json!(round(n));
+        }
+    }
+    for (key, prop, func) in [
+        ("color_temperature", Prop::ColorTemperature, Function::ColorTemperature),
+        ("green", Prop::GreenSaturation, Function::GreenSaturation),
+        ("white_to_color", Prop::XfadeToColor, Function::XfadeToColor),
+    ] {
+        if let Some(n) = p.get(&prop).and_then(Value::num).filter(|_| has(e.show(), f, |x| *x == func)) {
+            v[key] = json!(round(n));
+        }
+    }
     if state(Prop::Shutter) == Some("strobe") {
         v["strobe_hz"] = json!(p.get(&Prop::StrobeSpeed).and_then(Value::num).unwrap_or(0.0));
     }
+    if color_spin(p) != 0.0 && has(e.show(), f, |x| *x == Function::ColorWheel(0)) {
+        v["color_spin"] = json!(round(color_spin(p)));
+    }
     for w in &WHEELS {
         let t = w.now(p);
+        if t.wheel != 0.0 && has(e.show(), f, |x| *x == w.function()) {
+            v[w.keys[4]] = json!(round(t.wheel));
+        }
         if t.what == "open" || !has(e.show(), f, |x| *x == w.function()) {
             continue;
         }
@@ -329,6 +486,9 @@ fn live_values(e: &Engine, f: &Fixture) -> Json {
             v[w.keys[1]] = json!(round(t.spin));
         } else if let Some(a) = t.angle {
             v[w.keys[2]] = json!(round(a));
+        }
+        if t.shake > 0.0 && w.shakes(e.show(), f).is_some() {
+            v[w.keys[3]] = json!(round(t.shake));
         }
     }
     if beams.len() > 1 {
@@ -507,6 +667,35 @@ pub fn cues(show: &Show) -> Json {
             "fade_in_curve": fade(&c.fade_in_curve),
             "fade_out_curve": fade(&c.fade_out_curve),
         })).collect::<Vec<_>>(),
+    })).collect()
+}
+
+/// A group of sliders on a page.
+pub struct Sliders<'a> {
+    /// "cue", "frame" or "cuelist".
+    pub kind: &'static str,
+    pub name: &'a str,
+    pub of: &'a Modifiers,
+}
+
+/// Everything on a page that has modifiers: its frames, its cuelist, its cues.
+pub fn sliders(show: &Show, page: usize) -> Vec<Sliders<'_>> {
+    let Some(p) = show.pages.get(page) else { return vec![] };
+    let frames = p.frames.iter().map(|f| Sliders { kind: "frame", name: &f.name, of: &f.modifiers });
+    let list = (!p.cuelist.is_empty()).then_some(Sliders { kind: "cuelist", name: "Cuelist", of: &p.modifiers });
+    let cues = p.cues.iter().chain(&p.cuelist).filter_map(|c| show.cues.get(c)).map(|c| Sliders { kind: "cue", name: &c.name, of: &c.modifiers });
+    frames.chain(list).chain(cues).collect()
+}
+
+/// Where the modifiers of a page stand: those with a slider and those moved.
+pub fn modifiers(e: &Engine, page: usize) -> Json {
+    sliders(e.show(), page).iter().flat_map(|s| MODIFIERS.iter().filter_map(|(m, key, _)| {
+        let v = e.modifier(s.of, *m);
+        (s.of.values.contains_key(m) || v != m.neutral()).then(|| {
+            let mut j = json!({ "modifier": key, "value": short(v) });
+            j[s.kind] = json!(s.name);
+            j
+        })
     })).collect()
 }
 

@@ -10,7 +10,7 @@ mod mvr;
 
 pub use mvr::stage;
 
-use lichtwerk_core::*;
+use lichtwerk_core::{render::SHAKES, *};
 use serde_json::{Map, Value as Json};
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -495,6 +495,17 @@ impl<'a> Reader<'a> {
             }
         }
         let strobes = caps.iter().any(|c| c.kind == "ShutterStrobe") || !about.shutter && caps.iter().any(|c| c.kind == "StrobeSpeed");
+        if let Some(c) = widest("ColorTemperature").filter(|c| c.len() > 1) {
+            let kelvin = |a: Amount| match a {
+                Amount::Share(s) if s < 0.0 => 2700.0,
+                Amount::Share(s) => 5600.0 + 2400.0 * s,
+                a => a.size(),
+            };
+            return match span(c.j, "colorTemperature") {
+                Some((a, b)) if kelvin(a) != kelvin(b) => vec![(Function::ColorTemperature, vec![range(c.from, c.to, None, Some((kelvin(a), kelvin(b))))])],
+                _ => vec![],
+            };
+        }
         if strobes {
             return shutter(&caps, default_of(f.j), about).map(|r| (Function::Shutter, r)).into_iter().collect();
         }
@@ -607,13 +618,25 @@ impl<'a> Reader<'a> {
         let n = number(wheels, if colors { 'c' } else { 'g' }, name);
         // The first range is where the wheel rests.
         open.extend(rest);
+        if !colors {
+            open.extend(caps.iter().filter(|c| c.kind == "WheelShake").filter_map(|c| {
+                let g = gobo(c.j["slotNumber"].as_i64()?)?;
+                Some(range(c.from, c.to, Some(format!("shake:{g}")), shakes(c)))
+            }));
+        }
+        let (_, mut spins) = turns(caps, "WheelRotation", 1.0);
+        spins.sort_by_key(|r| std::cmp::Reverse(r.to - r.from));
+        for r in &mut spins {
+            r.state = r.state.take().map(|s| s.replace("rotating", if colors { "rainbow" } else { "cycle" }));
+        }
+        open.extend(spins);
         Some((if colors { Function::ColorWheel(n) } else { Function::Gobo(n) }, open))
     }
 
     /// A channel that turns the gobo or the prism: to an angle, or on and on.
     fn turning(&self, f: &Slot, caps: &[Cap], about: &About, wheels: &mut BTreeMap<String, u8>) -> Vec<(Function, Vec<DmxRange>)> {
         let has = |kind: &str| caps.iter().any(|c| c.kind == kind);
-        let (kind, angle, rotation) = if has("WheelSlotRotation") {
+        let (kind, angle, rotation) = if has("WheelSlotRotation") || !has("PrismRotation") && caps.iter().any(|c| c.kind == "WheelShake" && c.j["slotNumber"].is_null()) {
             let gobos = |name: &str| self.j["wheels"][name]["slots"].as_array().is_some_and(|s| s.iter().any(|s| s["type"] == "Gobo"));
             let named = caps.iter().find_map(|c| c.j["wheel"].as_str().or(c.j["wheel"][0].as_str()));
             let name = named.unwrap_or(&f.name);
@@ -631,40 +654,31 @@ impl<'a> Reader<'a> {
             return vec![];
         };
         let mut out = vec![];
+        let shake = caps.iter().filter(|c| c.kind == "WheelShake" && c.j["slotNumber"].is_null()).max_by_key(|c| c.len())
+            .map(|c| range(c.from, c.to, Some("shaking".into()), shakes(c)));
+        if !has(kind) {
+            // Nothing else on this channel, so it says when to rest.
+            let Some(r) = shake else { return vec![] };
+            let v = default_of(f.j);
+            let rest = caps.iter().find(|c| c.kind == "NoFunction" || c.kind == "WheelSlot").map_or((v, v), |c| (c.from, c.to));
+            let Function::GoboRotation(n) = rotation else { return vec![] };
+            return vec![(Function::GoboShake(n), vec![range(rest.0, rest.1, Some("stopped".into()), None), r])];
+        }
         let degrees = |a: Amount| if let Amount::Degrees(d) = a { d } else { a.size() * 360.0 };
         let angles = caps.iter().filter(|c| c.kind == kind && c.len() > 1).filter_map(|c| {
             let (a, b) = span(c.j, "angle").map(|(a, b)| (degrees(a), degrees(b)))?;
             (a != b).then(|| range(c.from, c.to, None, Some((a, b))))
         }).max_by_key(|r| r.to - r.from);
-        // Turns per second. Files that only say "fast" get the usual scale.
-        let speed = |a: Amount| if let Amount::Share(s) = a { s * 2.0 } else { a.size() };
-        let mut stop = None;
-        let mut turns: Vec<DmxRange> = vec![];
-        for c in caps {
-            let Some((a, b)) = span(c.j, "speed").filter(|_| c.kind == kind).map(|(a, b)| (speed(a), speed(b))) else {
-                if c.kind == "NoFunction" {
-                    stop.get_or_insert((c.from, c.to));
-                }
-                continue;
-            };
-            let way = |v: f64| Some(if v > 0.0 { "rotatingCW" } else { "rotatingCCW" }.to_string());
-            if a == 0.0 && b == 0.0 {
-                stop = Some((c.from, c.to));
-            } else if a * b < 0.0 {
-                // From one way over a stop to the other.
-                let still = (c.from as f64 + c.len() as f64 * a / (a - b)).round() as u8;
-                stop = Some((still, still));
-                turns.push(range(c.from, still, way(a), Some((a.abs(), 0.0))));
-                turns.push(range(still, c.to, way(b), Some((0.0, b.abs()))));
-            } else {
-                turns.push(range(c.from, c.to, way(a + b), Some((a.abs(), b.abs()))));
-            }
-        }
+        let (mut stop, mut turns) = turns(caps, kind, 2.0);
         // The first range of a direction is the one in use.
         turns.sort_by_key(|r| std::cmp::Reverse(r.to - r.from));
         if stop.is_none() && angles.is_none() {
             let v = default_of(f.j);
             stop = Some((v, v));
+        }
+        // Before the turning, which would hold the channel still.
+        if let (Some(r), Function::GoboRotation(n)) = (shake, &rotation) {
+            out.push((Function::GoboShake(*n), vec![r]));
         }
         out.extend(angles.map(|r| (angle, vec![r])));
         if !turns.is_empty() {
@@ -674,6 +688,41 @@ impl<'a> Reader<'a> {
         }
         out
     }
+}
+
+/// Turns per second and where they stop. Files that only say "fast" get
+/// `usual` for it.
+fn turns(caps: &[Cap], kind: &str, usual: f64) -> (Option<(u8, u8)>, Vec<DmxRange>) {
+    let speed = |a: Amount| if let Amount::Share(s) = a { s * usual } else { a.size() };
+    let mut stop = None;
+    let mut turns: Vec<DmxRange> = vec![];
+    for c in caps {
+        let Some((a, b)) = span(c.j, "speed").filter(|_| c.kind == kind).map(|(a, b)| (speed(a), speed(b))) else {
+            if c.kind == "NoFunction" {
+                stop.get_or_insert((c.from, c.to));
+            }
+            continue;
+        };
+        let way = |v: f64| Some(if v > 0.0 { "rotatingCW" } else { "rotatingCCW" }.to_string());
+        if a == 0.0 && b == 0.0 {
+            stop = Some((c.from, c.to));
+        } else if a * b < 0.0 {
+            // From one way over a stop to the other.
+            let still = (c.from as f64 + c.len() as f64 * a / (a - b)).round() as u8;
+            stop = Some((still, still));
+            turns.push(range(c.from, still, way(a), Some((a.abs(), 0.0))));
+            turns.push(range(still, c.to, way(b), Some((0.0, b.abs()))));
+        } else {
+            turns.push(range(c.from, c.to, way(a + b), Some((a.abs(), b.abs()))));
+        }
+    }
+    (stop, turns)
+}
+
+/// Shakes per second over a range, if the file says so.
+fn shakes(c: &Cap) -> Option<(f64, f64)> {
+    let speed = |a: Amount| if let Amount::Share(s) = a { s.abs() * SHAKES } else { a.size().abs() };
+    span(c.j, "shakeSpeed").map(|(a, b)| (speed(a), speed(b)))
 }
 
 /// What the rest of a mode can do.

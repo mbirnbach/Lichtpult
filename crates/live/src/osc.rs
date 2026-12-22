@@ -1,7 +1,7 @@
 //! OSC over UDP, with the addresses Lightkey documents in its user guide, so
 //! existing QLab, TouchOSC and Ableton setups keep working.
 
-use crate::{Command, Live};
+use crate::{view, Command, Live};
 use lichtwerk_core::*;
 use rosc::{OscPacket, OscType};
 use std::{collections::BTreeSet, io, net::{SocketAddr, UdpSocket}, sync::Arc};
@@ -41,17 +41,14 @@ fn packet(live: &Live, p: OscPacket, depth: usize) {
 
 /// Runs one message. Returns how many cues, presets or pages it reached.
 pub fn handle(live: &Live, addr: &str, args: &[OscType]) -> Result<usize, String> {
-    let value = args.first().and_then(|a| match a {
-        OscType::Float(f) => Some(*f as f64),
-        OscType::Double(f) => Some(*f),
-        OscType::Int(i) => Some(*i as f64),
-        OscType::Long(i) => Some(*i as f64),
-        OscType::String(s) => s.parse().ok(),
-        _ => None,
-    });
     let commands = {
         let (show, active) = live.read(|e| (e.show_arc(), e.active_cues().into_iter().collect()));
-        plan(&show, live.page(), &active, addr, value)?
+        let here = Here { show: &show, page: live.page(), active: &active, args };
+        match addr.split('/').nth(1) {
+            Some("output" | "beat") => vec![global(live, addr, here.number())?],
+            Some("fixture") => fixtures(live, &here, addr)?,
+            _ => plan(&here, addr)?,
+        }
     };
     let n = commands.len();
     // One cue that refuses must not keep the others from running.
@@ -59,7 +56,197 @@ pub fn handle(live: &Live, addr: &str, args: &[OscType]) -> Result<usize, String
     if errors.is_empty() { Ok(n) } else { Err(errors.join("; ")) }
 }
 
-fn plan(show: &Show, page: usize, active: &BTreeSet<Uuid>, addr: &str, value: Option<f64>) -> Result<Vec<Command>, String> {
+fn number(a: &OscType) -> Option<f64> {
+    match a {
+        OscType::Float(f) => Some(*f as f64),
+        OscType::Double(f) => Some(*f),
+        OscType::Int(i) => Some(*i as f64),
+        OscType::Long(i) => Some(*i as f64),
+        OscType::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
+        OscType::String(s) => s.parse().ok(),
+        _ => None,
+    }
+}
+
+/// What a message meets.
+struct Here<'a> {
+    show: &'a Show,
+    page: usize,
+    active: &'a BTreeSet<Uuid>,
+    args: &'a [OscType],
+}
+
+impl Here<'_> {
+    fn number(&self) -> Option<f64> {
+        self.args.first().and_then(number)
+    }
+
+    fn word(&self) -> &str {
+        match self.args.first() {
+            Some(OscType::String(s)) => s.trim(),
+            _ => "",
+        }
+    }
+
+    /// A message for a modifier, if `key` names one.
+    fn modify(&self, of: &Modifiers, key: &str) -> Option<Result<Command, String>> {
+        let modifier = Modifier::named(key)?;
+        let beats = |s: &str| match (s.strip_prefix('/'), s.strip_prefix(['x', 'X'])) {
+            (Some(n), _) => n.trim().parse::<f64>().ok().filter(|n| *n > 0.0).map(|n| 1.0 / n),
+            (_, Some(n)) => n.trim().parse().ok(),
+            _ => None,
+        };
+        let value = match self.word() {
+            "neutral" => Some(modifier.neutral()),
+            "default" => None,
+            w => match self.number().or_else(|| beats(w)) {
+                Some(v) => Some(v),
+                None => return Some(Err(format!("{key} needs a value"))),
+            },
+        };
+        Some(Ok(Command::Modify { of: of.id, modifier, value }))
+    }
+}
+
+/// Output and beat.
+fn global(live: &Live, addr: &str, value: Option<f64>) -> Result<Command, String> {
+    let (frozen, bpm) = live.read(|e| (e.is_frozen(), e.bpm));
+    Ok(match addr {
+        "/output/enterBlind" => Command::Blind { on: true, keep: true },
+        "/output/exitBlind" => Command::Blind { on: false, keep: true },
+        "/output/cancelBlind" => Command::Blind { on: false, keep: false },
+        "/output/toggleBlind" => Command::Blind { on: !live.is_blind(), keep: true },
+        "/output/freeze" => Command::Freeze { on: true },
+        "/output/unfreeze" => Command::Freeze { on: false },
+        "/output/toggleFreeze" => Command::Freeze { on: !frozen },
+        "/output/master" => Command::Master { level: value.ok_or("master needs a value")? },
+        "/beat/tap" => Command::Tap,
+        "/beat/sync" => Command::Sync { downbeat: false },
+        "/beat/syncDownbeat" => Command::Sync { downbeat: true },
+        "/beat/halve" => Command::Tempo { bpm: bpm / 2.0 },
+        "/beat/double" => Command::Tempo { bpm: bpm * 2.0 },
+        "/beat/tempo" => Command::Tempo { bpm: value.ok_or("tempo needs a value")? },
+        _ => return Err("address not supported".into()),
+    })
+}
+
+/// Values set by hand.
+fn fixtures(live: &Live, here: &Here, addr: &str) -> Result<Vec<Command>, String> {
+    let parts: Vec<&str> = addr.split('/').skip(2).collect();
+    let [name, "overrides", ref what @ ..] = parts[..] else { return Err("address not supported".into()) };
+    let selected = live.selected();
+    let hits: Vec<&Fixture> = here.show.fixtures.iter()
+        .filter(|f| if name == "selected" { selected.contains(&f.id) } else { matches(name, &f.name) }).collect();
+    if hits.is_empty() {
+        return Err(if name == "selected" { "no lights are selected" } else { "no light has that name" }.into());
+    }
+    let ids: Vec<Uuid> = hits.iter().map(|f| f.id).collect();
+    match *what {
+        ["clear"] => Ok(vec![Command::ClearFixtures { fixtures: ids.iter().map(Uuid::to_string).collect() }]),
+        [key, "clear"] => Ok(vec![Command::ClearProps { fixtures: ids, props: cleared(key).ok_or("no such property")? }]),
+        // Wheels and colours differ from light to light.
+        [key] => hits.iter().map(|f| {
+            let now = live.read(|e| e.resolved().get(&f.id).and_then(|b| b.first()).cloned()).unwrap_or_default();
+            Ok(Command::SetProps { fixtures: vec![f.id], props: property(here, f, &now, key)? })
+        }).collect(),
+        _ => Err("address not supported".into()),
+    }
+}
+
+/// Lightkey's name for a property, where ours is another.
+fn renamed(key: &str) -> &str {
+    match key {
+        "panAngle" => "pan",
+        "tiltAngle" => "tilt",
+        "zoomAngle" => "zoom",
+        "irisSize" => "iris",
+        "frostAmount" => "frost",
+        "fogAmount" => "fog",
+        "shutterState" => "shutter",
+        k => k,
+    }
+}
+
+fn property(here: &Here, f: &Fixture, now: &Props, key: &str) -> Result<Props, String> {
+    let amount = || here.number().filter(|n| n.is_finite()).ok_or_else(|| format!("{key} needs a number"));
+    let level = || amount().map(|n| Value::Num(n.clamp(0.0, 1.0)));
+    let one = |p: Prop, v: Value| Ok(Props::from([(p, v)]));
+    let stem = key.trim_end_matches(|c: char| c.is_ascii_digit());
+    let wheel = key[stem.len()..].parse::<u8>().ok().and_then(|n| n.checked_sub(1));
+    // Places on a wheel count from 1.
+    let place = |func: Function| -> Result<Value, String> {
+        let n = amount()?;
+        let states: Vec<String> = view::states(here.show, f, func).into_iter()
+            .filter(|s| !["shake:", "cycle", "rainbow"].iter().any(|p| s.starts_with(p))).collect();
+        let s = (n >= 1.0).then(|| states.get(n as usize - 1)).flatten();
+        s.map(|s| Value::State(s.clone())).ok_or_else(|| format!("{} has {} places there", f.name, states.len()))
+    };
+    match (key, stem, wheel) {
+        ("on", ..) => {
+            let on = here.word().eq_ignore_ascii_case("on") || here.number().is_some_and(|n| n > 0.0);
+            one(Prop::Dimmer, Value::Num(if on { 1.0 } else { 0.0 }))
+        }
+        ("color", ..) => {
+            let parts: Vec<f64> = here.args.iter().filter_map(|a| if let OscType::String(_) = a { None } else { number(a) }).collect();
+            let c = match parts[..] {
+                [r, g, b] => [r, g, b].map(|v| v.clamp(0.0, 1.0)),
+                _ => view::rgb(&format!("#{}", here.word().trim_start_matches('#'))).ok_or("color needs three numbers or a text such as 4b0082")?,
+            };
+            one(Prop::Color, Value::Rgb(c))
+        }
+        ("hue" | "saturation" | "brightness", ..) => {
+            let old = match now.get(&Prop::Color) { Some(Value::Rgb(c)) => *c, _ => [1.0; 3] };
+            let mut c = lichtwerk_core::modify::hsb(old);
+            c[["hue", "saturation", "brightness"].iter().position(|k| *k == key).unwrap_or(0)] = amount()?.clamp(0.0, 1.0);
+            one(Prop::Color, Value::Rgb(lichtwerk_core::pattern::ColorModel::Hsb.rgb(c)))
+        }
+        (_, "color", Some(n)) => one(Prop::ColorWheel(n), place(Function::ColorWheel(n))?),
+        (_, "gobo", Some(n)) => one(Prop::Gobo(n), place(Function::Gobo(n))?),
+        ("dimmer" | "warmWhite" | "coolWhite" | "amber" | "lime" | "ultraviolet" | "xfadeToColor" | "focus" | "irisSize" | "frostAmount" | "fogAmount" | "vectorSpeed", ..) => {
+            one(Prop::from(renamed(key).to_string()), level()?)
+        }
+        ("colorTemperature", ..) => {
+            let v = [("color_temperature".to_string(), serde_json::json!(amount()?))].into();
+            view::parse_values(here.show, f, &v)
+        }
+        ("greenSaturation", ..) => one(Prop::GreenSaturation, Value::Num(amount()?.clamp(-1.0, 1.0))),
+        ("panAngle" | "tiltAngle" | "zoomAngle" | "strobeSpeed" | "shutterPulseSpeed" | "infinitePanSpeed" | "infiniteTiltSpeed", ..)
+        | (_, "rainbowSpeed" | "goboRotationSpeed" | "goboAngle" | "goboShakeSpeed" | "goboCycleSpeed" | "prismRotationSpeed" | "prismAngle", Some(_)) => {
+            one(Prop::from(renamed(key).to_string()), Value::Num(amount()?))
+        }
+        ("shutterState" | "speedMode" | "infinitePanMode" | "infiniteTiltMode", ..) | (_, "goboRotationMode" | "goboShakeMode" | "prismRotationMode", Some(_)) => {
+            let w = here.word();
+            if w.is_empty() { Err(format!("{key} needs a word")) } else { one(Prop::from(renamed(key).to_string()), Value::State(w.into())) }
+        }
+        (_, "prismType", Some(_)) => {
+            let n = ["none", "", "twoFacet", "threeFacet", "fourFacet", "fiveFacet", "sixFacet", "", "eightFacet"].iter().position(|w| *w == here.word()).filter(|_| !here.word().is_empty());
+            let n = n.ok_or("this prism is not supported yet")?;
+            one(Prop::Other(key.into()), Value::State(if n == 0 { "open".into() } else { format!("prism{n}") }))
+        }
+        _ => Err(format!("no property \"{key}\"")),
+    }
+}
+
+/// Everything that belongs to a property.
+fn cleared(key: &str) -> Option<Vec<Prop>> {
+    let stem = key.trim_end_matches(|c: char| c.is_ascii_digit());
+    let n = &key[stem.len()..];
+    let all = |names: &[&str]| Some(names.iter().map(|s| Prop::from(format!("{s}{n}"))).collect());
+    match (stem, key) {
+        ("colorWheel", _) => all(&["colorWheel", "rainbowSpeed"]),
+        ("gobo" | "goboWheel", _) if !n.is_empty() => all(&["gobo", "goboRotationMode", "goboRotationSpeed", "goboAngle", "goboShakeMode", "goboShakeSpeed", "goboCycleSpeed"]),
+        ("prism" | "prismWheel", _) if !n.is_empty() => all(&["prismType", "prismRotationMode", "prismRotationSpeed", "prismAngle"]),
+        (_, "color") => all(&["color", "warmWhite", "coolWhite", "amber", "lime", "ultraviolet", "colorTemperature", "greenSaturation", "xfadeToColor"]),
+        (_, "position" | "panTilt") => all(&["pan", "tilt", "infinitePanMode", "infinitePanSpeed", "infiniteTiltMode", "infiniteTiltSpeed"]),
+        (_, "shutter" | "shutterStrobe") => all(&["shutter", "strobeSpeed", "shutterPulseSpeed"]),
+        (_, "speed" | "movementSpeed" | "panTiltSpeed") => all(&["speedMode", "vectorSpeed"]),
+        (_, "dimmer" | "focus" | "zoom" | "iris" | "frost" | "fog") => all(&[stem]),
+        _ => None,
+    }
+}
+
+fn plan(here: &Here, addr: &str) -> Result<Vec<Command>, String> {
+    let (show, page, active, value) = (here.show, here.page, here.active, here.number());
     let unknown = || "address not supported".to_string();
     let parts: Vec<&str> = addr.strip_prefix('/').ok_or_else(unknown)?.split('/').collect();
     let nothing = |v: Vec<Command>| if v.is_empty() { Err("nothing has that name".to_string()) } else { Ok(v) };
@@ -82,16 +269,22 @@ fn plan(show: &Show, page: usize, active: &BTreeSet<Uuid>, addr: &str, value: Op
             for (i, p) in pages {
                 let framed = |n: &str| p.frames.iter().filter(|f| matches(n, &f.name)).flat_map(|f| f.cues.clone()).collect::<Vec<_>>();
                 match *rest {
+                    ["cuelist", key] if Modifier::named(key).is_some() => out.extend(here.modify(&p.modifiers, key).transpose()?),
+                    ["frame", frame, key] if Modifier::named(key).is_some() => {
+                        for f in p.frames.iter().filter(|f| matches(frame, &f.name)) {
+                            out.extend(here.modify(&f.modifiers, key).transpose()?);
+                        }
+                    }
                     ["select"] => out.push(Command::Page { page: p.name.clone(), fade: value }),
                     ["cuelist", action] => out.extend(cuelist(show, i, i == page, active, action, value)?),
                     ["frame", frame, action @ ("nextCue" | "previousCue")] => {
                         let cues = framed(frame);
                         out.extend(neighbour(&cues, active, action == "previousCue").map(|cue| Command::Activate { cue: cue.to_string(), fade: value }));
                     }
-                    ["frame", frame, "cue", cue, action] => cue_commands(show, &framed(frame), active, cue, action, value, &mut out)?,
+                    ["frame", frame, "cue", cue, action] => cue_commands(here, &framed(frame), cue, action, &mut out)?,
                     ["cue", cue, action] => {
                         let all: Vec<Uuid> = p.cues.iter().chain(&p.cuelist).copied().collect();
-                        cue_commands(show, &all, active, cue, action, value, &mut out)?;
+                        cue_commands(here, &all, cue, action, &mut out)?;
                     }
                     _ => return Err(unknown()),
                 }
@@ -103,11 +296,16 @@ fn plan(show: &Show, page: usize, active: &BTreeSet<Uuid>, addr: &str, value: Op
 }
 
 fn cue_commands(
-    show: &Show, among: &[Uuid], active: &BTreeSet<Uuid>, name: &str, action: &str, value: Option<f64>, out: &mut Vec<Command>,
+    here: &Here, among: &[Uuid], name: &str, action: &str, out: &mut Vec<Command>,
 ) -> Result<(), String> {
+    let (show, active, value) = (here.show, here.active, here.number());
     for id in among {
         let hit = if name == "active" { active.contains(id) } else { show.cues.get(id).is_some_and(|c| matches(name, &c.name)) };
         if !hit {
+            continue;
+        }
+        if let Some(c) = show.cues.get(id).and_then(|c| here.modify(&c.modifiers, action)) {
+            out.push(c?);
             continue;
         }
         let (cue, fade) = (id.to_string(), value);
@@ -137,6 +335,7 @@ fn cuelist(show: &Show, page: usize, shown: bool, active: &BTreeSet<Uuid>, actio
             "pause" => Command::PauseCuelist { on: Some(true) },
             "resume" => Command::PauseCuelist { on: Some(false) },
             "togglePaused" => Command::PauseCuelist { on: None },
+            "xfade" => Command::Crossfade { level: fade.ok_or("xfade needs a value")?, back: false, pick_up: false },
             _ => return Err(format!("\"{action}\" is not supported yet")),
         }]);
     }

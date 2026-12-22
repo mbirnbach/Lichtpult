@@ -37,6 +37,9 @@ blinders. 13 cues of the demo project were compared.
 - Scales when the profile gives none: strobe 0-20 Hz, pulse 1-10 Hz, gobo and prism
   rotation 0-2 rev/s, endless pan 0-1 rev/s, gobo and prism angle 0-360°. Random strobe
   takes 0-1.
+- Not measured yet: gobo shake and turning wheels. A gobo channel lists each gobo again with
+  `shaking` true; `mode` 3 turns the whole wheel. Without a speed in the profile we take
+  0-10 shakes and 0-1 turns per second. How a preset stores `goboShakeMode` is a guess.
 - A preset lists a property in `definedFeatures` but leaves the value out when it is zero,
   closed, open or centred.
 - Presets of one cue that set the same dimmer are averaged. An open shutter in one of them
@@ -169,3 +172,21 @@ Lightkey bends the first and last curved segment was not measured; we let them g
 
 Fade curves of sequences (no sample yet), key and DMX bindings, MIDI faders and wheels, JPEG 2000 images on the stage and the
 colours of its shapes.
+
+## Modifiers
+
+Cues, frames and cuelists have `metaModifiers`, a dictionary from key to value. Seen so far:
+`speed`, `beatMultiplier` (24ths, so 24 is neutral), `fadeTime`, `intensity`, `hue`. The other
+names are assumed to be those of the OSC addresses. `metaModifierDefaults` was always empty, so
+units of start values other than these are a guess. `activeSpeedModifiers` lists what the speed
+acts on, for example `sequenceSpeed` and `effectSpeed`.
+
+Presets store `colorTemperature` in Kelvin, `greenSaturation` and `xfadeToColor` (1 is the full
+colour). No project at hand has a light with such a channel; `LXColorTemperatureCapability` and
+the like are assumed names.
+
+## Cues at the start
+
+`activateAtStartup` and `activateAtShutdown` on `LXCue` are flags. `keyBindingsCategory` has the
+same shape as the MIDI bindings; the projects at hand have none in it, so how a key is stored
+is unknown.

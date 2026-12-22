@@ -2,7 +2,7 @@
 //! defaults, then active cues from low to high priority (newest wins a tie),
 //! then manual overrides.
 
-use crate::{model::*, motion::{spline, Curve, Path, PathKind}, pattern::{curve_color, gradient, scramble, Clock}, render::render_fixture};
+use crate::{model::*, modify::{Modifier, Modifiers, Together}, motion::{spline, Curve, Path, PathKind}, pattern::{curve_color, gradient, scramble, Clock, Pattern}, render::render_fixture};
 use std::{borrow::Cow, collections::{BTreeMap, HashMap}, sync::Arc};
 use uuid::Uuid;
 
@@ -15,17 +15,22 @@ struct Fade {
     start: f64,
     secs: f64,
     curve: Option<Curve>,
+    /// How far a slider has taken it, 0..1. Time does nothing then.
+    by_hand: Option<f64>,
 }
 
 impl Fade {
     fn level(&self, now: f64) -> f64 {
+        if let Some(x) = self.by_hand {
+            return self.from + (self.to - self.from) * x;
+        }
         if self.secs <= 0.0 || now >= self.start + self.secs {
             return self.to;
         }
         self.from + (self.to - self.from) * eased(&self.curve, ((now - self.start) / self.secs).clamp(0.0, 1.0))
     }
     fn done(&self, now: f64) -> bool {
-        now >= self.start + self.secs
+        self.by_hand.is_none() && now >= self.start + self.secs
     }
 }
 
@@ -47,6 +52,25 @@ struct Layer {
     /// newcomer also defines are held at the given level underneath it, so
     /// the crossfade does not dip through the defaults.
     replaced_by: Option<(u64, f64)>,
+    /// How many seconds its sequences and effects are ahead of the clock.
+    ahead: Ahead,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Ahead {
+    sequences: f64,
+    effects: f64,
+    /// When it was last brought up to date.
+    at: f64,
+}
+
+/// The clock a cue runs by.
+#[derive(Clone, Copy)]
+struct Run<'a> {
+    started: f64,
+    now: f64,
+    ahead: Ahead,
+    with: &'a Together,
 }
 
 impl Layer {
@@ -55,6 +79,7 @@ impl Layer {
     }
 }
 
+#[derive(Clone)]
 pub struct Engine {
     show: Arc<Show>,
     layers: Vec<Layer>,
@@ -71,6 +96,10 @@ pub struct Engine {
     /// Last pan/tilt per beam. Heads stay put when a cue ends instead of
     /// swinging back, which would be visible and wears the fixture.
     held: HashMap<(Uuid, u16), Props>,
+    /// Modifiers moved away from where they start, by [`Modifiers::id`].
+    modified: HashMap<(Uuid, Modifier), f64>,
+    /// Cues a slider is fading between: from, to.
+    crossing: Option<(Uuid, Uuid)>,
 }
 
 impl Engine {
@@ -87,6 +116,8 @@ impl Engine {
             frozen: None,
             resolved: BTreeMap::new(),
             held: HashMap::new(),
+            modified: HashMap::new(),
+            crossing: None,
         }
     }
 
@@ -126,6 +157,11 @@ impl Engine {
         let bars = ((self.beat(now) - beat) / bar).round();
         self.grid = (now, beat + bars * bar);
         self.bpm = bpm.clamp(1.0, 999.0);
+    }
+
+    /// Takes tempo and beat from another engine.
+    pub fn keep_time(&mut self, of: &Engine) {
+        (self.bpm, self.grid) = (of.bpm, of.grid);
     }
 
     pub fn is_frozen(&self) -> bool {
@@ -168,9 +204,10 @@ impl Engine {
             priority: [i32::MAX; 3],
             order: self.next_order,
             started: now,
-            fade: Fade { from, to: 1.0, start: now, secs: fade.max(0.0), curve: None },
+            fade: Fade { from, to: 1.0, start: now, secs: fade.max(0.0), curve: None, by_hand: None },
             level: 1.0,
             replaced_by: None,
+            ahead: Ahead { at: now, ..Ahead::default() },
         });
         self.next_order += 1;
         true
@@ -189,31 +226,33 @@ impl Engine {
     /// if it has none, or one that repeats forever.
     pub fn sequences_end(&self, id: Uuid) -> Option<f64> {
         let l = self.layers.iter().find(|l| !l.preset && l.cue == id && !l.leaving())?;
+        let with = self.together(id);
         let ends: Option<Vec<f64>> = self.show.cues.get(&id)?.presets.iter()
             .filter_map(|p| match &self.show.presets.get(p)?.body {
                 PresetBody::Sequence(s) if !s.steps.is_empty() => Some(s),
                 _ => None,
             })
             .map(|s| {
-                let once: f64 = (0..s.steps.len()).map(|i| self.step_secs(s, i).0).sum();
+                let once: f64 = (0..s.steps.len()).map(|i| self.step_secs(s, i, &with).0).sum();
                 // On the way back the outer steps are not repeated.
                 let back: f64 = if s.autoreverse && !s.random && s.steps.len() > 1 {
-                    (1..s.steps.len() - 1).map(|i| self.step_secs(s, i).0).sum()
+                    (1..s.steps.len() - 1).map(|i| self.step_secs(s, i, &with).0).sum()
                 } else {
                     0.0
                 };
-                (s.repeat > 0).then_some((once + back) * s.repeat as f64)
+                let ahead = if s.beat_multiplier.is_some() { 0.0 } else { l.ahead.sequences };
+                (s.repeat > 0).then_some((once + back) * s.repeat as f64 - ahead)
             })
             .collect();
         ends?.into_iter().reduce(f64::max).map(|secs| l.started + secs)
     }
 
     /// Seconds a step takes, and how many of them fade into the next.
-    fn step_secs(&self, s: &Sequence, i: usize) -> (f64, f64) {
+    fn step_secs(&self, s: &Sequence, i: usize, with: &Together) -> (f64, f64) {
         let st = &s.steps[i];
         let fade = st.fade.unwrap_or(s.fade).max(0.0);
         match s.beat_multiplier {
-            Some(m) => ((st.beats * m * 60.0 / self.bpm.max(1.0)).max(0.001), fade),
+            Some(m) => ((st.beats * with.beats(m) * 60.0 / self.bpm.max(1.0)).max(0.001), fade),
             None => {
                 let hold = st.hold.unwrap_or(s.hold).max(0.0);
                 ((hold + fade) * s.time_scale, fade * s.time_scale)
@@ -230,7 +269,7 @@ impl Engine {
     fn fade_out(&mut self, id: Uuid, preset: bool, now: f64, secs: f64) {
         let curve = if preset { None } else { self.show.cues.get(&id).and_then(|c| c.fade_out_curve.clone()) };
         for l in self.layers.iter_mut().filter(|l| l.preset == preset && l.cue == id && !l.leaving()) {
-            l.fade = Fade { from: l.fade.level(now), to: 0.0, start: now, secs: secs.max(0.0), curve: curve.clone() };
+            l.fade = Fade { from: l.fade.level(now), to: 0.0, start: now, secs: secs.max(0.0), curve: curve.clone(), by_hand: None };
         }
     }
 
@@ -245,7 +284,7 @@ impl Engine {
     pub fn activate_with(&mut self, id: Uuid, now: f64, fade: Option<f64>, curve: Option<Curve>) -> bool {
         let show = self.show.clone();
         let Some(cue) = show.cues.get(&id) else { return false };
-        let secs = fade.unwrap_or(cue.fade_in).max(0.0);
+        let secs = fade.unwrap_or_else(|| cue.fade_in * self.fade_scale(id)).max(0.0);
         let order = self.next_order;
         self.next_order += 1;
 
@@ -264,7 +303,7 @@ impl Engine {
                 let level = l.fade.level(now);
                 let held = l.replaced_by.map_or(level, |(_, held)| held);
                 l.replaced_by = Some((order, held));
-                l.fade = Fade { from: level, to: 0.0, start: now, secs, curve: curve.clone() };
+                l.fade = Fade { from: level, to: 0.0, start: now, secs, curve: curve.clone(), by_hand: None };
                 // Never let the outgoing cue sit on top of its successor.
                 l.priority = l.priority.min(cue.priority);
             }
@@ -275,11 +314,77 @@ impl Engine {
             priority: cue.priority,
             order,
             started: now,
-            fade: Fade { from, to: 1.0, start: now, secs, curve },
+            fade: Fade { from, to: 1.0, start: now, secs, curve, by_hand: None },
             level: cue.level,
             replaced_by: None,
+            ahead: Ahead { at: now, ..Ahead::default() },
         });
         true
+    }
+
+    fn cue_layer(&mut self, id: Uuid) -> Option<&mut Layer> {
+        self.layers.iter_mut().find(|l| !l.preset && l.cue == id)
+    }
+
+    /// How far the crossfade by hand is, 0..1. `None` if there is none, or
+    /// something else has taken over one of its cues.
+    pub fn crossfading(&self) -> Option<f64> {
+        let (_, to) = self.crossing?;
+        self.layers.iter().find(|l| !l.preset && l.cue == to && !l.leaving())?.fade.by_hand
+    }
+
+    /// Begins to replace a cue by another of its group. From here on only
+    /// `crossfade_to` moves the fade.
+    pub fn crossfade(&mut self, from: Uuid, to: Uuid, now: f64) -> bool {
+        self.settle(now);
+        if from == to || !self.active_cues().contains(&from) || !self.activate_with(to, now, Some(0.0), None) {
+            return false;
+        }
+        let Some(order) = self.cue_layer(to).map(|l| l.order) else { return false };
+        for l in self.layers.iter_mut().filter(|l| l.order == order || l.replaced_by.is_some_and(|r| r.0 == order)) {
+            l.fade.by_hand = Some(0.0);
+        }
+        self.crossing = Some((from, to));
+        true
+    }
+
+    /// Moves the crossfade. At 1 it is over; at 0 the old cue is back as if
+    /// nothing had happened.
+    pub fn crossfade_to(&mut self, x: f64, now: f64) {
+        let Some((from, to)) = self.crossing.filter(|_| self.crossfading().is_some()) else { return };
+        if x <= 0.0 {
+            self.layers.retain(|l| l.preset || l.cue != to);
+            let priority = self.show.cues.get(&from).map(|c| c.priority);
+            if let Some(l) = self.cue_layer(from) {
+                // It may have been on its way in.
+                let secs = if l.fade.from < 1.0 { 0.5 } else { 0.0 };
+                l.fade = Fade { from: l.fade.from, to: 1.0, start: now, secs, curve: None, by_hand: None };
+                l.replaced_by = None;
+                l.priority = priority.unwrap_or(l.priority);
+            }
+        }
+        let over = !(x > 0.0 && x < 1.0);
+        for l in self.layers.iter_mut().filter(|l| l.fade.by_hand.is_some()) {
+            if over {
+                l.fade = Fade { from: l.fade.to, to: l.fade.to, start: now, secs: 0.0, curve: None, by_hand: None };
+            } else {
+                l.fade.by_hand = Some(x);
+            }
+        }
+        if over {
+            self.crossing = None;
+        }
+    }
+
+    /// Another action took over a cue in the middle of a crossfade by hand.
+    /// What the slider still held goes along with it.
+    fn settle(&mut self, now: f64) {
+        let Some((_, to)) = self.crossing.filter(|_| self.crossfading().is_none()) else { return };
+        let secs = self.cue_layer(to).map_or(0.0, |l| (l.fade.start + l.fade.secs - now).max(0.0));
+        for l in self.layers.iter_mut().filter(|l| l.fade.by_hand.is_some()) {
+            l.fade = Fade { from: l.fade.level(now), to: l.fade.to, start: now, secs, curve: None, by_hand: None };
+        }
+        self.crossing = None;
     }
 
     /// Fades a cue out. Cues that must stay on until replaced are left alone.
@@ -287,10 +392,44 @@ impl Engine {
         if self.show.cues.get(&id).is_some_and(|c| c.sticky) {
             return;
         }
-        let Some(secs) = self.show.cues.get(&id).map(|c| fade.unwrap_or(c.fade_out).max(0.0)) else {
+        let Some(secs) = self.show.cues.get(&id).map(|c| fade.unwrap_or_else(|| c.fade_out * self.fade_scale(id)).max(0.0)) else {
             return;
         };
         self.fade_out(id, false, now, secs);
+    }
+
+    /// All modifiers of a cue as they are now.
+    fn together(&self, cue: Uuid) -> Together {
+        let mut out = Together::default();
+        for of in self.show.modifiers_of(cue) {
+            for (m, ..) in crate::modify::MODIFIERS {
+                out.add(m, self.modifier(of, m), &of.speeds);
+            }
+        }
+        out
+    }
+
+    /// How a cue's own fade times are stretched.
+    pub fn fade_scale(&self, cue: Uuid) -> f64 {
+        self.together(cue).get(Modifier::FadeTime)
+    }
+
+    /// Where a modifier stands.
+    pub fn modifier(&self, of: &Modifiers, m: Modifier) -> f64 {
+        self.modified.get(&(of.id, m)).or_else(|| of.values.get(&m)).copied().unwrap_or(m.neutral())
+    }
+
+    /// Every modifier moved away from where it starts.
+    pub fn moved(&self) -> impl Iterator<Item = (Uuid, Modifier, f64)> + '_ {
+        self.modified.iter().map(|((of, m), v)| (*of, *m, *v))
+    }
+
+    /// Moves a modifier; `None` puts it back where it starts.
+    pub fn set_modifier(&mut self, of: Uuid, m: Modifier, v: Option<f64>) {
+        match v {
+            Some(v) => drop(self.modified.insert((of, m), m.limit(v))),
+            None => drop(self.modified.remove(&(of, m))),
+        }
     }
 
     /// Fader position of a cue that is on.
@@ -311,6 +450,7 @@ impl Engine {
 
     /// Renders one frame. Every universe with a fixture is present.
     pub fn tick(&mut self, now: f64) -> DmxFrame {
+        self.settle(now);
         self.layers.retain(|l| !(l.leaving() && l.fade.done(now)));
         if let Some(f) = &self.frozen {
             return f.clone();
@@ -318,7 +458,15 @@ impl Engine {
 
         let show = self.show.clone();
         self.layers.sort_by_key(|l| (l.priority, l.order));
-        let looks: Vec<Look> = self.layers.iter().map(|l| self.cue_look(l, now)).collect();
+        let with: Vec<Together> = self.layers.iter().map(|l| if l.preset { Together::default() } else { self.together(l.cue) }).collect();
+        for (l, with) in self.layers.iter_mut().zip(&with) {
+            // Time already gone by keeps the speed it had.
+            let gone = (now - l.ahead.at).max(0.0);
+            l.ahead.sequences += gone * (with.speed("sequenceSpeed") - 1.0);
+            l.ahead.effects += gone * (with.speed("effectSpeed") - 1.0);
+            l.ahead.at = now;
+        }
+        let looks: Vec<Look> = self.layers.iter().zip(&with).map(|(l, with)| self.cue_look(l, now, with)).collect();
         let successor: Vec<Option<usize>> = self.layers.iter()
             .map(|l| l.replaced_by.and_then(|(o, _)| self.layers.iter().position(|n| n.order == o)))
             .collect();
@@ -379,7 +527,8 @@ impl Engine {
         frame
     }
 
-    fn cue_look(&self, layer: &Layer, now: f64) -> Look {
+    fn cue_look(&self, layer: &Layer, now: f64, with: &Together) -> Look {
+        let run = Run { started: layer.started, now, ahead: layer.ahead, with };
         let mut out = Look::new();
         let presets = match self.show.cues.get(&layer.cue) {
             _ if layer.preset => std::slice::from_ref(&layer.cue),
@@ -390,19 +539,20 @@ impl Engine {
         for id in presets {
             let Some(preset) = self.show.presets.get(id) else { continue };
             let look = match &preset.body {
-                PresetBody::Look { look, effects } => self.animated(look, effects, layer.started, now),
-                PresetBody::Sequence(s) => Cow::Owned(self.sequence_look(s, layer.started, now)),
+                PresetBody::Look { look, effects } => self.animated(look, effects, run),
+                PresetBody::Sequence(s) => Cow::Owned(self.sequence_look(s, run)),
             };
             overlay(&mut out, &look);
             looks.push(look);
         }
         mix_presets(&mut out, &looks);
+        with.apply(&mut out);
         out
     }
 
-    fn step_look(&self, step: &Step, started: f64, now: f64) -> Option<Cow<'_, Look>> {
+    fn step_look(&self, step: &Step, run: Run) -> Option<Cow<'_, Look>> {
         match &self.show.presets.get(&step.preset)?.body {
-            PresetBody::Look { look, effects } => Some(self.animated(look, effects, started, now)),
+            PresetBody::Look { look, effects } => Some(self.animated(look, effects, run)),
             PresetBody::Sequence(_) => None,
         }
     }
@@ -410,12 +560,18 @@ impl Engine {
     /// A look with its effects at this moment. An effect replaces the look's
     /// own value. Several effects on one property add up; colours are laid
     /// over each other like light on a screen.
-    fn animated<'a>(&self, look: &'a Look, effects: &[Effect], started: f64, now: f64) -> Cow<'a, Look> {
+    fn animated<'a>(&self, look: &'a Look, effects: &[Effect], run: Run) -> Cow<'a, Look> {
+        let Run { started, now, .. } = run;
+        let quick = now + run.ahead.effects;
+        let offset = run.with.get(Modifier::TimeOffset);
         let mut found: BTreeMap<(Uuid, Prop), Mixed> = BTreeMap::new();
         for e in effects {
             let (round, grid) = match e.length {
-                EffectLength::Seconds(s) => ((now - started) / s.max(0.001), None),
-                EffectLength::Beats(b) => (self.beat(now) / b.max(0.001), Some(self.beat(started) / b.max(0.001))),
+                EffectLength::Seconds(s) => ((quick - started) / s.max(0.001), None),
+                EffectLength::Beats(b) => {
+                    let b = run.with.beats(b);
+                    (self.beat(now) / b.max(0.001), Some(self.beat(started) / b.max(0.001)))
+                }
             };
             let mut places: Vec<f64> = e.fixtures.iter().map(|f| f.index).collect();
             if e.shuffle {
@@ -425,9 +581,15 @@ impl Engine {
                 order.into_iter().enumerate().for_each(|(at, i)| places[i] = at as f64);
             }
             let count = places.iter().fold(0.0, |n: f64, i| n.max(i + 1.0));
-            let sample = match &e.shape {
+            let mut shape = Cow::Borrowed(&e.shape);
+            if let (EffectShape::Pattern { pattern: Pattern::Chase { .. }, .. }, true) = (&e.shape, offset != 0.0) {
+                if let EffectShape::Pattern { pattern: Pattern::Chase { shift, .. }, .. } = shape.to_mut() {
+                    *shift += offset;
+                }
+            }
+            let sample = match &*shape {
                 EffectShape::Pattern { values, pattern, phase, .. } => {
-                    Some(pattern.sampler(values, count, *phase, Clock { round, grid, secs: now - started }))
+                    Some(pattern.sampler(values, count, *phase, Clock { round, grid, secs: quick - started }))
                 }
                 _ => None,
             };
@@ -444,17 +606,17 @@ impl Engine {
                 let sign = |mirror: bool| if mirror && f.mirrored { -1.0 } else { 1.0 };
                 match &e.shape {
                     EffectShape::Level { prop, curve, shift } => {
-                        add(prop.clone(), Value::Num(curve.at(round - index * shift)));
+                        add(prop.clone(), Value::Num(curve.at(round - index * (shift + offset))));
                     }
                     EffectShape::Position { pan, tilt, mirror_pan, mirror_tilt } => {
                         let Some(fx) = self.show.fixtures.iter().find(|x| x.id == f.id) else { continue };
                         let Some((profile, _)) = self.show.mode(fx) else { continue };
-                        let at = |c: &(crate::motion::Curve, f64)| c.0.at(round - index * c.1) - 0.5;
+                        let at = |c: &(crate::motion::Curve, f64)| c.0.at(round - index * (c.1 + offset)) - 0.5;
                         add(Prop::Pan, Value::Num(sign(*mirror_pan) * at(pan) * profile.pan_range));
                         add(Prop::Tilt, Value::Num(sign(*mirror_tilt) * at(tilt) * profile.tilt_range));
                     }
                     EffectShape::Path { path, shift, pan_offset, tilt_offset, mirror_pan, mirror_tilt } => {
-                        let Some((pan, tilt)) = path.at(round - index * shift) else { continue };
+                        let Some((pan, tilt)) = path.at(round - index * (shift + offset)) else { continue };
                         add(Prop::Pan, Value::Num(sign(*mirror_pan) * (pan + index * pan_offset)));
                         add(Prop::Tilt, Value::Num(sign(*mirror_tilt) * (tilt + index * tilt_offset)));
                     }
@@ -463,7 +625,10 @@ impl Engine {
                             add(prop.clone(), sample(index));
                         }
                     }
-                    EffectShape::ColorCurve { model, curves } => add(Prop::Color, curve_color(*model, curves, round, index)),
+                    EffectShape::ColorCurve { model, curves } => {
+                        // Their own offsets are taken off in there.
+                        add(Prop::Color, curve_color(*model, curves, round - index * offset, index));
+                    }
                     EffectShape::Gradient { prop, stops } => {
                         if let Some(v) = gradient(stops, index) {
                             add(prop.clone(), v);
@@ -499,13 +664,14 @@ impl Engine {
         Cow::Owned(out)
     }
 
-    fn sequence_look(&self, s: &Sequence, started: f64, now: f64) -> Look {
+    fn sequence_look(&self, s: &Sequence, run: Run) -> Look {
+        let Run { started, now, .. } = run;
         let n = s.steps.len();
         if n == 0 {
             return Look::new();
         }
         let beat = 60.0 / self.bpm.max(1.0);
-        let timing = |i: usize| self.step_secs(s, i);
+        let timing = |i: usize| self.step_secs(s, i, run.with);
         let pass_len = if s.autoreverse && n > 1 { 2 * n - 2 } else { n };
         let index = |k: u64| -> usize {
             if s.random {
@@ -519,11 +685,12 @@ impl Engine {
         // Beat sequences align to the shared grid, so equal ones run together.
         let (mut t, finite) = match s.beat_multiplier {
             Some(_) if s.repeat == 0 => (self.beat(now) * beat, false),
-            _ => (now - started, s.repeat > 0),
+            Some(_) => (now - started, true),
+            None => (now + run.ahead.sequences - started, s.repeat > 0),
         };
         let total: f64 = (0..pass_len as u64).map(|k| timing(index(k)).0).sum();
         if total <= 0.0 {
-            return self.step_look(&s.steps[index(0)], started, now).map(Cow::into_owned).unwrap_or_default();
+            return self.step_look(&s.steps[index(0)], run).map(Cow::into_owned).unwrap_or_default();
         }
         let mut k = 0u64;
         if !s.random {
@@ -531,7 +698,7 @@ impl Engine {
             if finite && passes >= s.repeat as f64 {
                 let last = index(pass_len as u64 - 1);
                 return if s.freeze_at_end {
-                    self.step_look(&s.steps[last], started, now).map(Cow::into_owned).unwrap_or_default()
+                    self.step_look(&s.steps[last], run).map(Cow::into_owned).unwrap_or_default()
                 } else {
                     Look::new()
                 };
@@ -558,11 +725,11 @@ impl Engine {
         }
 
         let (len, _) = timing(index(k));
-        let mut out = self.step_blend(s, &index, &timing, k, t, finite, (started, now));
+        let mut out = self.step_blend(s, &index, &timing, k, t, finite, run);
         if s.smooth_moves && !s.random && n > 1 {
             let pass = k / pass_len as u64;
             let looks: Vec<_> = (0..pass_len as u64)
-                .map(|i| self.step_look(&s.steps[index(i)], started, now))
+                .map(|i| self.step_look(&s.steps[index(i)], run))
                 .collect();
             if s.even_speed && !finite {
                 let before: f64 = (0..k % pass_len as u64).map(|i| timing(index(i)).0).sum();
@@ -592,11 +759,11 @@ impl Engine {
         k: u64,
         t: f64,
         finite: bool,
-        (started, now): (f64, f64),
+        run: Run,
     ) -> Look {
         let n = s.steps.len();
         let pass_len = if s.autoreverse && n > 1 { 2 * n - 2 } else { n };
-        let look = |k: u64| self.step_look(&s.steps[index(k)], started, now);
+        let look = |k: u64| self.step_look(&s.steps[index(k)], run);
         let cur = look(k);
         let (len, fade) = timing(index(k));
         // On the clock a step fades into its successor at its end. On the beat

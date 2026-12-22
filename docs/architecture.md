@@ -55,6 +55,9 @@ thread, so a slow window does not disturb the output.
   Trusses and stage parts become our own things, as large as the box around their 3D model. A head
   points at pan 0 where a positive tilt in the GDTF file takes its beam; this follows from the
   specification and has not been checked against a real rig.
+- **A new type keeps the look.** Changing a light's type carries over plain values, so presets go on
+  working. Mixed colours turn into the closest one of a colour wheel and back, single LEDs keep their
+  part of the light, and values the new type can't use stay in the show for changing back.
 - **A maker's file beats the download.** GDTF types have ids of version 8, those of the library
   version 5. The same light from the download does not replace a GDTF one.
 - **Ableton Link follows, it does not lead.** While others take part, tempo commands are refused, so
@@ -97,8 +100,20 @@ thread, so a slow window does not disturb the output.
 - **Precedence follows Lightkey.** Manual values, then palette presets by activation, then
   cues. Cues of a page that is not shown give no light and return with their page.
 - **OSC takes Lightkey's documented addresses** on its default port 21600, so existing
-  QLab, TouchOSC and Ableton setups work. Not yet: cue modifiers such as `speed`,
-  `pause`, `xfade`, `skip`, and OSC over TCP.
+  QLab, TouchOSC and Ableton setups work. Not yet:
+  `skip` and OSC over TCP.
+- **Modifiers act on the finished look of a cue**, after its effects and sequences. Speed
+  moves a clock of the cue's own ahead or back, so a change never jumps. Live values belong
+  to the engine and are not edits; only which sliders exist and where they start is saved.
+- **A crossfade by hand is an ordinary crossfade whose progress comes from the slider** instead
+  of the clock. Any other action on one of the two cues takes over from where it stands.
+  Hardware faders must first come to an end of their travel, so the lights never jump.
+- **What was on is written down once a second** if it changed, per show file, in `last.json`
+  beside the light library. It is offered when the show is opened again and never comes back
+  unasked, unless the user chose "Always". It is not part of the show.
+- **Blind mode copies the engine.** The copy goes on feeding the outputs, the original takes
+  all changes and feeds the preview. Dropping the changes puts the copy back. Blackout,
+  freeze and tempo reach both. Edits to the show itself reach the lights at the end.
 - **Cuelist timing follows the guide.** The hold time starts when the fade-in is over, and a
   cue's fade time is for leaving it. `follow_cuelist` runs before each frame on the engine's
   thread, for the page on show only.

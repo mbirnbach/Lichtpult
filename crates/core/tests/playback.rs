@@ -84,7 +84,7 @@ fn add(s: &mut Show, n: u128, body: PresetBody, priority: i32, group: Option<u32
         flash: false,
         sticky: false,
         level: 1.0,
-        skip: false,
+        skip: false, startup: false, modifiers: Default::default(),
     });
     id
 }
@@ -388,4 +388,140 @@ fn fades_follow_their_curve() {
     assert_eq!(at(&mut e, 12.1), 0.0);
     e.activate_preset(q, 20.0, 0.0);
     assert!((at(&mut e, 20.6) - 0.5).abs() < 0.01);
+}
+
+fn set(s: &mut Show, cue: Uuid, m: Modifier, v: f64) -> Uuid {
+    let of = &mut s.cues.get_mut(&cue).unwrap().modifiers;
+    of.values.insert(m, v);
+    of.id
+}
+
+#[test]
+fn modifiers_change_what_a_cue_gives() {
+    let mut s = show();
+    let a = add(&mut s, 10, look(&[dim(0.5), (Prop::Pan, Value::Num(-90.0)), (Prop::Color, Value::Rgb([1.0, 0.0, 0.0]))]), 5, None, 2.0);
+    let of = set(&mut s, a, Modifier::Dimmer, 1.0);
+    let mut p = lichtwerk_core::Page::new("P".into());
+    p.cues.push(a);
+    p.frames.push(Frame { name: "F".into(), cues: vec![a], rect: [0.0; 4], priority: 5, modifiers: Modifiers::default() });
+    let frame = p.frames[0].modifiers.id;
+    s.pages.push(p);
+    let mut e = Engine::new(Arc::new(s));
+    // Half the fade time, then the look itself.
+    e.set_modifier(of, Modifier::FadeTime, Some(0.5));
+    e.activate(a, 0.0, None);
+    assert_eq!(dmx(&mut e, 0.5)[0], 63);
+    let now = |e: &mut Engine, p: Prop| {
+        e.tick(2.0);
+        e.resolved()[&FIX][0][&p].clone()
+    };
+    e.set_modifier(of, Modifier::Dimmer, Some(1.5));
+    assert_eq!(now(&mut e, Prop::Dimmer), Value::Num(0.75));
+    // Frame and cue together; never brighter than full.
+    e.set_modifier(frame, Modifier::Dimmer, Some(0.5));
+    assert_eq!(now(&mut e, Prop::Dimmer), Value::Num(0.375));
+    e.set_modifier(frame, Modifier::Dimmer, Some(2.0));
+    assert_eq!(now(&mut e, Prop::Dimmer), Value::Num(1.0));
+    e.set_modifier(of, Modifier::PanAngle, Some(50.0));
+    e.set_modifier(frame, Modifier::PanAngle, Some(-20.0));
+    assert_eq!(now(&mut e, Prop::Pan), Value::Num(-60.0));
+    e.set_modifier(frame, Modifier::Hue, Some(120.0));
+    let Value::Rgb(c) = now(&mut e, Prop::Color) else { panic!() };
+    assert!(c[1] > 0.999 && c[0] < 0.001, "{c:?}");
+    // Back to where it starts.
+    for m in [Modifier::Dimmer, Modifier::PanAngle] {
+        e.set_modifier(of, m, None);
+        e.set_modifier(frame, m, None);
+    }
+    assert_eq!(now(&mut e, Prop::Dimmer), Value::Num(0.5));
+    assert_eq!(now(&mut e, Prop::Pan), Value::Num(-90.0));
+}
+
+#[test]
+fn speed_changes_without_a_jump() {
+    let mut s = show();
+    for (n, v) in [(1, 0.0), (2, 1.0)] {
+        add(&mut s, n, look(&[dim(v)]), 5, None, 0.0);
+    }
+    let step = |n: u128| Step { preset: Uuid::from_u128(n), hold: None, fade: None, beats: 1.0 };
+    // Ten seconds up, in a straight line.
+    let body = PresetBody::Sequence(Sequence {
+        steps: vec![step(1), step(2)], hold: 0.0, fade: 10.0, time_scale: 1.0, beat_multiplier: None, repeat: 1, freeze_at_end: true,
+        reversed: false, autoreverse: false, random: false, smooth_moves: false, even_speed: false, fade_curve: None,
+    });
+    let q = add(&mut s, 3, body, 5, None, 0.0);
+    let of = set(&mut s, q, Modifier::Speed, 1.0);
+    let mut e = Engine::new(Arc::new(s));
+    e.activate(q, 0.0, None);
+    let level = |e: &mut Engine, now: f64| {
+        e.tick(now);
+        e.resolved()[&FIX][0][&Prop::Dimmer].num().unwrap()
+    };
+    let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} {b}");
+    near(level(&mut e, 2.0), 0.2);
+    assert_eq!(e.sequences_end(q), Some(20.0));
+    e.set_modifier(of, Modifier::Speed, Some(2.0));
+    near(level(&mut e, 2.0), 0.2);
+    near(level(&mut e, 3.0), 0.4);
+    // Nothing moves at 0, and it goes on from there.
+    e.set_modifier(of, Modifier::Speed, Some(0.0));
+    near(level(&mut e, 100.0), 0.4);
+    e.set_modifier(of, Modifier::Speed, None);
+    near(level(&mut e, 101.0), 0.5);
+    near(e.sequences_end(q).unwrap(), 116.0);
+}
+
+#[test]
+fn speed_acts_only_on_what_it_should() {
+    let mut s = show();
+    let a = add(&mut s, 10, look(&[(Prop::StrobeSpeed, Value::Num(4.0)), (Prop::Other("goboRotationSpeed1".into()), Value::Num(1.0))]), 5, None, 0.0);
+    set(&mut s, a, Modifier::Speed, 2.0);
+    s.cues.get_mut(&a).unwrap().modifiers.speeds = Some(["goboRotationSpeed".to_string()].into());
+    let saved = serde_json::to_string(&s).unwrap();
+    let back: Show = serde_json::from_str(&saved).unwrap();
+    assert_eq!(back.cues[&a].modifiers, s.cues[&a].modifiers);
+    let mut e = Engine::new(Arc::new(back));
+    e.activate(a, 0.0, None);
+    e.tick(0.0);
+    let p = &e.resolved()[&FIX][0];
+    assert_eq!(p[&Prop::StrobeSpeed], Value::Num(4.0));
+    assert_eq!(p[&Prop::Other("goboRotationSpeed1".into())], Value::Num(2.0));
+}
+
+#[test]
+fn crossfade_with_a_slider() {
+    let mut s = show();
+    let a = add(&mut s, 10, look(&[dim(1.0)]), 5, Some(1), 4.0);
+    let b = add(&mut s, 11, look(&[dim(0.2)]), 5, Some(1), 4.0);
+    let c = add(&mut s, 12, look(&[dim(0.6)]), 5, Some(1), 4.0);
+    let mut e = Engine::new(Arc::new(s));
+    e.activate(a, 0.0, Some(0.0));
+    assert!(e.crossfade(a, b, 1.0));
+    e.crossfade_to(0.5, 1.0);
+    // Time does nothing, however long the hand waits.
+    for t in [1.0, 5.0, 500.0] {
+        assert_eq!(dmx(&mut e, t)[0], 153, "{t}");
+    }
+    // All the way back: as if nothing had happened.
+    e.crossfade_to(0.0, 501.0);
+    assert_eq!((dmx(&mut e, 501.0)[0], e.active_cues(), e.crossfading()), (255, vec![a], None));
+    // Through to the end.
+    assert!(e.crossfade(a, b, 502.0));
+    e.crossfade_to(0.9, 502.0);
+    e.crossfade_to(1.0, 502.1);
+    assert_eq!((dmx(&mut e, 502.1)[0], e.active_cues(), e.crossfading()), (51, vec![b], None));
+    // Another cue takes over half way, and goes on from there in its own time.
+    assert!(e.crossfade(b, a, 510.0));
+    e.crossfade_to(0.5, 510.0);
+    let before = dmx(&mut e, 510.0)[0];
+    e.activate(c, 510.0, Some(2.0));
+    assert_eq!((dmx(&mut e, 510.0)[0], e.crossfading()), (before, None));
+    assert_eq!((dmx(&mut e, 512.1)[0], e.active_cues()), (153, vec![c]));
+    // Switched off half way: nothing stays behind.
+    assert!(e.crossfade(c, a, 520.0));
+    e.crossfade_to(0.5, 520.0);
+    e.deactivate(a, 520.0, Some(1.0));
+    dmx(&mut e, 520.0);
+    assert_eq!(dmx(&mut e, 521.5)[0], 0);
+    assert!(!e.crossfade(a, a, 522.0) && !e.crossfade(a, b, 522.0), "nothing to fade from");
 }

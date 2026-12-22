@@ -81,12 +81,29 @@ pub fn binding(show: &Show, action: Action, with: Learned) -> Result<Binding, St
     let action = match (action, with.fader) {
         (Action::Cue { cue, .. }, true) => Action::CueLevel { cue },
         (a, true) if !a.is_level() => return Err("that is a fader or knob; use a button for this".into()),
-        (Action::Master, false) => return Err("that is a button; use a fader or knob for the master".into()),
-        (Action::CueLevel { cue }, false) => Action::Cue { cue, how: How::Toggle },
-        (Action::Cue { cue, .. }, false) if show.cues.get(&cue).is_some_and(|c| c.flash) => Action::Cue { cue, how: How::Hold },
-        (a, _) => a,
+        (Action::Master | Action::Modifier { .. } | Action::Crossfade, false) => return Err("that is a button; use a fader or knob for this".into()),
+        (a, false) => for_button(show, a),
+        (a, true) => a,
     };
     Ok(Binding { input: Some(with.input), control: with.control, steps: false, feedback: true, action })
+}
+
+/// What a button or key does for something that can also have a fader.
+fn for_button(show: &Show, action: Action) -> Action {
+    match action {
+        Action::CueLevel { cue } => Action::Cue { cue, how: How::Toggle },
+        Action::Cue { cue, .. } if show.cues.get(&cue).is_some_and(|c| c.flash) => Action::Cue { cue, how: How::Hold },
+        a => a,
+    }
+}
+
+/// Fits a key to what it should control.
+pub fn shortcut(show: &Show, action: Action, key: String) -> Result<Shortcut, String> {
+    let action = for_button(show, action);
+    if action.is_level() {
+        return Err("a key cannot move a slider; use a fader or knob for this".into());
+    }
+    Ok(Shortcut { key, action })
 }
 
 impl Midi {
@@ -226,8 +243,20 @@ impl Midi {
     fn set(&self, a: &Action, level: f64) -> Result<String, String> {
         self.live.apply(match a {
             Action::CueLevel { cue } => Command::CueLevel { cue: cue.to_string(), level },
+            Action::Modifier { of, modifier } => Command::Modify { of: *of, modifier: *modifier, value: Some(modifier.at(level)) },
+            Action::Crossfade => Command::Crossfade { level, back: false, pick_up: true },
             _ => Command::Master { level },
         })
+    }
+
+    /// Does what a key is for. Cues on a page that is not shown are left alone.
+    pub fn key(&self, a: &Action, down: bool) -> Result<String, String> {
+        let show = self.live.show();
+        match a.cue().and_then(|c| elsewhere(&show, c, self.live.page())) {
+            _ if !down => self.let_go(a),
+            Some(_) => Ok(String::new()),
+            None => self.press(&show, a),
+        }
     }
 
     fn press(&self, show: &Show, a: &Action) -> Result<String, String> {
@@ -255,8 +284,9 @@ impl Midi {
             Action::CuesOff => run(Command::DeactivateAll { fade: None }),
             Action::Blackout => run(Command::Blackout { on: !self.live.read(|e| e.blackout) }),
             Action::Freeze => run(Command::Freeze { on: !self.live.read(|e| e.is_frozen()) }),
+            Action::Blind => run(Command::Blind { on: !self.live.is_blind(), keep: true }),
             Action::Tap => run(Command::Tap),
-            Action::CueLevel { .. } | Action::Master => Ok(String::new()),
+            Action::CueLevel { .. } | Action::Modifier { .. } | Action::Master | Action::Crossfade => Ok(String::new()),
         }
     }
 
@@ -273,6 +303,12 @@ impl Midi {
     /// Where the thing a binding controls stands, 0..1.
     fn now(&self, b: &Binding, page: usize) -> f64 {
         let on = |v: bool| if v { 1.0 } else { 0.0 };
+        if b.action == Action::Crossfade {
+            return self.live.crossfader();
+        }
+        if b.action == Action::Blind {
+            return on(self.live.is_blind());
+        }
         self.live.read(|e| match &b.action {
             Action::Cue { cue, .. } => on(e.active_cues().contains(cue)),
             Action::Preset { preset, .. } => on(e.active_presets().contains(preset)),
@@ -284,6 +320,10 @@ impl Midi {
             Action::Blackout => on(e.blackout),
             Action::Freeze => on(e.is_frozen()),
             Action::Master => e.master,
+            Action::Modifier { of, modifier } => {
+                let v = e.show().all_modifiers().find(|m| m.id == *of).map(|m| e.modifier(m, *modifier));
+                modifier.place(v.unwrap_or(modifier.neutral()))
+            }
             Action::CueLevel { cue } => e.cue_level(*cue).unwrap_or(0.0),
             _ => 0.0,
         })

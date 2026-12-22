@@ -237,3 +237,65 @@ fn bent_gdtf_files_do_not_crash() {
     let ring = include_str!("files/panel.xml").replace(r#"<Beam Name="LED B"/>"#, r#"<GeometryReference Name="Again" Geometry="Pixel"/>"#);
     let _ = read(&gdtf(&ring));
 }
+
+#[test]
+fn gobos_shake_and_wheels_spin() {
+    let p = import(include_bytes!("files/shaker.json"), None).unwrap();
+    let other = |s: &str| Prop::Other(s.into());
+    let n = Value::Num;
+    let set = |v: &[(Prop, Value)]| dmx(&p, 0, v)[1..5].to_vec();
+    assert_eq!(set(&[]), [4, 4, 4, 4]);
+    // The wheel of colours, from fast to slow one way and back.
+    let spin = |way: &str, v: f64| set(&[(Prop::ColorWheel(0), state(way)), (other("rainbowSpeed1"), n(v))])[0];
+    assert_eq!((spin("rainbowCW", 1.0), spin("rainbowCCW", 1.0)), (100, 255));
+    assert!(spin("rainbowCW", 0.1) > 180);
+
+    let shake = |g: &str, hz: f64| set(&[(Prop::Gobo(0), state(g)), (other("goboShakeMode1"), state("shaking")), (other("goboShakeSpeed1"), n(hz))])[1];
+    assert_eq!((shake("2 Star", 5.0), shake("2 Star", 2.5), shake("3 Dots", 10.0)), (50, 40, 80));
+    assert_eq!(shake("open", 5.0), 4, "nothing to shake");
+    assert_eq!(set(&[(Prop::Gobo(0), state("2 Star")), (other("goboShakeMode1"), state("stopped"))])[1], 14);
+    assert_eq!(set(&[(Prop::Gobo(0), state("cycleCW")), (other("goboCycleSpeed1"), n(1.0))])[1], 255);
+    assert_eq!(set(&[(Prop::Gobo(0), state("cycleCW"))])[1], 227, "no speed: the middle");
+
+    // Shaking and turning share a channel here.
+    let two = |more: &[(Prop, Value)]| set(&[&[(Prop::Gobo(1), state("2 Cone"))], more].concat())[2..].to_vec();
+    assert_eq!(two(&[]), [14, 4]);
+    assert_eq!(two(&[(other("goboShakeMode2"), state("shaking")), (other("goboShakeSpeed2"), n(10.0))]), [14, 210]);
+    assert_eq!(two(&[(other("goboRotationMode2"), state("rotatingCW")), (other("goboRotationSpeed2"), n(2.0))]), [14, 109]);
+}
+
+#[test]
+fn gdtf_wheels_spin_and_shake() {
+    let xml = include_str!("files/beam.xml").replacen(r#"<ChannelFunction Name="Gobo1WheelSpin f200_1""#,
+        r#"<ChannelFunction Name="Shake" Attribute="Gobo1SelectShake" DMXFrom="100/1" PhysicalFrom="1" PhysicalTo="4" Wheel="Gobos"><ChannelSet Name="Dots" DMXFrom="100/1" WheelSlotIndex="2"/><ChannelSet Name="Cone" DMXFrom="150/1" WheelSlotIndex="3"/></ChannelFunction><ChannelFunction Name="Gobo1WheelSpin f200_1""#, 1);
+    let p = &read(&gdtf(&xml)).unwrap().types[0];
+    let other = |s: &str| Prop::Other(s.into());
+    let gobo = |v: &[(Prop, Value)]| dmx(p, 0, v)[8];
+    assert_eq!(gobo(&[]), 4);
+    let shake = |g: &str| gobo(&[(Prop::Gobo(0), state(g)), (other("goboShakeMode1"), state("shaking")), (other("goboShakeSpeed1"), Value::Num(4.0))]);
+    assert_eq!((shake("2 Dots"), shake("3 Cone")), (149, 199));
+    let spin = |way: &str| gobo(&[(Prop::Gobo(0), state(way)), (other("goboCycleSpeed1"), Value::Num(1.0))]);
+    assert_eq!((spin("cycleCCW"), spin("cycleCW")), (200, 255));
+}
+
+#[test]
+fn color_temperature_channels() {
+    let white = |cap: &str| format!(r##"{{ "$schema": "https://example.org/fixture.json", "name": "White", "manufacturerKey": "acme", "categories": ["Dimmer"],
+        "availableChannels": {{ "Dimmer": {{ "capability": {{ "type": "Intensity" }} }}, "CT": {{ "capability": {{ "type": "ColorTemperature", {cap} }} }} }},
+        "modes": [{{ "name": "2", "channels": ["Dimmer", "CT"] }}] }}"##);
+    let light = |cap: &str| import(white(cap).as_bytes(), None).unwrap();
+    let at = |p: &Profile, k: f64| dmx(p, 0, &[(Prop::ColorTemperature, Value::Num(k))])[1];
+    let p = light(r#""colorTemperatureStart": "2700K", "colorTemperatureEnd": "6500K""#);
+    assert_eq!([2000.0, 2700.0, 4600.0, 6500.0].map(|k| at(&p, k)), [0, 0, 127, 255]);
+    // Some go from cold to warm.
+    let p = light(r#""colorTemperatureStart": "8000K", "colorTemperatureEnd": "2500K""#);
+    assert_eq!([8000.0, 2500.0].map(|k| at(&p, k)), [0, 255]);
+    let p = light(r#""colorTemperatureStart": "warm", "colorTemperatureEnd": "cold""#);
+    assert!(at(&p, 2700.0) == 0 && at(&p, 8000.0) == 255);
+
+    let xml = r#"<GDTF><FixtureType Name="W" Manufacturer="A"><Geometries><Geometry Name="B"/></Geometries><DMXModes><DMXMode Name="m" Geometry="B"><DMXChannels>
+        <DMXChannel Offset="1" Geometry="B"><LogicalChannel Attribute="CTC"><ChannelFunction Name="c" Attribute="CTC" DMXFrom="0/1" PhysicalFrom="2800" PhysicalTo="6800"/></LogicalChannel></DMXChannel>
+        </DMXChannels></DMXMode></DMXModes></FixtureType></GDTF>"#;
+    let p = read(&gdtf(xml)).unwrap().types.remove(0);
+    assert_eq!(dmx(&p, 0, &[(Prop::ColorTemperature, Value::Num(6800.0))])[0], 255);
+}

@@ -35,10 +35,20 @@ struct Own {
     problem: Option<String>,
 }
 
+/// Another type for the selected lights.
+#[derive(Default)]
+struct Swap {
+    /// Type, mode and LEDs, once one is picked on the left.
+    to: Option<(Profile, usize, u16)>,
+    /// What it would mean, and for which show, lights and mode.
+    means: Option<(Arc<Show>, Vec<Uuid>, usize, u16, Result<lichtwerk_core::swap::Swapped, String>)>,
+}
+
 #[derive(Default)]
 pub struct Patch {
     pub form: Option<Form>,
     own: Option<Own>,
+    swap: Option<Swap>,
     filter: String,
     /// Put the cursor into the search field.
     pub find: bool,
@@ -122,10 +132,16 @@ impl App {
 
     fn choose_type(&mut self, p: &Profile) {
         self.flush();
+        let mode = (0..p.modes.len()).find(|m| p.lights_up(*m)).unwrap_or(0);
+        if let Some(s) = self.patch.swap.as_mut().filter(|_| !self.selected.is_empty()) {
+            let leds = self.show.fixtures.iter().find(|f| self.selected.contains(&f.id)).map_or(1, |f| f.pixels);
+            *s = Swap { to: Some((p.clone(), mode, if p.per_pixel && leds < 2 { 60 } else { leds })), means: None };
+            return;
+        }
         self.selected.clear();
         self.patch.picked = None;
         self.patch.form = Some(Form {
-            profile: p.id, mode: (0..p.modes.len()).find(|m| p.lights_up(*m)).unwrap_or(0), name: self.show.light_name(p), count: 1, pixels: if p.per_pixel { 60 } else { 1 },
+            profile: p.id, mode, name: self.show.light_name(p), count: 1, pixels: if p.per_pixel { 60 } else { 1 },
             universe: 1, address: 1, fixed: false,
         });
     }
@@ -136,9 +152,12 @@ impl App {
         Panel::left("types").exact_size(220.0).show_separator_line(false).frame(egui::Frame::NONE).show(ui, |ui| self.type_list(ui, &types));
         Panel::right("light").exact_size(270.0).show_separator_line(false).frame(egui::Frame::NONE.inner_margin(Margin { left: 10, ..Margin::ZERO })).show(ui, |ui| {
             ScrollArea::vertical().id_salt("light").auto_shrink(false).show(ui, |ui| {
+                if self.selected.is_empty() {
+                    self.patch.swap = None;
+                }
                 if !self.selected.is_empty() {
                     self.patch.form = None;
-                    self.light_form(ui);
+                    if self.patch.swap.is_some() { self.swap_form(ui) } else { self.light_form(ui) }
                 } else if self.patch.picked.is_some() {
                     self.patch.form = None;
                     self.object_form(ui);
@@ -181,7 +200,8 @@ impl App {
                     continue;
                 }
                 for p in list.iter().take(LISTED) {
-                    let on = self.patch.form.as_ref().is_some_and(|f| f.profile == p.id);
+                    let on = self.patch.form.as_ref().is_some_and(|f| f.profile == p.id)
+                        || self.patch.swap.as_ref().and_then(|s| s.to.as_ref()).is_some_and(|t| t.0.id == p.id);
                     let r = ui.selectable_label(on, title(p));
                     if r.clicked() {
                         hit = Some((*p).clone());
@@ -358,9 +378,12 @@ impl App {
                 }
                 self.turn_buttons(ui);
             });
-            if ui.button("Remove lights").clicked() {
-                self.remove_lights();
-            }
+            ui.horizontal(|ui| {
+                self.swap_button(ui);
+                if ui.button("Remove lights").clicked() {
+                    self.remove_lights();
+                }
+            });
             ui.label(RichText::new("Drag them in the preview, or use the arrow keys.").color(DIM));
             return;
         }
@@ -411,6 +434,7 @@ impl App {
             }
         }
         ui.checkbox(&mut f.ignores_master, "Ignore the master fader");
+        let alike: BTreeSet<Uuid> = show.fixtures.iter().filter(|o| (o.profile, o.mode) == (stored.profile, stored.mode)).map(|o| o.id).collect();
         let turned = head || f.placement.as_ref().is_some_and(|p| !p.line.is_empty());
         self.patch.draft = Some(f);
         ui.horizontal(|ui| {
@@ -422,10 +446,84 @@ impl App {
                 self.remove_lights();
             }
         });
+        ui.horizontal(|ui| {
+            self.swap_button(ui);
+            if alike.len() > 1 && ui.button(format!("Select all {}", alike.len())).on_hover_text("All lights of this type").clicked() {
+                self.flush_light();
+                self.selected = alike;
+            }
+        });
         let busy = ui.input(|i| i.pointer.any_down()) || ui.ctx().egui_wants_keyboard_input();
         if !busy {
             self.flush_light();
         }
+    }
+
+    fn swap_button(&mut self, ui: &mut Ui) {
+        if ui.button("Change type").on_hover_text("Another light hangs there? Places, presets and effects stay.").clicked() {
+            self.flush();
+            self.patch.swap = Some(Swap::default());
+        }
+    }
+
+    fn swap_form(&mut self, ui: &mut Ui) {
+        self.flush_light();
+        let Some(mut s) = self.patch.swap.take() else { return };
+        let ids: Vec<Uuid> = self.selected.iter().copied().collect();
+        let which = match &ids[..] {
+            [id] => self.show.fixtures.iter().find(|f| f.id == *id).map_or(String::new(), |f| f.name.clone()),
+            _ => format!("{} lights", ids.len()),
+        };
+        ui.strong(format!("Change the type of {which}"));
+        let mut go = false;
+        if let Some((p, mode, leds)) = &mut s.to {
+            ui.label(title(p));
+            if p.modes.len() > 1 {
+                ComboBox::from_id_salt("new mode").width(240.0).selected_text(p.mode_label(*mode)).show_ui(ui, |ui| {
+                    for i in 0..p.modes.len() {
+                        ui.selectable_value(mode, i, p.mode_label(i));
+                    }
+                });
+                ui.label(RichText::new("Pick the mode the light itself is set to.").color(DIM));
+            } else {
+                ui.label(RichText::new(p.mode_label(0)).color(DIM));
+            }
+            if p.per_pixel {
+                number(ui, "LEDs each", leds, 1..=512);
+            }
+            if !p.lights_up(*mode) {
+                ui.label(RichText::new("In this mode Lichtwerk can't set brightness or color. Pick another one if there is one.").color(ALERT));
+            }
+            // Tried on a copy, so that nobody is surprised.
+            if s.means.as_ref().is_none_or(|m| !Arc::ptr_eq(&m.0, &self.show) || (&m.1, m.2, m.3) != (&ids, *mode, *leds)) {
+                let r = Show::clone(&self.show).change_type(&ids, p.clone(), *mode, *leds);
+                s.means = Some((self.show.clone(), ids.clone(), *mode, *leds, r));
+            }
+            let r = s.means.as_ref().map(|m| &m.4);
+            match r {
+                Some(Ok(w)) => if let Some(n) = w.note() {
+                    ui.label(n);
+                },
+                Some(Err(e)) => drop(ui.label(RichText::new(capital(e)).color(ALERT))),
+                None => {}
+            }
+            go = ui.add_enabled(matches!(r, Some(Ok(_))), egui::Button::new("Change")).clicked();
+        } else {
+            ui.label(RichText::new("Pick the new type on the left. Places, presets and effects stay.").color(DIM));
+        }
+        if ui.button("Cancel").clicked() {
+            return;
+        }
+        if let (true, Some((p, mode, leds))) = (go, &s.to) {
+            let r = self.live.edit("Change light type", |show| show.change_type(&ids, p.clone(), *mode, *leds));
+            if let Some(w) = self.edited(r, "Light type changed") {
+                if let Some(f) = self.show.fixtures.iter().find(|f| w.moved.contains(&f.id)) {
+                    self.patch.universe = f.universe;
+                }
+                return;
+            }
+        }
+        self.patch.swap = Some(s);
     }
 
     fn turn_buttons(&mut self, ui: &mut Ui) {

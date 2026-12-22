@@ -35,15 +35,15 @@ fn show() -> Show {
     for (n, name, preset) in [(30, "Front Lights", 20), (31, "Back", 21), (40, "001 Intro", 21), (41, "002 Verse", 22)] {
         s.cues.insert(id(n), Cue {
             id: id(n), name: name.into(), presets: vec![id(preset)], fade_in: 0.0, fade_out: 0.0, fade_in_curve: None, fade_out_curve: None, hold: None,
-            priority: [0; 3], group: (n >= 40).then_some(1), flash: false, sticky: false, level: 1.0, skip: false,
+            priority: [0; 3], group: (n >= 40).then_some(1), flash: false, sticky: false, level: 1.0, skip: false, startup: false, modifiers: Default::default(),
         });
     }
     s.palette = vec![PaletteNode::Group {
         name: "Movers".into(), exclusive: true, children: vec![PaletteNode::Preset(id(20)), PaletteNode::Preset(id(21))],
     }];
-    let page = |name: &str, cues: Vec<Uuid>, frames, cuelist| Page { name: name.into(), cues, frames, buttons: vec![], fade: 0.0, cuelist, loops: false, priority: 5 };
+    let page = |name: &str, cues: Vec<Uuid>, frames, cuelist| Page { name: name.into(), cues, frames, buttons: vec![], fade: 0.0, cuelist, loops: false, priority: 5, modifiers: Default::default() };
     s.pages = vec![
-        page("Main Page", vec![id(30), id(31)], vec![Frame { name: "Wash".into(), cues: vec![id(30), id(31)], rect: [0.0; 4], priority: 5 }], vec![]),
+        page("Main Page", vec![id(30), id(31)], vec![Frame { name: "Wash".into(), cues: vec![id(30), id(31)], rect: [0.0; 4], priority: 5, modifiers: Default::default() }], vec![]),
         page("Songs", vec![], vec![], vec![id(40), id(41)]),
     ];
     s
@@ -84,7 +84,7 @@ fn lightkey_addresses() {
     run("/palette/Movers///deactivate", &[]).unwrap();
     assert!(presets().is_empty());
 
-    for bad in ["/live/Main_Page/cue/front_lights/activate", "/live/Main_Page/cue/Back/speed", "/nope", "live", "/live/nextCue/x", "/"] {
+    for bad in ["/live/Main_Page/cue/front_lights/activate", "/live/Main_Page/cue/Back/speed", "/output/nope", "/beat", "/fixture/X/overrides/dimmer", "/nope", "live", "/live/nextCue/x", "/"] {
         assert!(run(bad, &[]).is_err(), "{bad}");
     }
     live.stop();
@@ -132,7 +132,7 @@ fn assistant_session() {
     };
     assert_eq!(rpc("initialize", json!({ "protocolVersion": "2025-06-18" }))["protocolVersion"], "2025-06-18");
     assert_eq!(http(to, "", r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).0, 202);
-    assert_eq!(rpc("tools/list", json!({}))["tools"].as_array().unwrap().len(), 29);
+    assert_eq!(rpc("tools/list", json!({}))["tools"].as_array().unwrap().len(), 31);
 
     let rig: Json = serde_json::from_str(&call("list_fixtures", json!({})).0).unwrap();
     assert_eq!(rig[1]["position"]["order_in_model"], "2 of 3 from the left");
@@ -266,6 +266,15 @@ fn assistant_patches_lights() {
     // Nothing of a failed change stays.
     assert!(call("edit_light", json!({ "light": "P1", "name": "X", "address": 100 })).0);
     assert_eq!(live.show().fixtures[0].name, "P1");
+    // Something right behind P1, so that it has to move.
+    assert!(!call("add_lights", json!({ "type": "Dimmer", "universe": 1, "address": 5 })).0);
+    let (bad, text) = call("change_light_type", json!({ "fixtures": ["P1", "P3"], "type": "moving head" }));
+    assert!(!bad && text.contains("P1, P3 now are") && text.contains("to be set on the lights too: P1 at"), "{text}");
+    assert!(call("change_light_type", json!({ "fixtures": ["P1"], "type": "Laser" })).0);
+    assert!(call("change_light_type", json!({ "fixtures": ["P1"], "type": "Dimmer", "mode": 9 })).0);
+    call("undo", json!({}));
+    call("undo", json!({}));
+    assert_eq!(live.show().profiles.len(), 1);
     assert!(!call("remove_lights", json!({ "fixtures": ["P1", "Middle"] })).0);
     assert_eq!(live.show().fixtures.len(), 1);
     call("undo", json!({}));
@@ -600,5 +609,238 @@ fn follows_a_shared_beat() {
     frames();
     assert!(!on() && live.link_peers().is_none());
     live.apply(Command::Tempo { bpm: 60.0 }).unwrap();
+    live.stop();
+}
+
+#[test]
+fn wheels_spin_and_shake_by_name() {
+    let profile = lichtwerk_ofl::import(include_bytes!("../../ofl/tests/files/shaker.json"), None).unwrap();
+    let mut s = Show::default();
+    let spot = s.add_lights(lichtwerk_core::patch::NewLights { profile, mode: 0, name: "Spot".into(), count: 1, pixels: 1, universe: 1, address: 0 }).unwrap()[0];
+    let (live, _) = Live::start(Arc::new(s));
+    let set = |v: Json| {
+        let r = mcp::rpc(&live, true, &json!({ "id": 1, "method": "tools/call", "params": { "name": "set_lights", "arguments": { "fixtures": ["Spot"], "values": v } } })).unwrap();
+        std::thread::sleep(Duration::from_millis(80));
+        !r["result"]["isError"].as_bool().unwrap()
+    };
+    let hand = |k: &str| live.read(|e| e.overrides[&spot].all.get(&Prop::from(k.to_string())).cloned());
+    let look = || live.fixtures_json().to_string();
+    let state = |s: &str| Some(Value::State(s.into()));
+    let first = look();
+    assert!(first.contains(r#""gobo":["open","2 Star","3 Dots"]"#), "the turning wheel is not a gobo: {first}");
+    assert!(first.contains(r##""color":{"wheel":["#ffffff","#ff0000","#0000ff"]}"##), "{first}");
+    assert!(set(json!({ "color_spin": -0.5, "gobo": "2 Star", "gobo_shake": 3 })));
+    assert_eq!((hand("colorWheel1"), hand("gobo1"), hand("goboShakeMode1")), (state("rainbowCCW"), state("2 Star"), state("shaking")));
+    let now = look();
+    assert!(now.contains(r#""color_spin":-0.5"#) && now.contains(r#""gobo_shake":3.0"#), "{now}");
+    // A colour stops the wheel, and so does 0.
+    assert!(set(json!({ "color": "#ff0000", "gobo_shake": 0 })));
+    assert_eq!((hand("colorWheel1"), hand("goboShakeMode1")), (state("#ff0000"), state("stopped")));
+    assert!(set(json!({ "gobo_wheel_spin": 1, "color_spin": 0 })));
+    assert_eq!((hand("gobo1"), hand("colorWheel1")), (state("cycleCW"), state("open")));
+    assert!(look().contains(r#""gobo_wheel_spin":1.0"#));
+    assert!(set(json!({ "gobo_wheel_spin": 0 })));
+    assert_eq!(hand("gobo1"), state("open"));
+    for bad in [json!({ "gobo_shake": 6 }).to_string().replace('6', "11"), json!({ "gobo_wheel_spin": -1 }).to_string(), json!({ "gobo2_wheel_spin": 1 }).to_string(),
+        json!({ "gobo": "2 Star", "gobo_wheel_spin": 1 }).to_string(), json!({ "color": "#ff0000", "color_spin": 1 }).to_string(), json!({ "prism_shake": 1 }).to_string()] {
+        assert!(!set(serde_json::from_str(&bad).unwrap()), "took {bad}");
+    }
+    live.stop();
+}
+
+#[test]
+fn modifiers_over_osc_and_mcp() {
+    let mut s = show();
+    s.pages[1].name = "Songs".into();
+    let (live, _) = Live::start(Arc::new(s));
+    let run = |a: &str, v: OscType| osc::handle(&live, a, &[v]).unwrap();
+    let word = |s: &str| OscType::String(s.into());
+    let show = live.show();
+    let at = |m: &Modifiers, k: Modifier| live.read(|e| e.modifier(m, k));
+    let cue = &show.cues[&id(30)].modifiers;
+    let frame = &show.pages[0].frames[0].modifiers;
+    assert_eq!(run("/live/selected/cue/*/dimmer", OscType::Float(0.5)), 2);
+    run("/live/Main_Page/frame/Wash/dimmer", OscType::Float(0.5));
+    run("/live/Songs/cuelist/panAngle", OscType::Int(-30));
+    assert_eq!(at(&show.pages[1].modifiers, Modifier::PanAngle), -30.0);
+    live.apply(Command::Activate { cue: "Front Lights".into(), fade: None }).unwrap();
+    let level = || live.read(|e| e.resolved().get(&id(10)).and_then(|b| b[0].get(&Prop::Dimmer)?.num())).unwrap_or(0.0);
+    let wait = |v: f64| {
+        let start = Instant::now();
+        while (level() - v).abs() > 1e-6 {
+            assert!(start.elapsed() < Duration::from_secs(3), "{} is not {v}", level());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    wait(0.25);
+    run("/live/selected/cue/active/dimmer", word("neutral"));
+    run("/live/selected/frame/Wash/dimmer", word("default"));
+    wait(1.0);
+    for (text, v) in [("/6", 1.0 / 6.0), ("x12", 12.0), ("neutral", 1.0)] {
+        run("/live/selected/cue/Front_Lights/beatMultiplier", word(text));
+        assert_eq!(at(cue, Modifier::BeatMultiplier), v);
+    }
+    assert!(osc::handle(&live, "/live/selected/cue/*/speed", &[word("quick")]).is_err());
+
+    let call = |args: Json| mcp::rpc(&live, true, &json!({ "id": 1, "method": "tools/call", "params": { "name": "modify", "arguments": args } })).unwrap()["result"].clone();
+    assert_eq!(call(json!({ "frame": "wash", "modifier": "speed", "value": 0.5 }))["isError"], false);
+    assert_eq!(at(frame, Modifier::Speed), 0.5);
+    assert!(live.steps().0.is_none(), "live changes are not edits");
+    assert_eq!(live.state_json()["modifiers"], json!([{ "modifier": "speed", "value": 0.5, "frame": "Wash" }, { "modifier": "dimmer", "value": 0.5, "cue": "Back" }]));
+    // A slider stays in the show and starts there.
+    call(json!({ "cue": "Back", "modifier": "hue", "value": 90, "slider": true }));
+    assert_eq!(live.show().cues[&id(31)].modifiers.values, [(Modifier::Hue, 90.0)].into());
+    for bad in [json!({ "modifier": "speed" }), json!({ "cue": "Back", "frame": "Wash", "modifier": "speed" }), json!({ "cue": "Back", "modifier": "x" })] {
+        assert_eq!(call(bad)["isError"], true);
+    }
+    live.stop();
+}
+
+#[test]
+fn blind_changes_wait() {
+    struct Tap(Arc<std::sync::Mutex<[u8; 512]>>);
+    impl lichtwerk_output::Output for Tap {
+        fn send(&mut self, _: u16, data: &[u8; 512]) -> std::io::Result<()> {
+            *self.0.lock().unwrap() = *data;
+            Ok(())
+        }
+    }
+    let (live, _) = Live::start(Arc::new(show()));
+    let sent = Arc::new(std::sync::Mutex::new([0; 512]));
+    live.add_output("Test".into(), Box::new(Tap(sent.clone())));
+    let lights = |want: [u8; 3], what: &str| {
+        let start = Instant::now();
+        while sent.lock().unwrap()[..3] != want {
+            assert!(start.elapsed() < Duration::from_secs(3), "{what}: {:?}", &sent.lock().unwrap()[..3]);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let run = |a: &str| osc::handle(&live, a, &[]).unwrap();
+    run("/live/selected/cue/Front_Lights/activate");
+    lights([255, 0, 0], "before");
+    run("/output/enterBlind");
+    run("/live/selected/cue/Front_Lights/deactivate");
+    run("/live/selected/cue/Back/activate");
+    std::thread::sleep(Duration::from_millis(120));
+    lights([255, 0, 0], "nothing changes on stage");
+    assert_eq!(on(&live), [id(31)]);
+    assert_eq!(live.state_json()["blind"], true);
+    // Darkness does not wait.
+    live.apply(Command::Blackout { on: true }).unwrap();
+    lights([0, 0, 0], "blackout");
+    live.apply(Command::Blackout { on: false }).unwrap();
+    run("/output/cancelBlind");
+    lights([255, 0, 0], "dropped");
+    assert_eq!(on(&live), [id(30)]);
+    run("/output/toggleBlind");
+    run("/live/selected/cue/Back/activate");
+    run("/output/toggleBlind");
+    lights([255, 255, 0], "taken over");
+    live.stop();
+}
+
+#[test]
+fn lights_output_and_beat_over_osc() {
+    let mut s = show();
+    let rgbw = patch::generic().into_iter().find(|p| p.modes[0].channels.iter().any(|c| c.function == Function::Color("White".into()))).unwrap();
+    s.add_lights(patch::NewLights { profile: rgbw, mode: 0, name: "Par 1".into(), count: 2, pixels: 1, universe: 1, address: 100 }).unwrap();
+    let (live, _) = Live::start(Arc::new(s));
+    let run = |a: &str, v: &[OscType]| osc::handle(&live, a, v);
+    let par = live.show().fixtures[3].id;
+    let own = |p: Prop| live.read(|e| e.overrides.get(&par).and_then(|f| f.all.get(&p).cloned()));
+    assert_eq!(run("/fixture/Par*/overrides/dimmer", &[OscType::Float(0.4)]), Ok(2));
+    run("/fixture/Par_1/overrides/color", &[OscType::String("4b0082".into())]).unwrap();
+    assert_eq!(own(Prop::Color), Some(Value::Rgb([75.0 / 255.0, 0.0, 130.0 / 255.0])));
+    run("/fixture/Par_1/overrides/color", &[1.0, 0.5, 0.0].map(OscType::Float)).unwrap();
+    assert_eq!(own(Prop::Color), Some(Value::Rgb([1.0, 0.5, 0.0])));
+    run("/fixture/Par_1/overrides/colorTemperature", &[OscType::Int(2700)]).unwrap();
+    assert!(matches!(own(Prop::Color), Some(Value::Rgb([r, _, b])) if r == 1.0 && b < 0.5));
+    run("/fixture/Par_1/overrides/color/clear", &[]).unwrap();
+    assert_eq!(own(Prop::Color), None);
+    assert!(run("/fixture/selected/overrides/on", &[OscType::String("on".into())]).is_err());
+    live.select(vec![par]);
+    run("/fixture/selected/overrides/on", &[OscType::String("on".into())]).unwrap();
+    assert_eq!(own(Prop::Dimmer), Some(Value::Num(1.0)));
+    run("/fixture/*/overrides/clear", &[]).unwrap();
+    assert!(live.read(|e| e.overrides.is_empty()));
+    assert!(run("/fixture/Par_1/overrides/nonsense", &[OscType::Int(1)]).is_err());
+
+    run("/output/master", &[OscType::Float(0.5)]).unwrap();
+    run("/beat/tempo", &[OscType::Int(100)]).unwrap();
+    run("/beat/double", &[]).unwrap();
+    assert_eq!(live.read(|e| (e.master, e.bpm)), (0.5, 200.0));
+    run("/beat/syncDownbeat", &[]).unwrap();
+    let in_bar = live.read(|e| e.beat(live.now())).rem_euclid(4.0);
+    assert!(in_bar < 1.0, "{in_bar}");
+    live.stop();
+}
+
+#[test]
+fn xfade_over_osc() {
+    let (live, _) = Live::start(Arc::new(show()));
+    let run = |a: &str, v: &[OscType]| osc::handle(&live, a, v);
+    let slide = |v: f32| run("/live/Songs/cuelist/xfade", &[OscType::Float(v)]);
+    assert!(run("/live/xfade", &[OscType::Float(0.5)]).is_err(), "no list on this page");
+    run("/live/Songs/select", &[]).unwrap();
+    assert!(slide(0.5).is_err(), "not started");
+    run("/live/start", &[]).unwrap();
+    assert_eq!(on(&live), [id(40)]);
+    slide(0.5).unwrap();
+    assert_eq!((on(&live), live.crossfader()), (vec![id(41)], 0.5));
+    // The list does not move on by itself meanwhile, and a pause is not needed.
+    std::thread::sleep(Duration::from_millis(80));
+    assert_eq!(live.cuelist().map(|c| c.cue), Some(id(41)));
+    slide(0.0).unwrap();
+    assert_eq!(on(&live), [id(40)]);
+    slide(0.7).unwrap();
+    slide(1.0).unwrap();
+    assert_eq!((on(&live), live.crossfader()), (vec![id(41)], 1.0));
+    assert!(slide(0.8).is_err(), "the last cue");
+    assert_eq!(live.crossfader(), 1.0);
+    // Back to the one before, in the other direction of the slider.
+    live.apply(Command::Crossfade { level: 0.4, back: true, pick_up: false }).unwrap();
+    live.apply(Command::Crossfade { level: 0.0, back: true, pick_up: false }).unwrap();
+    assert_eq!((on(&live), live.crossfader()), (vec![id(40)], 0.0));
+    assert!(run("/live/xfade", &[]).is_err());
+    live.stop();
+}
+
+#[test]
+fn snapshot_and_back() {
+    let mut s = show();
+    s.cues.get_mut(&id(31)).unwrap().flash = true;
+    let (live, _) = Live::start(Arc::new(s.clone()));
+    assert!(live.snapshot().is_empty());
+    let do_it = |c| live.apply(c).unwrap();
+    for cue in ["Front Lights", "Back", "001 Intro"] {
+        do_it(Command::Activate { cue: cue.into(), fade: None });
+    }
+    do_it(Command::CueLevel { cue: "Front Lights".into(), level: 0.3 });
+    do_it(Command::PresetOn { preset: id(22) });
+    do_it(Command::Master { level: 0.8 });
+    do_it(Command::Modify { of: s.cues[&id(30)].modifiers.id, modifier: Modifier::Speed, value: Some(1.5) });
+    do_it(Command::SetFixtures { fixtures: vec!["L1".into()], values: [("dimmer".to_string(), json!(0.4))].into() });
+    let saved = live.snapshot();
+    assert_eq!((saved.cues.clone(), saved.waiting.clone()), (vec![(id(30), 0.3)], vec![id(40)]), "a flash cue is only on while held");
+    live.stop();
+
+    // Through a file, into a show where one cue is gone.
+    let text = serde_json::to_string(&saved).unwrap();
+    let back: lichtwerk_live::Snapshot = serde_json::from_str(&text).unwrap();
+    assert_eq!(back, saved);
+    let (live, _) = Live::start(Arc::new(s.clone()));
+    live.restore(&back);
+    assert_eq!(live.snapshot(), saved);
+    live.stop();
+    s.pages[0].cues.retain(|c| *c != id(30));
+    s.pages[0].frames.clear();
+    s.cues.remove(&id(30));
+    let (live, _) = Live::start(Arc::new(s));
+    live.restore(&back);
+    assert_eq!((on(&live), live.snapshot().modifiers.len(), live.read(|e| e.master)), (vec![], 0, 0.8));
+    // What is on for a trial is not what the lights show.
+    live.apply(Command::Blind { on: true, keep: true }).unwrap();
+    live.apply(Command::Master { level: 0.1 }).unwrap();
+    assert_eq!(live.snapshot().master, 0.8);
     live.stop();
 }

@@ -159,6 +159,44 @@ pub fn fader_at(ui: &mut Ui, rect: Rect, name: &str, value: &mut f64, vertical: 
     (*value != before, r)
 }
 
+/// The slider for fading to the next cue by hand. It moves with the pointer
+/// and never jumps to it, as a jump would show in the lights. At an end it
+/// waits until it is taken up again.
+pub fn crossfader(ui: &mut Ui, rect: Rect, at: f64, on: bool) -> (Option<f64>, Response) {
+    let r = ui.interact(rect, ui.scope_id().with("crossfade"), Sense::click_and_drag());
+    let knob = 40.0;
+    let track = rect.width() - knob;
+    let done = r.id.with("done");
+    if r.drag_started() {
+        ui.data_mut(|d| d.remove::<bool>(done));
+    }
+    let mut to = at;
+    if r.dragged_by(PointerButton::Primary) && !ui.data(|d| d.get_temp(done).unwrap_or(false)) {
+        to += (r.drag_delta().x / track) as f64;
+    }
+    if r.has_focus() {
+        ui.memory_mut(|m| m.set_focus_lock_filter(r.id, EventFilter { horizontal_arrows: true, ..Default::default() }));
+        let step = |k| ui.input(|i| i.num_presses(k)) as f64 * 0.05;
+        to += step(Key::ArrowRight) - step(Key::ArrowLeft);
+    }
+    to = to.clamp(0.0, 1.0);
+    if r.dragged() && to != at && (to == 0.0 || to == 1.0) {
+        ui.data_mut(|d| d.insert_temp(done, true));
+    }
+    r.widget_info(|| WidgetInfo::slider(on, to, "Crossfade"));
+    ui.painter().rect_filled(rect, 5, KEY);
+    // Beside the knob, never under it.
+    let side = if to < 0.5 { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER };
+    label_in(ui, rect.shrink2(vec2(10.0, 0.0)), if on { "Crossfade by hand" } else { "Start to crossfade by hand" }, DIM, side);
+    let k = Rect::from_min_size(rect.min + vec2(track * to as f32, 0.0), vec2(knob, rect.height()));
+    ui.painter().rect_filled(k, 5, if on { Color32::WHITE } else { DIM });
+    if r.has_focus() {
+        ui.painter().rect_stroke(rect, 5, Stroke::new(2.0, Color32::from_rgb(150, 155, 255)), StrokeKind::Inside);
+    }
+    let r = r.on_hover_text("Drag to the other end to fade to the next cue, then back for the one after. Hold Shift for the cue before.");
+    ((to != at).then_some(to), r)
+}
+
 pub fn panel(fill: Color32) -> egui::Frame {
     egui::Frame::NONE.fill(fill).corner_radius(8).inner_margin(8)
 }

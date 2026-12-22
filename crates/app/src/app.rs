@@ -1,7 +1,8 @@
 use crate::{menu::{self, Action}, stage, theme::*};
-use eframe::egui::{self, ecolor::Hsva, *};
+use eframe::egui::{self, ecolor::Hsva, *, Modifiers};
 use lichtwerk_core::*;
 use lichtwerk_core::midi::{Action as Job, How};
+use lichtwerk_core::modify::MODIFIERS;
 use lichtwerk_live::{mcp, midi::Midi, osc, view, Command, Live};
 use lichtwerk_output::{ArtNet, EnttecPro, Sacn};
 use serde_json::json;
@@ -14,6 +15,8 @@ use std::{
 use uuid::Uuid;
 
 mod edit;
+mod keys;
+mod last;
 mod midi;
 mod more;
 mod scenery;
@@ -61,6 +64,9 @@ pub struct App {
     drag: Option<Pos2>,
     /// Cue held down by a flash button.
     flashing: Option<Uuid>,
+    /// Keys held down and what they switched on.
+    keys_down: Vec<(Key, Job)>,
+    last: last::Last,
     midi: Arc<lichtwerk_live::midi::Midi>,
     midi_open: bool,
     icon: TextureHandle,
@@ -127,7 +133,7 @@ impl App {
             icon: ctx.load_texture("icon", pixels, smooth),
             file: None, saved: show.clone(), editor: Default::default(), patch: Default::default(), more: Default::default(), studio: Default::default(), step_from_hand: false, aimed: None, asking: None, quitting: false, naming: None, menu: if remote { menu::Bar::install() } else { None },
             live, engine: Some(engine), show: show.clone(), colors: BTreeMap::new(), warnings: vec![], tab: Tab::Live,
-            selected: BTreeSet::new(), drag: None, flashing: None, midi, midi_open: false, learning: None, picked: Hsva::new(0.0, 0.0, 1.0, 1.0),
+            selected: BTreeSet::new(), drag: None, flashing: None, keys_down: vec![], last: Default::default(), midi, midi_open: false, learning: None, picked: Hsva::new(0.0, 0.0, 1.0, 1.0),
             palette_open: true, settings_open: false, notes_open: false, message: None, protocol: Protocol::ArtNet,
             address: String::new(), ports: vec![], port: String::new(), ai_allowed, remote: services,
         };
@@ -153,6 +159,7 @@ impl App {
         self.warnings = warnings;
         self.selected.clear();
         self.flashing = None;
+        self.keys_down.clear();
     }
 
     fn take(&mut self, show: Arc<Show>) {
@@ -174,8 +181,10 @@ impl App {
         match load(path) {
             Ok((show, warnings)) => {
                 let show = Arc::new(show);
+                self.keep_last(true);
                 self.live.load(show.clone());
                 self.adopt(show, warnings);
+                self.opened(path);
                 self.file = path.extension().is_some_and(|e| e == "json").then(|| path.to_path_buf());
             }
             Err(e) => self.tell(e, true),
@@ -197,8 +206,10 @@ impl App {
             }
             Next::New => {
                 let show = Arc::new(Show { name: "New show".into(), ..Show::default() });
+                self.keep_last(true);
                 self.live.load(show.clone());
                 self.adopt(show, vec![]);
+                self.belongs_to(None);
                 self.file = None;
                 self.tab = Tab::Patch;
             }
@@ -230,6 +241,7 @@ impl App {
             Ok(()) => {
                 self.file = Some(file.to_path_buf());
                 self.saved = self.show.clone();
+                self.belongs_to(Some(file));
                 self.tell(format!("Saved {}", file.file_name().unwrap_or_default().to_string_lossy()), false);
             }
             Err(e) => self.tell(format!("Not saved: {e}"), true),
@@ -296,10 +308,19 @@ impl App {
             }
             Action::Palette => self.palette_open = !self.palette_open,
             Action::Connections => self.connect_window(),
+            Action::Always => self.toggle_always(),
             Action::Midi => self.midi_open = !self.midi_open,
             Action::Blackout => {
                 let on = !self.live.read(|e| e.blackout);
                 self.run(Command::Blackout { on });
+            }
+            Action::Blind => {
+                self.run(Command::Blind { on: !self.live.is_blind(), keep: true });
+            }
+            Action::DropBlind => {
+                if self.live.is_blind() {
+                    self.run(Command::Blind { on: false, keep: false });
+                }
             }
             Action::Freeze => {
                 let on = !self.live.read(|e| e.is_frozen());
@@ -381,6 +402,13 @@ impl App {
         logo(ui, &self.icon, c - vec2(0.0, 50.0));
         ui.painter().text(c + vec2(0.0, 24.0), Align2::CENTER_CENTER, "Open a Lightkey project or a Lichtwerk show, or start with your lights.", FontId::proportional(16.0), TEXT);
         let ctx = ui.ctx().clone();
+        if let Some(f) = self.last.again.clone() {
+            let name = f.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            let button = Rect::from_center_size(c + vec2(0.0, 110.0), vec2(270.0, 34.0));
+            if ui.put(button, egui::Button::new(format!("Open {name} again")).truncate()).clicked() {
+                self.leave(&ctx, Next::Open(f));
+            }
+        }
         for (x, label, a) in [(-70.0, "Open a show", Action::Open), (70.0, "Add lights", Action::Patch)] {
             let button = Rect::from_center_size(c + vec2(x, 68.0), vec2(130.0, 34.0));
             if ui.put(button, egui::Button::new(label)).clicked() {
@@ -433,6 +461,12 @@ impl App {
                 r.context_menu(|ui| self.midi_menu(ui, Job::Freeze));
                 if r.changed() {
                     self.run(Command::Freeze { on });
+                }
+                let mut blind = self.live.is_blind();
+                let r = ui.toggle_value(&mut blind, "Try out").on_hover_text("The lights stay as they are while you change things in the preview");
+                r.context_menu(|ui| self.midi_menu(ui, Job::Blind));
+                if r.changed() {
+                    self.run(Command::Blind { on: blind, keep: true });
                 }
                 if ui.add_enabled(manual > 0, egui::Button::new("Clear")).on_hover_text("Give the lights back to the cues").clicked() {
                     self.run(Command::ClearFixtures { fixtures: vec![] });
@@ -499,6 +533,7 @@ impl App {
             self.edit_page(ui);
             return;
         }
+        self.sliders(ui, &show);
         let active: BTreeSet<Uuid> = self.live.read(|e| e.active_cues()).into_iter().collect();
         ScrollArea::both().id_salt("page").auto_shrink(false).show(ui, |ui| {
             let origin = ui.min_rect().min;
@@ -544,6 +579,77 @@ impl App {
             self.drop_preset(ui, origin, whole.union(area), &places, None);
             ui.allocate_rect(area, Sense::hover());
         });
+    }
+
+    /// Sliders for the modifiers of the page, below its buttons.
+    fn sliders(&mut self, ui: &mut Ui, show: &Show) {
+        let all: Vec<_> = view::sliders(show, self.live.page()).into_iter().flat_map(|s| {
+            // Other programs can move some that have no slider of their own.
+            self.live.read(|e| MODIFIERS.iter().map(|m| m.0).filter(|m| s.of.values.contains_key(m) || e.modifier(s.of, *m) != m.neutral())
+                .map(|m| (s.name.to_string(), s.of, m)).collect::<Vec<_>>())
+        }).collect();
+        if all.is_empty() {
+            return;
+        }
+        Panel::bottom("sliders").exact_size(62.0).show_separator_line(false).frame(egui::Frame::NONE.inner_margin(Margin { top: 6, ..Margin::ZERO })).show(ui, |ui| {
+            ScrollArea::horizontal().id_salt("sliders").auto_shrink(false).show(ui, |ui| ui.horizontal(|ui| {
+                for (name, of, m) in all {
+                    self.slider(ui, &name, of, m);
+                }
+            }));
+        });
+    }
+
+    fn slider(&mut self, ui: &mut Ui, name: &str, of: &lichtwerk_core::Modifiers, m: Modifier) {
+        let v = self.live.read(|e| e.modifier(of, m));
+        let start = of.values.get(&m).copied().unwrap_or(m.neutral());
+        let mut to = None;
+        let mut begin = false;
+        panel(FRAME).inner_margin(Margin::symmetric(8, 3)).show(ui, |ui| {
+            ui.set_width(150.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let moved = (v - start).abs() > 1e-6;
+                        let text = RichText::new(m.show(v)).small().color(if moved { ALERT } else { DIM });
+                        let r = ui.add(Label::new(text).selectable(false).sense(Sense::click())).on_hover_text("Click to go back to where it starts");
+                        if r.clicked() {
+                            to = Some(None);
+                        }
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.add(Label::new(RichText::new(m.label()).small()).selectable(false).truncate());
+                        });
+                    });
+                });
+                let mut place = m.place(v);
+                ui.spacing_mut().slider_width = 150.0;
+                let r = ui.add(Slider::new(&mut place, 0.0..=1.0).show_value(false));
+                r.widget_info(|| WidgetInfo::slider(true, place, format!("{} of {name}", m.label())));
+                if r.changed() {
+                    // Easy to put back in the middle by hand.
+                    let near = (place - m.place(m.neutral())).abs() < 0.015;
+                    to = Some(Some(if near { m.neutral() } else { m.at(place) }));
+                }
+                r.context_menu(|ui| {
+                    if ui.button("No change").on_hover_text("Where the cue is as it was made").clicked() {
+                        to = Some(Some(m.neutral()));
+                    }
+                    begin = ui.button("Always start here").clicked();
+                    self.midi_menu(ui, Job::Modifier { of: of.id, modifier: m });
+                });
+                ui.add(Label::new(RichText::new(name).small().color(DIM)).selectable(false).truncate());
+            });
+        });
+        if let Some(value) = to {
+            self.run(Command::Modify { of: of.id, modifier: m, value });
+        }
+        if begin {
+            let mut new = of.clone();
+            new.values.insert(m, v);
+            let r = self.live.edit("Change slider", |s| s.set_modifiers(new));
+            self.edited(r, "The slider starts here from now on");
+        }
     }
 
     fn cue_key(&mut self, ui: &mut Ui, r: Rect, cue: &Cue, on: bool) {
@@ -594,6 +700,12 @@ impl App {
             k(ui, if paused { "Resume" } else { "Pause" }, Command::PauseCuelist { on: None }, Job::CuelistPause);
             k(ui, if state.is_some() { "Stop" } else { "Start" }, Command::RunCuelist { on: None }, Job::CuelistStartStop);
         });
+        let (r, _) = ui.allocate_exact_size(vec2(410.0, 26.0), Sense::hover());
+        let (moved, k) = crossfader(ui, r, self.live.crossfader(), state.is_some());
+        k.context_menu(|ui| self.midi_menu(ui, Job::Crossfade));
+        if let Some(level) = moved {
+            self.run(Command::Crossfade { level, back: ui.input(|i| i.modifiers.shift), pick_up: false });
+        }
         let show = self.show.clone();
         for cue in page.cuelist.iter().filter_map(|c| show.cues.get(c)) {
             let (r, _) = ui.allocate_exact_size(vec2(410.0, 28.0), Sense::hover());
@@ -677,6 +789,21 @@ impl App {
                     }
                 });
             }
+            if has("color_spin") {
+                card(ui, "Colour wheel", 200.0, &mut |ui| {
+                    let r = &can["color_spin"]["turns_per_second"];
+                    let (lo, hi) = (r[0].as_f64().unwrap_or(0.0), r[1].as_f64().unwrap_or(1.0));
+                    let mut v = view::color_spin(&now).clamp(lo, hi);
+                    ui.spacing_mut().slider_width = 100.0;
+                    ui.label("Turns per second");
+                    let s = ui.add(Slider::new(&mut v, lo..=hi).max_decimals(2));
+                    s.widget_info(|| WidgetInfo::labeled(Role::Slider, true, "Colour wheel turns per second"));
+                    if s.changed() {
+                        set.push(("color_spin", json!(if v.abs() < (hi - lo) * 0.02 { 0.0 } else { v })));
+                    }
+                    ui.label(RichText::new("Runs through all colours of the wheel.").color(DIM));
+                });
+            }
             if has("pan") && has("tilt") {
                 card(ui, "Position", 240.0, &mut |ui| {
                     let range = |k: &str| can[k]["degrees"][1].as_f64().unwrap_or(0.0);
@@ -719,6 +846,36 @@ impl App {
                     slide(ui, "strobe_hz", "Strobe", if strobe { num(Prop::StrobeSpeed).unwrap_or(0.0) } else { 0.0 }, 0.0, 25.0, " Hz");
                 });
             }
+            let extra: Vec<_> = view::EMITTERS.iter().filter(|e| has(e.0)).collect();
+            if !extra.is_empty() || ["color_temperature", "green", "white_to_color"].iter().any(|k| has(k)) {
+                card(ui, "White and more", 250.0, &mut |ui| {
+                    ui.spacing_mut().slider_width = 120.0;
+                    let mut slide = |ui: &mut Ui, key: &'static str, label: &str, v: f64, lo: f64, hi: f64, unit: &str| {
+                        let mut v = v.clamp(lo, hi);
+                        if ui.add(Slider::new(&mut v, lo..=hi).text(label).suffix(unit).max_decimals(if hi > 1.0 { 0 } else { 2 })).changed() {
+                            set.push((key, json!(v)));
+                        }
+                    };
+                    if has("color_temperature") {
+                        let end = |i: usize| can["color_temperature"]["kelvin"][i].as_f64().unwrap_or(5600.0);
+                        let v = num(Prop::ColorTemperature).or(ui.data(|d| d.get_temp(Id::unique("kelvin")))).unwrap_or(5600.0);
+                        slide(ui, "color_temperature", "Warm to cold", v, end(0), end(1), " K");
+                    }
+                    for (key, prop, _, label) in &extra {
+                        slide(ui, key, label, num(prop.clone()).unwrap_or(0.0), 0.0, 1.0, "");
+                    }
+                    if has("green") {
+                        slide(ui, "green", "Green", num(Prop::GreenSaturation).unwrap_or(0.0), -1.0, 1.0, "");
+                    }
+                    if has("white_to_color") {
+                        slide(ui, "white_to_color", "White to colour", num(Prop::XfadeToColor).unwrap_or(1.0), 0.0, 1.0, "");
+                    }
+                });
+                // Where white is mixed from colours, nothing else knows the number.
+                if let Some(k) = set.iter().find(|s| s.0 == "color_temperature").and_then(|s| s.1.as_f64()) {
+                    ui.data_mut(|d| d.insert_temp(Id::unique("kelvin"), k));
+                }
+            }
             for w in view::WHEELS.iter().filter(|w| has(w.keys[0])) {
                 card(ui, w.label, if w.gobo { 268.0 } else { 220.0 }, &mut |ui| wheel_card(ui, w, &all, &w.now(&now), &can, &mut set));
             }
@@ -736,7 +893,7 @@ impl App {
                 .filter(|(k, v)| own.get(*k).is_some_and(|o| o.as_array().is_none_or(|a| !v.is_string() || a.contains(v))))
                 .map(|(k, v)| {
                     // Heads with a smaller range go as far as they can.
-                    let range = if own[*k]["degrees"].is_array() { &own[*k]["degrees"] } else { &own[*k]["turns_per_second"] };
+                    let range = ["degrees", "turns_per_second", "shakes_per_second", "kelvin"].iter().map(|u| &own[*k][*u]).find(|r| r.is_array()).unwrap_or(&serde_json::Value::Null);
                     let v = match (v.as_f64(), range[0].as_f64(), range[1].as_f64()) {
                         (Some(v), Some(lo), Some(hi)) => json!(v.clamp(lo, hi)),
                         _ => v.clone(),
@@ -1007,10 +1164,15 @@ impl App {
                 self.act(ctx, a);
             }
         }
-        if typing || self.more.open || self.describing() || self.learning.is_some() || self.asking.is_some() || self.naming.is_some() {
+        if ctx.text_edit_focused() || self.more.open || self.describing() || self.learning.is_some() || self.asking.is_some() || self.naming.is_some() {
             return;
         }
-        let pressed = |k| ctx.input(|i| i.key_pressed(k) && i.modifiers.is_none());
+        // Keys of the show come before our own.
+        let used = self.shortcuts(ctx);
+        if typing {
+            return;
+        }
+        let pressed = |k: Key| ctx.input(|i| i.key_pressed(k) && i.modifiers.is_none()) && !used.iter().any(|u| u == k.name());
         if pressed(Key::T) {
             self.run(Command::Tap);
         }
@@ -1083,7 +1245,9 @@ impl App {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.asking = Some(Next::Quit);
         }
+        self.keys_up(&ctx);
         self.keys(&ctx);
+        self.keep_last(false);
         // Flash cues end wherever the pointer is let go.
         if let Some(id) = self.flashing.filter(|_| !ctx.input(|i| i.pointer.any_down())) {
             self.flashing = None;
@@ -1097,7 +1261,7 @@ impl App {
             Panel::right("palette").default_size(240.0).frame(egui::Frame::NONE.fill(PANEL).inner_margin(10))
                 .show(ui, |ui| self.palette(ui));
         }
-        Panel::bottom("control").default_size(290.0).size_range(180.0..=560.0).resizable(true)
+        Panel::bottom("control").default_size(350.0).size_range(180.0..=560.0).resizable(true)
             .frame(egui::Frame::NONE.fill(PANEL).inner_margin(8)).show(ui, |ui| {
                 Panel::left("master").exact_size(76.0).show_separator_line(false).frame(egui::Frame::NONE.inner_margin(Margin { right: 10, ..Margin::ZERO }))
                     .show(ui, |ui| self.master(ui));
@@ -1148,6 +1312,22 @@ impl App {
             });
         let mut selected = std::mem::take(&mut self.selected);
         let before = selected.clone();
+        self.offer_bar(ui);
+        if self.live.is_blind() {
+            Panel::top("blind").exact_size(34.0).show_separator_line(false).frame(egui::Frame::NONE.fill(ALERT.gamma_multiply(0.25)).inner_margin(Margin::symmetric(12, 0))).show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.label("Trying out: the lights stay as they are. Only this preview changes.");
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button("Drop changes").on_hover_text("Go back to what the lights show").clicked() {
+                            self.act(&ctx, Action::DropBlind);
+                        }
+                        if ui.button("Show on lights").clicked() {
+                            self.act(&ctx, Action::Blind);
+                        }
+                    });
+                });
+            });
+        }
         CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
             let area = ui.max_rect();
             let things = self.scenery();
@@ -1182,6 +1362,9 @@ impl App {
             self.tab = Tab::Design;
         }
         self.selected = selected;
+        if self.selected != before {
+            self.live.select(self.selected.iter().copied().collect());
+        }
         self.connections(&ctx);
         self.midi_window(&ctx);
         self.learn_window(&ctx);
@@ -1201,6 +1384,7 @@ impl App {
 
     /// Ends playback. The outputs are sent dark first.
     pub fn quit(&mut self) {
+        self.keep_last(true);
         self.live.stop();
         if let Some(t) = self.engine.take() {
             let _ = t.join();
@@ -1217,11 +1401,11 @@ fn wheel_card(ui: &mut Ui, w: &view::Wheel, all: &[serde_json::Value], now: &vie
             choices.push(s);
         }
     }
-    let [spin, angle] = [(1, "turns_per_second"), (2, "degrees")].map(|(i, k)| {
+    let [spin, angle, shake, wheel] = [(1, "turns_per_second"), (2, "degrees"), (3, "shakes_per_second"), (4, "turns_per_second")].map(|(i, k)| {
         let r = &can[w.keys[i]][k];
         r[0].as_f64().zip(r[1].as_f64())
     });
-    let below = 28.0 * (spin.is_some() as u8 + angle.is_some() as u8) as f32;
+    let below = 28.0 * [spin, angle, shake, wheel].iter().flatten().count() as f32;
     ScrollArea::vertical().id_salt(w.label).max_height((ui.available_height() - below - 6.0).max(48.0)).auto_shrink([false, true]).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             for s in choices {
@@ -1244,27 +1428,31 @@ fn wheel_card(ui: &mut Ui, w: &view::Wheel, all: &[serde_json::Value], now: &vie
         });
     });
     let open = now.what == "open";
-    ui.add_enabled_ui(!open, |ui| {
-        ui.spacing_mut().slider_width = 100.0;
-        let mut slide = |ui: &mut Ui, key: &'static str, label: &str, mut v: f64, (lo, hi): (f64, f64), unit: &str, digits: usize| {
-            let r = ui.horizontal(|ui| {
-                let r = ui.add(Slider::new(&mut v, lo..=hi).suffix(unit).max_decimals(digits));
-                r.clone().labelled_by(ui.label(label).id);
-                r
-            }).inner.on_disabled_hover_text(format!("Pick a {} first", if w.gobo { "gobo" } else { "prism" }));
-            if r.changed() {
-                // Easy to stop: close to the middle is still.
-                let v = if digits > 0 && v.abs() < (hi - lo) * 0.02 { 0.0 } else { v };
-                set.push((key, json!(v)));
-            }
-        };
-        if let Some(r) = spin {
-            slide(ui, w.keys[1], "Turns per second", now.spin.clamp(r.0, r.1), r, "", 2);
+    ui.spacing_mut().slider_width = 100.0;
+    let mut slide = |ui: &mut Ui, on: bool, key: &'static str, label: &str, mut v: f64, (lo, hi): (f64, f64), unit: &str, digits: usize| {
+        let r = ui.add_enabled_ui(on, |ui| ui.horizontal(|ui| {
+            let r = ui.add(Slider::new(&mut v, lo..=hi).suffix(unit).max_decimals(digits));
+            r.clone().labelled_by(ui.label(label).id);
+            r
+        }).inner).inner.on_disabled_hover_text(format!("Pick a {} first", if w.gobo { "gobo" } else { "prism" }));
+        if r.changed() {
+            // Easy to stop: close to the middle is still.
+            let v = if digits > 0 && v.abs() < (hi - lo) * 0.02 { 0.0 } else { v };
+            set.push((key, json!(v)));
         }
-        if let Some(r) = angle {
-            slide(ui, w.keys[2], "Angle", now.angle.unwrap_or(r.0), r, "°", 0);
-        }
-    });
+    };
+    if let Some(r) = spin {
+        slide(ui, !open, w.keys[1], "Turns per second", now.spin.clamp(r.0, r.1), r, "", 2);
+    }
+    if let Some(r) = angle {
+        slide(ui, !open, w.keys[2], "Angle", now.angle.unwrap_or(r.0), r, "°", 0);
+    }
+    if let Some(r) = shake {
+        slide(ui, !open, w.keys[3], "Shakes per second", now.shake.clamp(r.0, r.1), r, "", 1);
+    }
+    if let Some(r) = wheel {
+        slide(ui, true, w.keys[4], "Whole wheel spin", now.wheel.clamp(r.0, r.1), r, "", 2);
+    }
 }
 
 /// What the menu of a preset asks for.

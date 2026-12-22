@@ -10,7 +10,7 @@ pub mod view;
 use library::Library;
 use lichtwerk_core::*;
 use lichtwerk_output::Output;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -37,9 +37,24 @@ pub enum Command {
     RunCuelist { on: Option<bool> },
     /// Holds the time until the next cue.
     PauseCuelist { on: Option<bool> },
+    /// Fades to the next cue of the list by hand, or with `back` to the one
+    /// before. The slider goes from one end to the other, then back again for
+    /// the cue after. A control that can be elsewhere sets `pick_up`: it must
+    /// come to an end first instead of making the lights jump.
+    Crossfade { level: f64, #[serde(default)] back: bool, #[serde(default)] pick_up: bool },
     Master { level: f64 },
     Blackout { on: bool },
     Freeze { on: bool },
+    /// While blind, the lights go on as they were and only the preview shows
+    /// what changes. `keep` decides what becomes of it at the end.
+    Blind { on: bool, #[serde(default = "yes")] keep: bool },
+    /// `of` is the id of the [`Modifiers`]; `None` goes back to the start value.
+    Modify { of: Uuid, modifier: Modifier, value: Option<f64> },
+    /// The beat, or with `downbeat` the bar, begins now.
+    Sync { downbeat: bool },
+    /// Values as they are inside a show, by hand.
+    SetProps { fixtures: Vec<Uuid>, props: Props },
+    ClearProps { fixtures: Vec<Uuid>, props: Vec<Prop> },
     Tempo { bpm: f64 },
     Tap,
     SetFixtures { fixtures: Vec<String>, values: BTreeMap<String, Json> },
@@ -51,6 +66,10 @@ pub enum Command {
     PresetOff { preset: Uuid },
     /// All fixtures if none are named.
     ClearFixtures { #[serde(default)] fixtures: Vec<String> },
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// How many edits can be undone.
@@ -73,6 +92,32 @@ struct Session {
     run: Option<Run>,
     /// Cues that are on but belong to a page that is not shown.
     waiting: BTreeSet<Uuid>,
+    /// The end where the crossfade slider rests or came from, 0 or 1.
+    end: f64,
+}
+
+/// What is on, to be brought back another time.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub page: String,
+    /// With their faders, in the order they went on.
+    pub cues: Vec<(Uuid, f64)>,
+    /// On, but on pages not shown.
+    pub waiting: Vec<Uuid>,
+    pub presets: Vec<Uuid>,
+    pub modifiers: Vec<(Uuid, Modifier, f64)>,
+    pub by_hand: Look,
+    pub master: f64,
+    pub bpm: f64,
+    pub blackout: bool,
+}
+
+impl Snapshot {
+    /// Nothing worth bringing back?
+    pub fn is_empty(&self) -> bool {
+        self.cues.is_empty() && self.waiting.is_empty() && self.presets.is_empty() && self.modifiers.is_empty()
+            && self.by_hand.is_empty() && self.master == 1.0 && !self.blackout
+    }
 }
 
 /// The cue of a cuelist that is on.
@@ -153,6 +198,10 @@ struct Out {
 pub struct Live {
     engine: Mutex<Engine>,
     session: Mutex<Session>,
+    /// What the lights get while the user works blind. Locked after both.
+    blind: Mutex<Option<(Engine, Session)>>,
+    /// Lights selected in the window.
+    selected: Mutex<Vec<Uuid>>,
     library: Mutex<Library>,
     /// Locked after the engine.
     shared: Mutex<Shared>,
@@ -186,6 +235,8 @@ impl Live {
         let live = Arc::new(Live {
             engine: Mutex::new(Engine::new(show)),
             session: Mutex::default(),
+            blind: Mutex::default(),
+            selected: Mutex::default(),
             library: Mutex::default(),
             shared: Mutex::default(),
             started: Instant::now(),
@@ -203,7 +254,15 @@ impl Live {
                     let now = l.now();
                     lock(&l.shared).follow(&mut e, now);
                     follow_cuelist(&mut e, &mut lock(&l.session), now);
-                    e.tick(now)
+                    let frame = e.tick(now);
+                    match &mut *lock(&l.blind) {
+                        Some((out, session)) => {
+                            out.keep_time(&e);
+                            follow_cuelist(out, session, now);
+                            out.tick(now)
+                        }
+                        None => frame,
+                    }
                 };
                 // A universe that is gone from the show would keep its last look.
                 let now: Vec<u16> = frame.keys().copied().collect();
@@ -252,6 +311,7 @@ impl Live {
         new.set_tempo(e.bpm, self.now(), true);
         *e = new;
         *lock(&self.session) = Session::default();
+        *lock(&self.blind) = None;
         drop(e);
         // Universes the new show does not use would keep their last look.
         lock(&self.outputs).iter_mut().for_each(|o| o.send(&dark));
@@ -410,9 +470,91 @@ impl Live {
         })
     }
 
+    /// What the lights show now, without cues that are only on while held.
+    pub fn snapshot(&self) -> Snapshot {
+        let e = lock(&self.engine);
+        let s = lock(&self.session);
+        let blind = lock(&self.blind);
+        let (e, s) = blind.as_ref().map_or((&*e, &*s), |(e, s)| (e, s));
+        let show = e.show();
+        let mut modifiers: Vec<_> = e.moved().collect();
+        modifiers.sort_by_key(|m| (m.0, m.1));
+        Snapshot {
+            page: show.pages.get(s.page).map(|p| p.name.clone()).unwrap_or_default(),
+            cues: e.active_cues().into_iter().filter(|c| show.cues.get(c).is_some_and(|c| !c.flash))
+                .map(|c| (c, e.cue_level(c).unwrap_or(1.0))).collect(),
+            waiting: s.waiting.iter().copied().collect(),
+            presets: e.active_presets(),
+            modifiers, by_hand: e.overrides.clone(), master: e.master, bpm: e.bpm, blackout: e.blackout,
+        }
+    }
+
+    /// Brings back a snapshot in place of what is on. What is gone from the
+    /// show since is left out.
+    pub fn restore(&self, of: &Snapshot) {
+        let now = self.now();
+        let mut e = lock(&self.engine);
+        let mut s = lock(&self.session);
+        let show = e.show_arc();
+        e.active_cues().into_iter().for_each(|c| e.release(c, now, 0.0));
+        e.active_presets().into_iter().for_each(|p| e.deactivate_preset(p, now, 0.0));
+        s.waiting = of.waiting.iter().copied().filter(|c| show.cues.contains_key(c)).collect();
+        let page = show.pages.iter().position(|p| p.name == of.page).unwrap_or(s.page);
+        show_page(&mut e, &mut s, &show, page, 0.0, now);
+        for (c, level) in of.cues.iter().filter(|c| show.cues.contains_key(&c.0)) {
+            if elsewhere(&show, *c, page).is_some() {
+                s.waiting.insert(*c);
+            } else {
+                e.activate(*c, now, Some(0.0));
+                e.set_level(*c, *level);
+            }
+        }
+        for p in &of.presets {
+            e.activate_preset(*p, now, 0.0);
+        }
+        for (id, m, v) in &of.modifiers {
+            if show.all_modifiers().any(|x| x.id == *id) {
+                e.set_modifier(*id, *m, Some(*v));
+            }
+        }
+        e.overrides = of.by_hand.iter().filter(|(id, _)| show.fixtures.iter().any(|f| f.id == **id)).map(|(id, l)| (*id, l.clone())).collect();
+        e.master = of.master.clamp(0.0, 1.0);
+        e.blackout = of.blackout;
+        if !show.link {
+            e.set_tempo(of.bpm, now, false);
+        }
+    }
+
+    /// Switches on the cues that are meant to be on from the start.
+    pub fn startup(&self) {
+        for c in self.show().cues.values().filter(|c| c.startup) {
+            let _ = self.apply(Command::Activate { cue: c.id.to_string(), fade: None });
+        }
+    }
+
+    /// Where the crossfade slider stands, 0..1.
+    pub fn crossfader(&self) -> f64 {
+        let e = lock(&self.engine);
+        let end = lock(&self.session).end;
+        (end - e.crossfading().unwrap_or(0.0)).abs()
+    }
+
     /// Looks at the engine between two frames. Keep it short.
     pub fn read<R>(&self, f: impl FnOnce(&Engine) -> R) -> R {
         f(&lock(&self.engine))
+    }
+
+    pub fn is_blind(&self) -> bool {
+        lock(&self.blind).is_some()
+    }
+
+    /// Tells other programs which lights "selected" means.
+    pub fn select(&self, lights: Vec<Uuid>) {
+        *lock(&self.selected) = lights;
+    }
+
+    pub fn selected(&self) -> Vec<Uuid> {
+        lock(&self.selected).clone()
     }
 
     pub fn page(&self) -> usize {
@@ -487,6 +629,9 @@ impl Live {
             "master": e.master,
             "blackout": e.blackout,
             "frozen": e.is_frozen(),
+            "blind": lock(&self.blind).is_some(),
+            "selected_in_window": show.fixtures.iter().filter(|f| lock(&self.selected).contains(&f.id)).map(|f| &f.name).collect::<Vec<_>>(),
+            "modifiers": view::modifiers(&e, page),
             "bpm": (e.bpm * 100.0).round() / 100.0,
             "ableton_link": { "on": show.link, "other_programs": lock(&self.shared).peers() },
             "outputs": outputs.iter().map(|(name, problem)| json!({ "name": name, "problem": problem })).collect::<Vec<_>>(),
@@ -627,19 +772,125 @@ impl Live {
                 }
                 if r.paused.is_some() { "cuelist paused" } else { "cuelist runs" }.into()
             }
+            Command::Crossfade { level, back, pick_up } => {
+                let level = unit(level, "crossfade")?;
+                // Not every fader reaches its ends exactly.
+                let level = if level < 0.002 { 0.0 } else if level > 0.998 { 1.0 } else { level };
+                if e.crossfading().is_none() {
+                    let far = (level - s.end).abs();
+                    if pick_up && far > 0.2 {
+                        if (0.1..=0.9).contains(&level) {
+                            return Ok("move the crossfade slider to one end first".into());
+                        }
+                        s.end = level.round();
+                        return Ok("crossfade ready".into());
+                    }
+                    if far == 0.0 {
+                        return Ok("crossfade ready".into());
+                    }
+                    let page = show.pages.get(s.page).filter(|p| !p.cuelist.is_empty()).ok_or("the page on show has no cuelist")?;
+                    let (from, to) = neighbours(&e, page, back);
+                    let from = from.ok_or("start the cuelist first")?;
+                    let to = to.filter(|to| *to != from).ok_or(if back { "there is no cue before this one" } else { "there is no cue after this one" })?;
+                    if !e.crossfade(from, to, now) {
+                        return Err("these cues cannot fade into each other".into());
+                    }
+                }
+                let x = (level - s.end).abs();
+                e.crossfade_to(x, now);
+                if x == 1.0 {
+                    s.end = level;
+                }
+                format!("crossfade at {:.0} %", x * 100.0)
+            }
             Command::Master { level } => {
                 e.master = unit(level, "master")?;
                 format!("master at {:.0} %", level * 100.0)
             }
             Command::Blackout { on } => {
                 e.blackout = on;
+                // Darkness must not wait.
+                if let Some((out, _)) = &mut *lock(&self.blind) {
+                    out.blackout = on;
+                }
                 if on { "blackout" } else { "blackout released" }.into()
             }
             Command::Freeze { on } => {
                 if on != e.is_frozen() {
                     e.set_frozen(on, now);
+                    if let Some((out, _)) = &mut *lock(&self.blind) {
+                        out.set_frozen(on, now);
+                    }
                 }
                 if on { "output frozen" } else { "output running" }.into()
+            }
+            Command::Blind { on, keep } => {
+                let mut blind = lock(&self.blind);
+                match (on, blind.is_some()) {
+                    (true, false) => {
+                        let session = Session { page: s.page, run: s.run, waiting: s.waiting.clone(), end: s.end, ..Session::default() };
+                        *blind = Some((e.clone(), session));
+                    }
+                    (false, true) => if let Some((mut out, session)) = blind.take().filter(|_| !keep) {
+                        // Changes to the show itself stay; undo is for them.
+                        (s.run, s.waiting, s.end) = (session.run, session.waiting, session.end);
+                        let page = show.pages.get(session.page).map_or(s.page, |_| session.page);
+                        out.set_show(show.clone());
+                        out.keep_time(&e);
+                        *e = out;
+                        show_page(&mut e, &mut s, &show, page, 0.0, now);
+                    }
+                    _ => {}
+                }
+                match (on, keep) {
+                    (true, _) => "blind: the lights stay as they are",
+                    (false, true) => "the lights show your changes",
+                    (false, false) => "back to what the lights show",
+                }.into()
+            }
+            Command::Modify { of, modifier, value } => {
+                if value.is_some_and(|v| !v.is_finite()) {
+                    return Err("that is not a number".into());
+                }
+                let to = show.all_modifiers().find(|m| m.id == of).ok_or("what this changes is gone")?;
+                e.set_modifier(of, modifier, value);
+                format!("{} {}", modifier.label(), modifier.show(e.modifier(to, modifier)))
+            }
+            Command::Sync { .. } if lock(&self.shared).peers() > 0 => return Err("The beat comes from Ableton Link.".into()),
+            Command::Sync { downbeat } => {
+                let bpm = e.bpm;
+                if downbeat {
+                    // The nearest bar begins now.
+                    let beat = e.beat(now);
+                    e.follow(bpm, beat - beat.rem_euclid(BAR), BAR, now);
+                } else {
+                    e.set_tempo(bpm, now, true);
+                }
+                lock(&self.shared).offer(&e, now);
+                "beat set".into()
+            }
+            Command::SetProps { fixtures, props } => {
+                if props.values().any(|v| v.num().is_some_and(|n| !n.is_finite())) {
+                    return Err("that is not a number".into());
+                }
+                let mut n = 0;
+                for f in show.fixtures.iter().filter(|f| fixtures.contains(&f.id)) {
+                    e.overrides.entry(f.id).or_default().all.extend(props.clone());
+                    n += 1;
+                }
+                format!("{n} fixture(s) set")
+            }
+            Command::ClearProps { fixtures, props } => {
+                for id in fixtures {
+                    if let Some(f) = e.overrides.get_mut(&id) {
+                        f.all.retain(|p, _| !props.contains(p));
+                        f.beams.values_mut().for_each(|b| b.retain(|p, _| !props.contains(p)));
+                        if f.all.is_empty() && f.beams.values().all(|b| b.is_empty()) {
+                            e.overrides.remove(&id);
+                        }
+                    }
+                }
+                "manual values cleared".into()
             }
             // The music sets the tempo then. A slip here must not change it for the band.
             Command::Tempo { .. } | Command::Tap if lock(&self.shared).peers() > 0 => {
@@ -741,6 +992,11 @@ fn follow_cuelist(e: &mut Engine, s: &mut Session, now: f64) {
         s.run = None;
         return;
     };
+    if e.crossfading().is_some() {
+        // Its time begins when the hand is done.
+        s.run = Some(Run { cue, from: now, paused: None });
+        return;
+    }
     let run = *s.run.insert(match s.run {
         Some(r) if r.cue == cue => r,
         // The hold time begins once the cue is fully in.
@@ -760,21 +1016,11 @@ fn follow_cuelist(e: &mut Engine, s: &mut Session, now: f64) {
 /// Returns the new cue.
 fn step_cuelist(e: &mut Engine, s: &mut Session, page: &Page, back: bool, fade: Option<f64>, now: f64) -> Option<Uuid> {
     let show = e.show_arc();
-    let active = e.active_cues();
-    let at = page.cuelist.iter().position(|c| active.contains(c));
-    let n = page.cuelist.len();
-    let use_it = |i: &usize| show.cues.get(&page.cuelist[*i]).is_some_and(|c| !c.skip);
-    let next = match (at, back) {
-        (None, false) => (0..n).find(use_it),
-        (None, true) => (0..n).rev().find(use_it),
-        (Some(i), false) => (i + 1..n).find(use_it).or_else(|| if page.loops { (0..=i).find(use_it) } else { None }),
-        (Some(i), true) => (0..i).rev().find(use_it).or_else(|| if page.loops { (i..n).rev().find(use_it) } else { None }),
-    };
+    let (current, next) = neighbours(e, page, back);
     // A cue's fade time is for leaving it.
-    let current = at.map(|i| page.cuelist[i]);
     let left = current.and_then(|c| show.cues.get(&c));
-    let fade = fade.or_else(|| left.map(|c| c.fade_out));
-    match (current, next.map(|i| page.cuelist[i])) {
+    let fade = fade.or_else(|| left.map(|c| c.fade_out * e.fade_scale(c.id)));
+    match (current, next) {
         (Some(c), Some(n)) if c == n => {
             // The only cue of a loop starts its time again.
             e.release(c, now, 0.0);
@@ -796,6 +1042,22 @@ fn step_cuelist(e: &mut Engine, s: &mut Session, page: &Page, back: bool, fade: 
         }
         _ => current,
     }
+}
+
+/// The cue of a list that is on, and the one that comes next.
+fn neighbours(e: &Engine, page: &Page, back: bool) -> (Option<Uuid>, Option<Uuid>) {
+    let show = e.show();
+    let active = e.active_cues();
+    let at = page.cuelist.iter().position(|c| active.contains(c));
+    let n = page.cuelist.len();
+    let use_it = |i: &usize| show.cues.get(&page.cuelist[*i]).is_some_and(|c| !c.skip);
+    let next = match (at, back) {
+        (None, false) => (0..n).find(use_it),
+        (None, true) => (0..n).rev().find(use_it),
+        (Some(i), false) => (i + 1..n).find(use_it).or_else(|| if page.loops { (0..=i).find(use_it) } else { None }),
+        (Some(i), true) => (0..i).rev().find(use_it).or_else(|| if page.loops { (i..n).rev().find(use_it) } else { None }),
+    };
+    (at.map(|i| page.cuelist[i]), next.map(|i| page.cuelist[i]))
 }
 
 fn by_hand(e: &Engine) -> Result<Look, String> {
