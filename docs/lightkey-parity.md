@@ -13,7 +13,7 @@ real show first.
 - [x] Groups of cues in a list, also inside each other
 - [x] Cues that are lit for half a second when the show closes
 - [x] Operating buttons, faders and the list of the Live page with the keyboard
-- [ ] Moving the sliders of cues and typing exact values with the keyboard
+- [x] Moving the sliders of cues and typing exact values with the keyboard
 - [x] Locking with a password, also down to the Live page only; buttons that need unlocking
 - [ ] Unlocking with Touch ID or Apple Watch
 - [x] Full screen
@@ -25,11 +25,11 @@ real show first.
 - [x] Fanning: spreading a value over the selected lights or their LEDs (the result is kept, not
   the spread itself, so opening it again starts from the outer lights)
 - [x] Copying values from one light to others, also to other types
-- [ ] Copying effects from one light to others
+- [x] Copying effects from one light to others (as a new preset, since our effects live in presets)
 - [x] Favourite colours, imported too
 - [x] Setting single LEDs, rings or halves of a light by hand, picked on screen or by number
 - [x] Groups of lights, imported too; selecting all of one type, in one area or with arrow keys
-- [ ] Selecting lights by typing their name
+- [x] Selecting lights by typing their name, or one after the other in the order of names
 - [x] Default values per light: set, take over, go back to the original
 - [x] Movement speed, and every way a shutter can flash
 - [ ] Frost pulses, and how fast shutter pulses and random strobe go
@@ -37,22 +37,25 @@ real show first.
 - [ ] 11 of the 14 built-in movement paths (we have ten of our own)
 - [x] Fade curves of sequences and steps, and for single lights or properties
 - [ ] Importing the fade curves of sequences and swinging gobos (no project at hand has any, so names are guesses)
-- [ ] Effect templates; finding the cues that use a preset; exporting presets
+- [x] Effect templates; searching the palette, finding the cues that use a preset and presets in no cue
+- [x] Taking presets from another show, with other lights
+- [ ] Importing effect templates (none in the projects at hand)
 
 ## Lights
 
 - [ ] Effect programs and other channels of a light's own; lamp on and off
-- [ ] Taking lights out of use without deleting them; printing the patch
+- [x] Taking lights out of use without deleting them; printing the patch
+- [ ] Importing which lights are out of use (no project at hand has any)
 - [ ] Gobo and colour wheels and matrices in hand-made types
 - [ ] Philips Hue
 
 ## Connections
 
 - [ ] Open DMX USB, Eurolite PRO MK2, ESP Net, OLA
-- [ ] DMX input, OS2L (VirtualDJ), sending MIDI to other programs
+- [ ] DMX input; announcing OS2L on Windows and Linux (VirtualDJ needs the address there)
 - [ ] MIDI: shift button, new Live Triggers, imported bindings for faders and sliders
-- [ ] Starting and stopping with Ableton Link
-- [ ] OSC over TCP, `skip`, `pause` for lists on hidden pages, custom properties
+- [x] OSC over TCP, `skip`
+- [ ] OSC: `pause` for lists on hidden pages, custom properties
 
 ## Beyond Lightkey
 

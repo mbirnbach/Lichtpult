@@ -60,7 +60,6 @@ fn on_grid(p: Pos2) -> [f64; 2] {
     [(step(p.x - 5.0) + 5.0).max(5.0), (step(p.y - 7.0) + 7.0).max(7.0)]
 }
 
-pub const MARK: Color32 = Color32::from_rgb(120, 200, 255);
 
 pub fn preset_name(show: &Show, p: &Uuid) -> String {
     show.presets.get(p).map_or(String::new(), |p| if p.name.starts_with(OWN) { "Values set by hand".into() } else { p.name.clone() })
@@ -651,7 +650,7 @@ impl App {
     fn inspect_cue(&mut self, ui: &mut Ui, show: &Show, cue: &mut Cue, fader: &mut Option<bool>) {
         let (on, by_hand) = self.live.read(|e| (e.active_cues().contains(&cue.id), !e.overrides.is_empty()));
         field(ui, "Cue name", &mut cue.name);
-        let mut hit = None;
+        let (mut hit, mut find, mut change) = (None, None, None);
         let inside = panel(FRAME).show(ui, |ui| {
             ui.set_width(ui.available_width());
             if cue.presets.is_empty() {
@@ -666,13 +665,32 @@ impl App {
                         if x.clicked() {
                             hit = Some(*p);
                         }
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(Label::new(&name).truncate()));
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            // Values set by hand are not in the palette.
+                            if show.presets.get(p).is_none_or(|p| p.name.starts_with(OWN)) {
+                                ui.add(Label::new(&name).truncate());
+                                return;
+                            }
+                            let k = ui.add(egui::Button::new(&name).frame(false).truncate()).on_hover_text("Click to find it in the palette, double-click to change it");
+                            if k.double_clicked() {
+                                change = Some(*p);
+                            } else if k.clicked() {
+                                find = Some(*p);
+                            }
+                        });
                     });
                 });
             }
         }).response;
         if let Some(p) = hit {
             cue.presets.retain(|x| *x != p);
+        }
+        if let Some(p) = find {
+            self.palette_open = true;
+            self.seek.show(p);
+        }
+        if let Some(p) = change {
+            self.edit_preset(p);
         }
         if let Some(preset) = DragAndDrop::payload::<Uuid>(ui.ctx()) {
             if ui.input(|i| i.pointer.latest_pos()).is_some_and(|p| inside.rect.contains(p)) {

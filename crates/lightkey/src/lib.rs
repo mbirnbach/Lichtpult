@@ -41,6 +41,9 @@ pub fn import(name: &str, bytes: &[u8]) -> Result<Import, Error> {
     if let Some(d) = archive.top("defaultsPreset") {
         r.show.defaults = r.store(d).0;
     }
+    if archive.top("effectTemplates").is_some_and(|t| !t.list().is_empty()) {
+        r.warn("effect templates are not imported");
+    }
     if let Some(root) = archive.top("rootPresetGroup") {
         r.show.palette = r.palette(root, 0);
     }
@@ -250,6 +253,7 @@ impl Reader {
                     pixels: pixels.min(512) as u16,
                     columns: if int(f, "flexHeight") > 1 { int(f, "flexWidth").clamp(1, 512) as u16 } else { 0 },
                     ignores_master: flag(f, "ignoresMasterIntensity"),
+                    disabled: false,
                     pan_limits: (limit("panLowerLimit"), limit("panUpperLimit")),
                     tilt_limits: (limit("tiltLowerLimit"), limit("tiltUpperLimit")),
                     placement: None,
@@ -1356,7 +1360,7 @@ mod tests {
             address: 0,
             pixels: 1,
             columns: 0,
-            ignores_master: false,
+            ignores_master: false, disabled: false,
             pan_limits: (None, None),
             tilt_limits: (None, None),
             placement: Some(Placement { x: *x, y: 0.0, height_m: None, home_deg: 0.0, rotation_deg: 0.0, pan_inverted: false, size: (0.0, 0.0), line: vec![] }),

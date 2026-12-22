@@ -45,7 +45,7 @@ fn small() -> Show {
     s.universes.push(Universe { number: 1, label: Default::default(), priority: 100, refresh_hz: Default::default() });
     for (n, x) in [(10, 0.0), (11, 50.0)] {
         s.fixtures.push(Fixture {
-            id: id(n), name: format!("L{n}"), profile: id(1), mode: 0, universe: 1, address: n as u16 - 10, pixels: 1, columns: 0, ignores_master: false,
+            id: id(n), name: format!("L{n}"), profile: id(1), mode: 0, universe: 1, address: n as u16 - 10, pixels: 1, columns: 0, ignores_master: false, disabled: false,
             pan_limits: (None, None), tilt_limits: (None, None),
             placement: Some(Placement { x, y: 0.0, height_m: None, home_deg: 0.0, rotation_deg: 0.0, pan_inverted: false, size: (0.0, 0.0), line: vec![] }),
         });
@@ -171,7 +171,7 @@ fn save_a_preset_and_the_show() {
     set(0.8);
     h.run_steps(3);
     click(&mut h, "Save as preset");
-    h.get_by_role(Role::TextInput).type_text("Warm");
+    h.get_by_role_and_label(Role::TextInput, "New name").type_text("Warm");
     h.run_steps(3);
     click(&mut h, "Save preset");
     // The new preset takes over, so the light stays as it was.
@@ -204,7 +204,7 @@ fn unsaved_changes_are_not_lost_silently() {
     live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec!["L10".into()], values: [("dimmer".to_string(), 1.into())].into(), leds: vec![] }).unwrap();
     h.run_steps(2);
     click(&mut h, "Save as preset");
-    h.get_by_role(Role::TextInput).type_text("Keep");
+    h.get_by_role_and_label(Role::TextInput, "New name").type_text("Keep");
     h.run_steps(3);
     click(&mut h, "Save preset");
     click(&mut h, "File");
@@ -1777,4 +1777,322 @@ fn some_values_fade_in_their_own_way() {
     click(&mut h, "Dimmer, Colour");
     click(&mut h, "Remove");
     assert!(cue().fade_in_parts.is_empty());
+}
+
+fn picked(live: &lichtwerk_live::Live) -> Vec<String> {
+    let on = live.selected();
+    let mut v: Vec<String> = live.show().fixtures.iter().filter(|f| on.contains(&f.id)).map(|f| f.name.clone()).collect();
+    v.sort();
+    v
+}
+
+fn type_keys(h: &mut Harness<'static, Option<App>>, keys: &[Key]) {
+    for k in keys {
+        // As the system sends it: the key and its letter together.
+        use eframe::egui::Event;
+        let key = |pressed| Event::Key { key: *k, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+        h.input_mut().events.extend([key(true), Event::Text(k.name().to_lowercase()), key(false)]);
+        h.run_steps(2);
+    }
+}
+
+#[test]
+fn pick_lights_by_typing() {
+    let (mut h, live) = harness(stage_show());
+    click(&mut h, "Design");
+    type_keys(&mut h, &[Key::H]);
+    assert_eq!(picked(&live).len(), 4);
+    type_keys(&mut h, &[Key::E, Key::A, Key::D, Key::Num3]);
+    assert_eq!(picked(&live), ["Head 3"]);
+    assert_eq!(live.selected().len(), 1);
+    // After a pause a new name starts. A wrong one keeps what is selected.
+    std::thread::sleep(Duration::from_millis(1300));
+    type_keys(&mut h, &[Key::P, Key::Num2]);
+    assert_eq!(picked(&live), ["Par 2"]);
+    type_keys(&mut h, &[Key::X]);
+    assert_eq!(picked(&live), ["Par 2"]);
+    h.key_press_modifiers(Modifiers::CTRL, Key::Tab);
+    h.run_steps(2);
+    assert_eq!(picked(&live), ["Par 3"]);
+    h.key_press_modifiers(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab);
+    h.run_steps(2);
+    assert_eq!(picked(&live), ["Par 2"]);
+    // No light starts with B, so this is still the blackout.
+    std::thread::sleep(Duration::from_millis(1300));
+    type_keys(&mut h, &[Key::B]);
+    assert!(live.read(|e| e.blackout));
+    type_keys(&mut h, &[Key::B]);
+    // With such a light it is not, except where buttons are played.
+    live.edit("Rename", |s| { s.fixtures[0].name = "Bar 1".into(); Ok(()) }).unwrap();
+    h.run_steps(2);
+    std::thread::sleep(Duration::from_millis(1300));
+    type_keys(&mut h, &[Key::B]);
+    assert_eq!(picked(&live), ["Bar 1"]);
+    assert!(!live.read(|e| e.blackout));
+    click(&mut h, "Live");
+    std::thread::sleep(Duration::from_millis(1300));
+    type_keys(&mut h, &[Key::B]);
+    assert!(live.read(|e| e.blackout));
+}
+
+#[test]
+fn effects_go_to_other_lights() {
+    let (mut h, live) = harness(stage_show());
+    let ids = |s: &str| live.show().fixtures.iter().filter(|f| f.name.starts_with(s)).map(|f| f.id).collect::<std::collections::BTreeSet<_>>();
+    click(&mut h, "Design");
+    type_keys(&mut h, &[Key::P]);
+    click(&mut h, "New effect");
+    click(&mut h, "Rainbow");
+    // Copied from one light, with a fixed value beside it.
+    click(&mut h, "Design");
+    click(&mut h, "Par 1");
+    assert_eq!(picked(&live), ["Par 1"]);
+    click(&mut h, "Copy");
+    std::thread::sleep(Duration::from_millis(1300));
+    type_keys(&mut h, &[Key::H]);
+    assert_eq!(picked(&live).len(), 4);
+    click(&mut h, "Paste");
+    let names: Vec<String> = live.show().presets.values().map(|p| p.name.clone()).collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    let new = live.show().presets.values().find(|p| p.name != "Rainbow").unwrap().clone();
+    assert_eq!(new.effect_lights(), ids("Head"));
+    assert_eq!(preset(&live, "Rainbow").effect_lights(), ids("Par"));
+    // It runs, and nothing set by hand lies over it.
+    assert_eq!(live.read(|e| e.active_presets().len()), 2);
+    assert!(live.read(|e| e.overrides.values().all(|l| !l.all.contains_key(&Prop::Color))));
+    let head = *ids("Head").first().unwrap();
+    let color = || live.read(|e| format!("{:?}", e.resolved()[&head][0].get(&Prop::Color)));
+    let first = color();
+    wait("colours to move", || color() != first);
+    h.run_steps(3);
+    shot(&mut h, "paste_effect");
+
+    // Kept as a template, used again, renamed and deleted.
+    let id = live.show().presets.iter().find(|p| p.1.name == "Rainbow").map(|p| *p.0).unwrap();
+    h.state_mut().as_mut().unwrap().edit_preset(id);
+    h.run_steps(3);
+    click(&mut h, "Save as template");
+    h.get_by_role_and_label(Role::TextInput, "New name").type_text("My rainbow");
+    h.run_steps(2);
+    click(&mut h, "Save template");
+    assert_eq!(live.show().templates[0].name, "My rainbow");
+    click(&mut h, "New effect");
+    shot(&mut h, "template");
+    click(&mut h, "My rainbow");
+    assert_eq!(preset(&live, "My rainbow").effect_lights(), ids("Head"));
+    click(&mut h, "New effect");
+    // The preset of that name is in the palette on the right.
+    let of_mine = |h: &Harness<'static, Option<App>>| h.get_all_by_role_and_label(Role::Button, "My rainbow").min_by(|a, b| a.rect().left().total_cmp(&b.rect().left())).unwrap().rect().center();
+    let at = of_mine(&h);
+    for pressed in [true, false] {
+        h.event(eframe::egui::Event::PointerMoved(at));
+        h.event(eframe::egui::Event::PointerButton { pos: at, button: eframe::egui::PointerButton::Secondary, pressed, modifiers: Modifiers::NONE });
+    }
+    h.run_steps(3);
+    h.get_all_by_label("Delete").last().unwrap().click();
+    h.run_steps(3);
+    assert!(live.show().templates.is_empty());
+    live.undo(false).unwrap();
+    assert_eq!(live.show().templates.len(), 1);
+}
+
+#[test]
+fn find_presets_and_their_cues() {
+    let mut s = small();
+    let (free, deep) = (Uuid::from_u128(22), Uuid::from_u128(23));
+    s.presets.insert(free, Preset { name: "Spare".into(), ..s.presets[&Uuid::from_u128(20)].clone() });
+    s.presets.insert(deep, Preset { name: "Hidden".into(), ..s.presets[&Uuid::from_u128(20)].clone() });
+    let group = |name: &str, children| PaletteNode::Group { name: name.into(), exclusive: false, children };
+    s.palette.push(PaletteNode::Preset(free));
+    s.palette.push(group("Outer", vec![group("Inner", vec![PaletteNode::Preset(deep)])]));
+    s.cues.get_mut(&Uuid::from_u128(30)).unwrap().presets.push(deep);
+    let (mut h, live) = harness(s);
+    assert!(h.query_by_label("Hidden").is_none(), "its group is closed");
+    // Searching opens groups, and closes them again.
+    h.get_by_role_and_label(Role::TextInput, "Find a preset").click();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::TextInput, "Find a preset").type_text("hid");
+    h.run_steps(4);
+    assert!(h.query_by_label("Hidden").is_some() && h.query_by_label("Spare").is_none());
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.key_press(Key::Backspace);
+    h.run_steps(4);
+    assert!(h.query_by_label("Hidden").is_none() && h.query_by_label("Spare").is_some());
+    click(&mut h, "Unused");
+    assert!(h.query_by_label("Spare").is_some() && h.query_by_label("Preset 10").is_none());
+    click(&mut h, "Unused");
+
+    // From the preset to its cue, on another page.
+    live.edit("New page", |s| Ok(s.add_page("Second"))).unwrap();
+    live.apply(lichtwerk_live::Command::Page { page: "Second".into(), fade: None }).unwrap();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Preset 10").click_secondary();
+    h.run_steps(3);
+    click(&mut h, "Where it is used");
+    h.run_steps(4);
+    shot(&mut h, "where_used");
+    click(&mut h, "Main: Half");
+    h.run_steps(3);
+    assert_eq!(live.page(), 0);
+    h.get_by_role_and_label(Role::TextInput, "Cue name");
+    // And back: its groups open and it is marked.
+    click(&mut h, "Hidden");
+    for _ in 0..30 {
+        h.step();
+    }
+    assert_eq!(h.get_all_by_label("Hidden").count(), 2);
+    shot(&mut h, "found_preset");
+}
+
+#[test]
+fn connect_music_programs() {
+    let (mut h, live) = harness(small());
+    click(&mut h, "Connections");
+    click(&mut h, "Let VirtualDJ set the beat and switch cues");
+    assert_eq!(live.show().os2l, Os2lFrom::Here, "the network only if asked for");
+    click(&mut h, "Also from other computers in the network");
+    assert_eq!(live.show().os2l, Os2lFrom::Network);
+    // Nothing starts without Link.
+    click(&mut h, "Start and stop the cuelist with the music");
+    assert!(!live.show().link_start);
+    shot(&mut h, "virtualdj");
+    click(&mut h, "Let VirtualDJ set the beat and switch cues");
+    assert_eq!(live.show().os2l, Os2lFrom::Nobody);
+    h.get_by_role_and_label(Role::Button, "Connections").click();
+    h.run_steps(3);
+
+    // A cue that sends MIDI, from its menu.
+    h.get_by_role_and_label(Role::Button, "Half").click_secondary();
+    h.run_steps(3);
+    click(&mut h, "Send MIDI with this");
+    use lichtwerk_core::midi::Message;
+    let on = |live: &lichtwerk_live::Live| live.show().midi_out[0].on.clone();
+    assert_eq!(on(&live), Some(Message::Note { channel: 1, note: 60, velocity: 127 }));
+    let from = h.get_by_role_and_label(Role::SpinButton, "When it goes on note").rect().center();
+    drag(&mut h, from, from + vec2(60.0, 0.0));
+    let Some(Message::Note { note, .. }) = on(&live) else { panic!() };
+    assert!(note > 62, "{note}");
+    assert_eq!(live.show().midi_out[0].off, Some(Message::Note { channel: 1, note, velocity: 0 }), "no note may hang");
+    shot(&mut h, "send_midi");
+    live.undo(false).unwrap();
+    h.run_steps(3);
+    assert_eq!(on(&live), Some(Message::Note { channel: 1, note: 60, velocity: 127 }), "one drag, one step to undo");
+    click(&mut h, "Stop sending with Half");
+    assert!(live.show().midi_out.is_empty());
+}
+
+#[test]
+fn values_from_the_keyboard() {
+    let mut s = small();
+    let (half, fade) = (s.pages[0].buttons[0].cue, s.pages[0].buttons[1].cue);
+    let m = &mut s.cues.get_mut(&half).unwrap().modifiers;
+    m.values.extend([(Modifier::Dimmer, 1.0), (Modifier::PanAngle, 0.0), (Modifier::BeatMultiplier, 1.0)]);
+    let (mut h, live) = harness(s);
+    let press = |h: &mut Harness<'static, Option<App>>, keys: &[Key]| for k in keys { h.key_press(*k); h.run_steps(2); };
+    let pause = |h: &mut Harness<'static, Option<App>>| for _ in 0..60 { h.run_steps(2); };
+    let level = || live.read(|e| e.cue_level(fade)).unwrap_or(0.0);
+    let slider = |m| live.read(|e| { let s = e.show_arc(); e.modifier(&s.cues[&half].modifiers, m) });
+    click(&mut h, "Live");
+    // The fader: nothing happens while a number is not finished.
+    press(&mut h, &[Key::ArrowDown, Key::ArrowRight, Key::Num5]);
+    assert_eq!(level(), 0.0);
+    pause(&mut h);
+    assert_eq!(level(), 0.5, "one digit is tens");
+    press(&mut h, &[Key::Num5, Key::Num5, Key::Enter]);
+    assert_eq!(level(), 0.55);
+    press(&mut h, &[Key::Num0, Key::Num5, Key::Enter]);
+    assert_eq!(level(), 0.05);
+    press(&mut h, &[Key::Num1, Key::Num0, Key::Num0]);
+    assert_eq!(level(), 1.0);
+    press(&mut h, &[Key::Num3, Key::Escape]);
+    pause(&mut h);
+    assert_eq!(level(), 1.0);
+    // The sliders of a cue.
+    press(&mut h, &[Key::ArrowLeft, Key::Enter]);
+    press(&mut h, &[Key::ArrowDown]);
+    assert!(slider(Modifier::BeatMultiplier) < 1.0, "the first is for beats");
+    press(&mut h, &[Key::Slash, Key::Num4, Key::Enter]);
+    assert_eq!(slider(Modifier::BeatMultiplier), 0.25);
+    press(&mut h, &[Key::ArrowRight, Key::Num8, Key::Num0]);
+    shot(&mut h, "typed_value");
+    press(&mut h, &[Key::Enter]);
+    assert_eq!(slider(Modifier::Dimmer), 0.8);
+    press(&mut h, &[Key::ArrowRight, Key::Minus, Key::Num9, Key::Num0, Key::Enter]);
+    assert_eq!(slider(Modifier::PanAngle), -90.0);
+    press(&mut h, &[Key::ArrowRight, Key::Num1, Key::Enter]);
+    assert_eq!(slider(Modifier::BeatMultiplier), 1.0, "round to the first");
+    assert_eq!(level(), 1.0, "the fader kept out of it");
+    // Escape goes back to the buttons.
+    press(&mut h, &[Key::Escape, Key::Space]);
+    assert!(live.read(|e| e.active_cues()).contains(&half));
+}
+
+#[test]
+fn presets_from_another_show() {
+    use lichtwerk_core::patch::{generic, NewLights};
+    let kind = |n: &str| generic().into_iter().find(|p| p.name == n).unwrap();
+    let make = |name: &str, count| {
+        let mut s = Show { name: name.into(), ..Show::default() };
+        let l = s.add_lights(NewLights { profile: kind("LED PAR"), mode: 7, name: "Par 1".into(), count, pixels: 1, universe: 1, address: 0 }).unwrap();
+        (s, l)
+    };
+    let (mut old, l) = make("Old", 4);
+    for (i, n) in ["Warm", "Cold", "Party"].iter().enumerate() {
+        let look = l.iter().map(|l| (*l, FixtureLook { all: [(Prop::Dimmer, Value::Num(0.2 * (i + 1) as f64))].into(), ..Default::default() })).collect();
+        old.add_preset(n, PresetBody::Look { look, effects: vec![] }, None).unwrap();
+    }
+    let file = std::env::temp_dir().join(format!("lichtwerk-take-{}.json", std::process::id()));
+    std::fs::write(&file, serde_json::to_vec(&old).unwrap()).unwrap();
+    let (new, mine) = make("New", 6);
+    let (mut h, live) = harness(new);
+    h.state_mut().as_mut().unwrap().take_from(&file);
+    h.run_steps(3);
+    let top = h.get_by_label("Cold").rect().top();
+    h.run_steps(20);
+    assert_eq!(h.get_by_label("Cold").rect().top(), top, "the window stands still");
+    click(&mut h, "Cold");
+    shot(&mut h, "take_presets");
+    click(&mut h, "Take 2 presets");
+    shot(&mut h, "took_presets");
+    let names: std::collections::BTreeSet<String> = live.show().presets.values().map(|p| p.name.clone()).collect();
+    assert_eq!(names, ["Party", "Warm"].map(String::from).into());
+    assert!(h.query_by_label("Take 2 presets").is_none());
+    assert!(live.show().presets.values().all(|p| matches!(&p.body, PresetBody::Look { look, .. } if look.len() == mine.len())));
+    live.undo(false).unwrap();
+    assert!(live.show().presets.is_empty());
+    std::fs::remove_file(&file).unwrap();
+    h.state_mut().as_mut().unwrap().take_from(&file);
+    h.run_steps(2);
+    assert!(h.query_by_label("Cancel").is_none(), "no file, no window");
+}
+
+#[test]
+fn a_broken_light() {
+    let (mut h, live) = harness(small());
+    let id = Uuid::from_u128(10);
+    let off = || live.show().fixtures[0].disabled;
+    click(&mut h, "Patch");
+    click(&mut h, "L10");
+    click(&mut h, "Out of use");
+    assert!(off());
+    shot(&mut h, "out_of_use");
+    // Elsewhere it cannot be picked any more.
+    click(&mut h, "Design");
+    assert!(live.selected().is_empty());
+    click(&mut h, "L10");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(3);
+    assert_eq!(live.selected().iter().copied().collect::<Vec<_>>(), [Uuid::from_u128(11)]);
+    live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec![id.to_string()], values: [("dimmer".to_string(), serde_json::json!(1.0))].into(), leds: vec![] }).unwrap();
+    std::thread::sleep(Duration::from_millis(60));
+    assert_eq!(level(&live, 10), 0.0);
+    // Its own menu brings it back.
+    h.get_by_label("L10").click_secondary();
+    h.run_steps(3);
+    click(&mut h, "Use again");
+    assert!(!off());
+    let dir = std::env::temp_dir();
+    let file = h.state_mut().as_mut().unwrap().write_sheet(&dir).unwrap();
+    assert!(file.ends_with("Small lights.pdf") && std::fs::read(&file).unwrap().starts_with(b"%PDF"));
+    std::fs::remove_file(file).unwrap();
 }

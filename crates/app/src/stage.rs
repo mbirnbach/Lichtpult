@@ -21,6 +21,8 @@ pub struct Lamp {
     pub zoom: f32,
     pub gobo: Option<String>,
     pub manual: bool,
+    /// Not in use.
+    pub off: bool,
 }
 
 pub fn lamps(e: &Engine) -> Vec<Lamp> {
@@ -52,7 +54,8 @@ pub fn lamps(e: &Engine) -> Vec<Lamp> {
             zoom: num(Prop::Zoom).unwrap_or(20.0) as f32,
             gobo: view::WHEELS.iter().filter(|w| w.gobo).map(|w| beams.first().map(|b| w.now(b).what).unwrap_or_default())
                 .find(|g| !g.is_empty() && g != "open"),
-            manual: e.overrides.contains_key(&f.id),
+            manual: e.overrides.contains_key(&f.id) && !f.disabled,
+            off: f.disabled,
         }
     }).collect()
 }
@@ -64,6 +67,13 @@ fn aim(show: &Show, f: &Fixture, pan: Option<f64>, tilt: Option<f64>) -> Option<
     let p = f.placement.as_ref()?;
     let pan = if p.pan_inverted { -pan.unwrap_or(0.0) } else { pan.unwrap_or(0.0) };
     Some(((p.home_deg + pan).to_radians() as f32, tilt.unwrap_or(0.0).to_radians().sin() as f32))
+}
+
+/// Through a light that is not in use.
+fn cross(p: &Painter, r: Rect) {
+    let s = Stroke::new(2.0, DIM);
+    p.line_segment([r.left_top(), r.right_bottom()], s);
+    p.line_segment([r.right_top(), r.left_bottom()], s);
 }
 
 /// What the user did on the plan.
@@ -215,6 +225,9 @@ pub fn show(ui: &mut Ui, lamps: &[Lamp], objects: &[StageObject], groups: &[Ligh
                     done.ask = Some(a);
                 }
             }
+            if ui.button(if l.off { "Use again" } else { "Take out of use" }).on_hover_text("For lights that are broken or not there. They keep their presets.").clicked() {
+                done.ask = Some(Ask::InUse(l.id, l.off));
+            }
         });
         if arrange && r.drag_started() {
             if !selected.contains(&l.id) {
@@ -241,7 +254,10 @@ pub fn show(ui: &mut Ui, lamps: &[Lamp], objects: &[StageObject], groups: &[Ligh
             } else {
                 (strip.center_top() - vec2(0.0, 7.0), Align2::CENTER_BOTTOM)
             };
-            p.text(to, align, &l.name, FontId::proportional(11.0), TEXT);
+            p.text(to, align, &l.name, FontId::proportional(11.0), if l.off { DIM } else { TEXT });
+            if l.off {
+                cross(&p, strip.shrink(1.0));
+            }
             continue;
         }
         p.circle_filled(at, size, Color32::from_rgb(28, 28, 44));
@@ -282,7 +298,10 @@ pub fn show(ui: &mut Ui, lamps: &[Lamp], objects: &[StageObject], groups: &[Ligh
             (true, true) => (vec2(-size - 6.0, 0.0), Align2::RIGHT_CENTER),
             (true, false) => (vec2(size + 6.0, 0.0), Align2::LEFT_CENTER),
         };
-        p.text(at + to, align, &l.name, FontId::proportional(12.0), TEXT);
+        p.text(at + to, align, &l.name, FontId::proportional(12.0), if l.off { DIM } else { TEXT });
+        if l.off {
+            cross(&p, Rect::from_center_size(at, Vec2::splat(size * 1.2)));
+        }
     }
 
     // Handles come last, so that they win over what is below them.

@@ -188,3 +188,35 @@ fn cues_know_the_end_and_the_lock() {
         assert!(show.pages.iter().all(|p| p.groups.is_empty()), "the list has no groups");
     }
 }
+
+/// Presets of a Lightkey project for a small rig of other lights.
+#[test]
+fn presets_of_local_projects_fit_other_lights() {
+    let Ok(dir) = std::env::var("LIGHTKEY_PROJECTS") else { return };
+    use lichtwerk_core::{patch::{generic, NewLights}, Show};
+    for path in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "lightkeyproj")) {
+        let from = lichtwerk_lightkey::import("test", &std::fs::read(&path).unwrap()).unwrap().show;
+        let mut s = Show::default();
+        for (n, mode) in [("LED PAR", 7), ("Moving head", 1)] {
+            let profile = generic().into_iter().find(|p| p.name == n).unwrap();
+            let (universe, address) = s.free_address(200);
+            s.add_lights(NewLights { profile, mode, name: format!("{n} 1"), count: 4, pixels: 1, universe, address }).unwrap();
+        }
+        let (pairs, all) = (s.pair_lights(&from), from.presets.keys().copied().collect());
+        let t = s.take_presets(&from, &all, &pairs).unwrap();
+        println!("{t:?}");
+        assert_eq!(t.presets + t.known + t.empty, from.presets.len(), "{path:?}");
+        assert!(t.presets > from.presets.len() / 2, "{t:?}");
+        let ids: std::collections::BTreeSet<_> = s.fixtures.iter().map(|f| f.id).collect();
+        let presets: Vec<_> = s.presets.keys().copied().collect();
+        let text = serde_json::to_string(&s.presets).unwrap();
+        assert!(from.fixtures.iter().all(|f| !text.contains(&f.id.to_string())), "no light of the other show is left");
+        let mut e = Engine::new(Arc::new(s));
+        for p in presets {
+            e.activate_preset(p, 0.0, 0.0);
+            e.tick(0.7);
+            assert!(e.resolved().keys().all(|f| ids.contains(f)));
+            e.deactivate_preset(p, 1.0, 0.0);
+        }
+    }
+}

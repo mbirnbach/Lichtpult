@@ -5,7 +5,7 @@ use lichtwerk_core::feature::{part, Feature};
 use lichtwerk_core::list::Row;
 use lichtwerk_core::midi::{Action as Job, How};
 use lichtwerk_core::modify::MODIFIERS;
-use lichtwerk_live::{mcp, midi::Midi, osc, view, Command, Live};
+use lichtwerk_live::{mcp, midi::Midi, os2l::{self, Os2l}, osc, view, Command, Live};
 use lichtwerk_output::{ArtNet, EnttecPro, Sacn};
 use serde_json::json;
 use std::{
@@ -14,6 +14,7 @@ use std::{
     sync::{atomic::{AtomicBool, Ordering}, Arc},
     time::{Duration, Instant},
 };
+use seek::{holds, Seek};
 use uuid::Uuid;
 
 mod edit;
@@ -22,12 +23,15 @@ mod keys;
 mod last;
 mod leds;
 mod midi;
+mod music;
 mod more;
 mod scenery;
 mod page;
 mod patch;
 mod preset;
+mod seek;
 mod several;
+mod take;
 
 pub use patch::STEP;
 pub use several::Ask;
@@ -57,7 +61,11 @@ pub struct App {
     step_from_hand: bool,
     /// Light, pan and tilt last set by hand.
     aimed: Option<(Uuid, f64, f64)>,
-    naming: Option<String>,
+    /// Asking for a name, and what for.
+    naming: Option<(Naming, String)>,
+    seek: Seek,
+    /// Letters typed to pick lights by name, and when the last one came.
+    typed: (String, Option<Instant>),
     /// The system menu bar, where there is one.
     menu: Option<menu::Bar>,
     live: Arc<Live>,
@@ -77,15 +85,23 @@ pub struct App {
     keys_down: Vec<(Key, Job)>,
     last: last::Last,
     /// Values of a light, and how many LEDs it has.
-    copied: Option<(FixtureLook, u16)>,
+    copied: Option<(FixtureLook, u16, lichtwerk_core::reuse::Copied)>,
     spread: Option<several::Spread>,
     lock: guard::Lock,
     /// What the keys act on in the Live page, and did that just change?
     spot: Option<page::Spot>,
     spot_moved: bool,
+    /// The slider of a cue, frame or list the keys act on.
+    spot_slider: Option<(Uuid, Modifier)>,
+    /// A value being typed, and when the last key came.
+    typed_value: Option<(String, f64)>,
+    take: Option<take::Take>,
     /// Groups of cues that show only their name.
     closed: BTreeSet<Uuid>,
     midi: Arc<lichtwerk_live::midi::Midi>,
+    os2l: Arc<Os2l>,
+    /// A message being changed: its place, how it was, and how it is now.
+    sending: Option<(usize, lichtwerk_core::midi::Sending, lichtwerk_core::midi::Sending)>,
     midi_open: bool,
     icon: TextureHandle,
     /// What the next MIDI control the user operates is for.
@@ -143,15 +159,16 @@ impl App {
             services.push(("OSC", osc::serve(live.clone(), at(osc::PORT)).map(|a| a.to_string()).map_err(busy)));
             services.push(("AI", mcp::serve(live.clone(), at(mcp::PORT), ai_allowed.clone()).map(|a| format!("http://{a}/mcp")).map_err(busy)));
         }
+        let os2l = if remote { Os2l::serve(live.clone(), os2l::PORT) } else { Os2l::new(live.clone()) };
         let midi = if remote { Midi::serve(live.clone()) } else { Midi::new(live.clone()) };
         let icon = icon();
         let pixels = ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
         let smooth = TextureOptions::LINEAR.with_mipmap_mode(Some(TextureFilter::Linear));
         let mut app = App {
             icon: ctx.load_texture("icon", pixels, smooth),
-            file: None, saved: show.clone(), editor: Default::default(), patch: Default::default(), more: Default::default(), studio: Default::default(), step_from_hand: false, aimed: None, asking: None, quitting: false, naming: None, menu: if remote { menu::Bar::install() } else { None },
+            file: None, saved: show.clone(), editor: Default::default(), patch: Default::default(), more: Default::default(), studio: Default::default(), step_from_hand: false, aimed: None, asking: None, quitting: false, naming: None, seek: Seek::default(), typed: (String::new(), None), menu: if remote { menu::Bar::install() } else { None },
             live, engine: Some(engine), show: show.clone(), colors: BTreeMap::new(), warnings: vec![], tab: Tab::Live,
-            selected: BTreeSet::new(), leds: None, drag: None, flashing: None, keys_down: vec![], last: Default::default(), copied: None, spread: None, lock: Default::default(), spot: None, spot_moved: false, closed: BTreeSet::new(), midi, midi_open: false, learning: None, picked: Hsva::new(0.0, 0.0, 1.0, 1.0),
+            selected: BTreeSet::new(), leds: None, drag: None, flashing: None, keys_down: vec![], last: Default::default(), copied: None, spread: None, lock: Default::default(), spot: None, spot_moved: false, spot_slider: None, typed_value: None, take: None, closed: BTreeSet::new(), midi, os2l, sending: None, midi_open: false, learning: None, picked: Hsva::new(0.0, 0.0, 1.0, 1.0),
             palette_open: true, settings_open: false, notes_open: false, message: None, protocol: Protocol::ArtNet,
             address: String::new(), ports: vec![], port: String::new(), ai_allowed, remote: services,
         };
@@ -273,7 +290,7 @@ impl App {
 
     fn act(&mut self, ctx: &Context, a: Action) {
         use Action::*;
-        let edits = matches!(a, Undo | Redo | EditPage | NewCue | NewPage | Duplicate | Delete | SavePreset | Patch | Group | Ungroup | Midi | Always | MoreLights | RemoveLock)
+        let edits = matches!(a, Undo | Redo | EditPage | NewCue | NewPage | Duplicate | Delete | SavePreset | Patch | Group | Ungroup | Midi | Always | MoreLights | RemoveLock | TakePresets)
             && !(a == RemoveLock && self.is_locked());
         let design = matches!(a, Design | Clear | Copy | Paste | Palette | SelectAll | SameType);
         if (edits || design && self.live_only()) && self.refuse() {
@@ -287,6 +304,8 @@ impl App {
                 ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!on));
             }
             Action::MoreLights => self.more_lights(),
+            Action::TakePresets => self.choose_source(),
+            Action::PrintLights => self.print_sheet(),
             Action::NewShow => self.leave(ctx, Next::New),
             Action::Open => self.leave(ctx, Next::Pick),
             Action::Save => self.save(false),
@@ -330,7 +349,7 @@ impl App {
                 if self.live.read(|e| e.overrides.is_empty()) {
                     self.tell("Set some lights by hand first".into(), true);
                 } else {
-                    self.naming = Some(String::new());
+                    self.naming = Some((Naming::Preset, String::new()));
                 }
             }
             Action::Design => {
@@ -380,29 +399,51 @@ impl App {
 
     fn dialogs(&mut self, ctx: &Context) {
         self.lock_window(ctx);
+        self.take_window(ctx);
         self.more_window(ctx);
-        if let Some(mut name) = self.naming.take() {
+        if let Some((what, mut name)) = self.naming.take() {
             let mut keep = true;
+            let (title, button) = match what {
+                Naming::Preset => ("Save as preset", "Save preset"),
+                Naming::Template(_) => ("Save effect as template", "Save template"),
+                Naming::Rename(_) => ("Rename template", "Rename"),
+            };
             let r = Modal::new(Id::unique("name")).show(ctx, |ui| {
                 ui.set_width(300.0);
-                ui.strong("Save as preset");
+                ui.strong(title);
+                if matches!(what, Naming::Template(_)) {
+                    ui.label(RichText::new("It will be under \"Your own\" when you choose an effect, for any lights of this show.").color(DIM));
+                }
                 let field = ui.add(TextEdit::singleline(&mut name).hint_text("Name").desired_width(f32::INFINITY));
+                field.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "New name"));
                 let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 if !enter {
                     field.request_focus();
                 }
                 ui.horizontal(|ui| {
                     let ready = !name.trim().is_empty();
-                    if ui.add_enabled(ready, egui::Button::new("Save preset")).clicked() || enter && ready {
-                        let r = self.live.save_preset(&name);
-                        self.edited(r, "Preset saved");
+                    if ui.add_enabled(ready, egui::Button::new(button)).clicked() || enter && ready {
+                        match &what {
+                            Naming::Preset => {
+                                let r = self.live.save_preset(&name);
+                                self.edited(r, "Preset saved");
+                            }
+                            Naming::Template(e) => {
+                                let r = self.live.edit("Save template", |s| s.save_template(&name, e));
+                                self.edited(r, "Template saved");
+                            }
+                            Naming::Rename(id) => {
+                                let r = self.live.edit("Rename template", |s| s.rename_template(*id, &name));
+                                self.edited(r, "");
+                            }
+                        }
                         keep = false;
                     }
                     keep &= !ui.button("Cancel").clicked();
                 });
             });
             if keep && !r.should_close() {
-                self.naming = Some(name);
+                self.naming = Some((what, name));
             }
         }
         if let Some(next) = self.asking.take() {
@@ -523,7 +564,7 @@ impl App {
                     self.run(Command::ClearFixtures { fixtures: vec![], leds: vec![] });
                 }
                 if ui.add_enabled(manual > 0 && !locked, egui::Button::new("Save as preset")).clicked() {
-                    self.naming = Some(String::new());
+                    self.naming = Some((Naming::Preset, String::new()));
                 }
                 let text = match (&self.message, manual) {
                     (Some((t, problem, at)), _) if at.elapsed() < Duration::from_secs(6) => {
@@ -640,12 +681,17 @@ impl App {
     }
 
     /// Sliders for the modifiers of the page, below its buttons.
-    fn sliders(&mut self, ui: &mut Ui, show: &Show) {
-        let all: Vec<_> = view::sliders(show, self.live.page()).into_iter().flat_map(|s| {
+    /// The sliders of the page on show: whose, their values, and which.
+    fn page_sliders<'a>(&self, show: &'a Show) -> Vec<(String, &'a lichtwerk_core::Modifiers, Modifier)> {
+        view::sliders(show, self.live.page()).into_iter().flat_map(|s| {
             // Other programs can move some that have no slider of their own.
             self.live.read(|e| MODIFIERS.iter().map(|m| m.0).filter(|m| s.of.values.contains_key(m) || e.modifier(s.of, *m) != m.neutral())
                 .map(|m| (s.name.to_string(), s.of, m)).collect::<Vec<_>>())
-        }).collect();
+        }).collect()
+    }
+
+    fn sliders(&mut self, ui: &mut Ui, show: &Show) {
+        let all = self.page_sliders(show);
         if all.is_empty() {
             return;
         }
@@ -663,7 +709,7 @@ impl App {
         let start = of.values.get(&m).copied().unwrap_or(m.neutral());
         let mut to = None;
         let mut begin = false;
-        panel(FRAME).inner_margin(Margin::symmetric(8, 3)).show(ui, |ui| {
+        let all = panel(FRAME).inner_margin(Margin::symmetric(8, 3)).show(ui, |ui| {
             ui.set_width(150.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
@@ -699,6 +745,9 @@ impl App {
                 ui.add(Label::new(RichText::new(name).small().color(DIM)).selectable(false).truncate());
             });
         });
+        if self.spot_slider == Some((of.id, m)) {
+            self.mark_slider(ui, all.response.rect);
+        }
         if let Some(value) = to {
             self.run(Command::Modify { of: of.id, modifier: m, value });
         }
@@ -1116,15 +1165,22 @@ impl App {
                 }
             });
         }
+        let seen = self.seek_bar(ui, &show);
         ScrollArea::vertical().id_salt("palette").auto_shrink(false).show(ui, |ui| {
             if show.palette.is_empty() {
                 ui.label(RichText::new("Presets of the show appear here.").color(DIM));
             }
-            self.nodes(ui, &show, &show.palette, &on, 0, &mut hit, &mut update, &mut button, &mut learn, &mut act);
+            if seen.as_ref().is_some_and(|s| s.is_empty()) {
+                ui.label(RichText::new(if self.seek.unused { "Every preset is used in a cue or sequence." } else { "No preset is called that." }).color(DIM));
+            }
+            self.nodes(ui, &show, &show.palette, &on, &seen, 0, &mut hit, &mut update, &mut button, &mut learn, &mut act);
         });
+        self.seek.done(ui.ctx());
         match act {
+            Some((_, Do::Cue(page, cue))) => self.show_cue(page, cue),
             Some((id, Do::Edit)) => self.edit_preset(id),
             Some((id, Do::Sequence)) => self.new_sequence(vec![id]),
+            Some((preset, Do::Send)) => self.add_sending(Job::Preset { preset, how: How::Toggle }),
             Some((id, Do::Copy)) => self.copy_preset(id),
             Some((id, Do::Delete)) => self.delete_preset(id),
             None => {}
@@ -1147,18 +1203,29 @@ impl App {
 
     #[allow(clippy::too_many_arguments)]
     fn nodes(
-        &self, ui: &mut Ui, show: &Show, nodes: &[PaletteNode], on: &BTreeSet<Uuid>, depth: usize, hit: &mut Option<Uuid>, update: &mut Option<Uuid>,
+        &self, ui: &mut Ui, show: &Show, nodes: &[PaletteNode], on: &BTreeSet<Uuid>, seen: &Option<BTreeSet<Uuid>>, depth: usize, hit: &mut Option<Uuid>, update: &mut Option<Uuid>,
         button: &mut Option<Uuid>, learn: &mut Option<Uuid>, act: &mut Option<(Uuid, Do)>,
     ) {
         for (i, n) in nodes.iter().enumerate() {
             match n {
                 PaletteNode::Group { name, children, .. } => {
-                    CollapsingHeader::new(name).id_salt((depth, i, name)).default_open(depth == 0)
-                        .show(ui, |ui| self.nodes(ui, show, children, on, depth + 1, hit, update, button, learn, act));
+                    let has = |ok: &dyn Fn(&Uuid) -> bool| holds(children, ok);
+                    if seen.as_ref().is_some_and(|s| !has(&|p| s.contains(p))) {
+                        continue;
+                    }
+                    let to_show = self.seek.fresh().is_some_and(|f| has(&|p| *p == f));
+                    CollapsingHeader::new(name).id_salt((depth, i, name, seen.is_some())).default_open(depth == 0 || seen.is_some()).open(to_show.then_some(true))
+                        .show(ui, |ui| self.nodes(ui, show, children, on, seen, depth + 1, hit, update, button, learn, act));
                 }
                 PaletteNode::Preset(id) => {
-                    let Some(p) = show.presets.get(id) else { continue };
+                    let Some(p) = show.presets.get(id).filter(|_| seen.as_ref().is_none_or(|s| s.contains(id))) else { continue };
                     let (r, k) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click_and_drag());
+                    if self.seek.found == Some(*id) {
+                        ui.painter().rect_stroke(r, 4, Stroke::new(1.5, MARK), StrokeKind::Inside);
+                        if self.seek.fresh().is_some() {
+                            k.scroll_to_me(Some(Align::Center));
+                        }
+                    }
                     k.dnd_set_drag_payload(*id);
                     let active = on.contains(id);
                     k.widget_info(|| WidgetInfo::selected(Role::Button, true, active, &p.name));
@@ -1186,6 +1253,22 @@ impl App {
                                 *act = Some((*id, what));
                             }
                         }
+                        let (cues, sequences) = (show.cues_with(*id), show.sequences_with(*id));
+                        ui.add_enabled_ui(!cues.is_empty() || !sequences.is_empty(), |ui| ui.menu_button("Where it is used", |ui| {
+                            ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                                for (page, cue) in cues {
+                                    let label = if show.pages.len() > 1 { format!("{}: {}", show.pages[page].name, show.cues[&cue].name) } else { show.cues[&cue].name.clone() };
+                                    if ui.button(label).clicked() {
+                                        *act = Some((*id, Do::Cue(page, cue)));
+                                    }
+                                }
+                                for s in sequences {
+                                    if ui.button(format!("Sequence {}", show.presets[&s].name)).clicked() {
+                                        *act = Some((s, Do::Edit));
+                                    }
+                                }
+                            });
+                        }));
                         ui.separator();
                         if ui.button("New button with this preset").clicked() {
                             *button = Some(*id);
@@ -1195,6 +1278,9 @@ impl App {
                         }
                         if ui.button("Assign MIDI control").clicked() {
                             *learn = Some(*id);
+                        }
+                        if ui.button("Send MIDI with this").clicked() {
+                            *act = Some((*id, Do::Send));
                         }
                     });
                 }
@@ -1289,6 +1375,7 @@ impl App {
                 Some(1) => format!("Connected to 1 program at {:.0} bpm.", self.live.read(|e| e.bpm)),
                 Some(n) => format!("Connected to {n} programs at {:.0} bpm.", self.live.read(|e| e.bpm)),
             }).color(DIM));
+            self.music(ui);
             ui.separator();
             ui.strong("Remote control");
             ui.label(RichText::new("Only programs on this computer can connect.").color(DIM));
@@ -1326,7 +1413,7 @@ impl App {
                 self.act(ctx, a);
             }
         }
-        if ctx.text_edit_focused() || self.more.open || self.describing() || self.learning.is_some() || self.asking.is_some() || self.naming.is_some() || self.asks_password() {
+        if ctx.text_edit_focused() || self.more.open || self.describing() || self.learning.is_some() || self.asking.is_some() || self.naming.is_some() || self.asks_password() || self.take.is_some() {
             return;
         }
         // Keys of the show come before our own.
@@ -1334,7 +1421,8 @@ impl App {
         if typing {
             return;
         }
-        let pressed = |k: Key| ctx.input(|i| i.key_pressed(k) && i.modifiers.is_none()) && !used.iter().any(|u| u == k.name());
+        let names = matches!(self.tab, Tab::Design | Tab::Patch) && self.leds.is_none() && self.pick_typed(ctx, &used);
+        let pressed = |k: Key| ctx.input(|i| i.key_pressed(k) && i.modifiers.is_none()) && !used.iter().any(|u| u == k.name()) && !(names && k.name().len() == 1);
         if pressed(Key::T) {
             self.run(Command::Tap);
         }
@@ -1345,7 +1433,12 @@ impl App {
             self.act(ctx, Action::FullScreen);
         }
         if self.tab == Tab::Live && !self.editor.on {
+            // Escape leaves these before anything else.
+            let inner = self.spot_slider.is_some() || self.typed_value.is_some();
             self.page_keys(ctx, &used);
+            if inner && pressed(Key::Escape) {
+                return;
+            }
         }
         if self.tab == Tab::Design && !self.selected.is_empty() && self.leds.is_none() {
             for (k, x, y) in [(Key::ArrowLeft, -1.0, 0.0), (Key::ArrowRight, 1.0, 0.0), (Key::ArrowUp, 0.0, 1.0), (Key::ArrowDown, 0.0, -1.0)] {
@@ -1501,6 +1594,9 @@ impl App {
                 }
             });
         let mut selected = std::mem::take(&mut self.selected);
+        if self.only_used(&mut selected) {
+            self.live.select(selected.iter().copied().collect());
+        }
         let before = selected.clone();
         self.offer_bar(ui);
         if self.live.is_blind() {
@@ -1559,6 +1655,7 @@ impl App {
             selected.clear();
             asked = None;
         }
+        self.only_used(&mut selected);
         // Picking lights means the user wants to change them.
         if selected != before && !selected.is_empty() && !matches!(self.tab, Tab::Patch | Tab::Preset) {
             self.tab = Tab::Design;
@@ -1585,6 +1682,15 @@ impl App {
             paint.galley(r.min + vec2(8.0, 5.0), g, TEXT);
         }
         ctx.request_repaint_after(Duration::from_millis(25));
+    }
+
+    /// Lights out of use can only be picked where that can be changed.
+    fn only_used(&self, lights: &mut BTreeSet<Uuid>) -> bool {
+        let n = lights.len();
+        if self.tab != Tab::Patch {
+            lights.retain(|l| self.show.fixtures.iter().any(|f| f.id == *l && !f.disabled));
+        }
+        lights.len() < n
     }
 
     /// Ends playback. The outputs are sent dark first.
@@ -1669,7 +1775,10 @@ enum Fallback { Set, Load, Reset }
 
 /// What the menu of a preset asks for.
 #[derive(Clone, Copy, PartialEq)]
-enum Do { Edit, Sequence, Copy, Delete }
+enum Do { Edit, Sequence, Copy, Delete, Send, Cue(usize, Uuid) }
+
+/// What a name is asked for.
+enum Naming { Preset, Template(Effect), Rename(Uuid) }
 
 /// Shortcuts that a text field needs for itself.
 fn for_text(a: Action) -> bool {

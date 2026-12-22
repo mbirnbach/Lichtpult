@@ -23,7 +23,11 @@ impl BeatSource for Link {
             let (bpm, beat) = self.first.unwrap_or((120.0, 0.0));
             self.session = Some((AblLink::new(bpm), SessionState::new()));
             self.offer(bpm, beat);
-            self.session.iter().for_each(|s| s.0.enable(true));
+            if let Some((link, _)) = &self.session {
+                // Only listens: we never say that the music starts.
+                link.enable_start_stop_sync(true);
+                link.enable(true);
+            }
         }
     }
 
@@ -37,6 +41,14 @@ impl BeatSource for Link {
         (state.tempo(), state.beat_at_time(link.clock_micros(), BAR))
     }
 
+    fn playing(&mut self) -> Option<bool> {
+        let (link, state) = self.session.as_mut()?;
+        link.capture_app_session_state(state);
+        // A start is announced ahead, for the next bar.
+        let there = link.clock_micros() >= state.time_for_is_playing();
+        Some(state.is_playing() == there)
+    }
+
     fn offer(&mut self, bpm: f64, beat: f64) {
         self.first = Some((bpm, beat));
         let Some((link, state)) = &mut self.session else { return };
@@ -45,5 +57,27 @@ impl BeatSource for Link {
         state.set_tempo(bpm, now);
         state.force_beat_at_time(beat, now, BAR);
         link.commit_app_session_state(state);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Without joining anybody: the session is never enabled.
+    #[test]
+    fn a_start_counts_when_its_time_has_come() {
+        let mut l = Link { session: Some((AblLink::new(120.0), SessionState::new())), first: None };
+        assert_eq!(l.playing(), Some(false));
+        for on in [true, false] {
+            let (link, state) = l.session.as_mut().unwrap();
+            link.capture_app_session_state(state);
+            state.set_is_playing(on, link.clock_micros() + 150_000);
+            link.commit_app_session_state(state);
+            assert_eq!(l.playing(), Some(!on), "announced, but not yet");
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert_eq!(l.playing(), Some(on));
+        }
+        assert_eq!(Link::default().playing(), None);
     }
 }

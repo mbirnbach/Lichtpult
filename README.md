@@ -61,9 +61,26 @@ click a single light. "+" below the colours keeps one as a favourite.
 up close, so you can click or drag over LEDs and set only those. Click the title of a card, such as
 "Dimmer", to make what you set the default: what the light does when nothing else tells it anything.
 
+**Finding things quickly:** in Design and Patch, type the start of a light's name to select it: `mh`
+takes all moving heads, `mh2` just that one, `p1` both PL1 and PR1. The field above the palette finds
+presets; "Unused" shows those in no cue. Right-click a preset for "Where it is used".
+
+**Effects again and again:** copy and paste also take the effects of a light along, as a new preset of
+its own. "Save as template" keeps an effect with all its settings for other lights.
+
+**Presets from another show:** File, "Take presets from another show" opens a Lichtwerk or Lightkey
+file, even one with quite different lights. Tick what you want and check which of your lights takes
+whose part. Colours, movements, effects and sequences come along, as far as your lights can do them.
+
+**A light is broken or missing:** right-click it and choose "Take out of use". It stays dark but keeps
+its place and its presets. File, "Print the list of lights" makes a PDF with every address, to take
+along while you hang and set the lights.
+
 **Playing from the keyboard:** in the Live view, Space goes to the next cue of the list and
 Shift+Space back. Arrow keys pick a button instead, Space presses it, plus and minus move a fader,
-and Esc lets go of it. Cmd+F (Ctrl+F) or F11 fills the screen.
+and Esc lets go of it. On a fader, type a value: `5` is 50 %, `55` is 55 %, `05` is 5 %. Return goes
+through the sliders of the button you picked, up and down move one, and you can type its value too.
+Cmd+F (Ctrl+F) or F11 fills the screen.
 
 **Locking:** "Lock" at the top keeps a show safe from slips and other people's hands, with or without
 a password. Cues still play. It can also hide everything but the Live view. If you forget the
@@ -102,7 +119,17 @@ MIDI clock.
 **Ableton Link:** tick "Follow Ableton Link" under Connections, and effects and sequences on the
 beat follow Ableton Live and other programs with Link in the same network. In Live, click Link at
 the top left. Start the music first: in Link, whoever joins takes over the tempo already there.
-Lichtwerk never changes the tempo while another program takes part.
+Lichtwerk never changes the tempo while another program takes part. Tick "Start and stop the
+cuelist with the music" as well, and "Start Stop Sync" in Live's Link settings, and the cuelist of
+the page on show starts and stops with the song.
+
+**VirtualDJ:** tick "Let VirtualDJ set the beat and switch cues" under Connections. In VirtualDJ's
+settings, search for `os2l` and choose Yes. Give a pad the action `os2l_button 'name of the cue'`,
+or `os2l_button 'name of the page' 'name of the cue'`. Pads light up while their cue is on.
+
+**Sending MIDI:** right-click a cue, preset or page and choose "Send MIDI with this". Notes,
+controls, program changes and system messages go to a MIDI device, or to other programs through the
+port "Lichtwerk Output".
 
 **Ableton Live:** Lichtwerk appears as the MIDI port "Lichtwerk Input" (macOS and Linux;
 on Windows you need a virtual MIDI cable). Live Triggers in a Lightkey project are
@@ -129,6 +156,7 @@ target/debug/lichtwerk get-lights                      # download the light libr
 target/debug/lichtwerk add-lights maker.gdtf             # add light types from files
 target/debug/lichtwerk inspect show.lightkeyproj        # patch, positions, cues, warnings
 target/debug/lichtwerk convert show.lightkeyproj show.json
+target/debug/lichtwerk lights show.json lights.pdf       # list of lights to print
 target/debug/lichtwerk ports                            # find a USB interface
 target/debug/lichtwerk play show.lightkeyproj --cue "001 Intro"                  # print DMX
 target/debug/lichtwerk play show.lightkeyproj --cue "001 Intro" --artnet 10.0.0.5
@@ -144,7 +172,7 @@ target/debug/lichtwerk serve show.lightkeyproj --artnet 10.0.0.5     # no window
 | Sliders for speed, brightness, hue, position and more of a running cue, frame or cuelist | |
 | Colour temperature, green, warm and cool white, amber, lime and UV | |
 | Movement, colour, dimmer and pattern effects down to single LEDs, gobo and prism rotation, swinging and shaking gobos, spinning colour and gobo wheels, endless pan/tilt, split wheel colours | The other 11 of Lightkey's built-in movement paths |
-| Light groups, spreading values over lights, copying between lights, favourite colours, single LEDs by hand, default values | Copying effects between lights |
+| Light groups, spreading values over lights, copying between lights, favourite colours, single LEDs by hand, default values, effects copied and kept as templates, presets taken from another show, lights out of use, a printed list of lights | |
 | Art-Net, sACN, Enttec DMX USB Pro and compatibles | Open DMX USB, RDM, Hue |
 | Desktop app: preview, live pages, palette, manual control, saving presets and shows, drawing effect curves, movement paths and fades, editing effects, sequences, cues, cuelists and pages, undo | |
 | Stage plan: trusses, risers, instruments, people, labels, pictures, imported from Lightkey and MVR files too | JPEG 2000 pictures and the original colours of Lightkey drawings |
@@ -153,8 +181,8 @@ target/debug/lichtwerk serve show.lightkeyproj --artnet 10.0.0.5     # no window
 | Keys of the computer for cues, presets, pages and more | Keyboard shortcuts from Lightkey projects |
 | Going on where a show was left after a restart, cues for the start and the end of a show | |
 | Locking with a password, full screen, playing from the keyboard | Live view and preview in windows of their own |
-| MIDI controllers with feedback, MIDI clock, Ableton Link, Lightkey's Live Triggers | Making new Live Triggers, MIDI time code |
-| OSC for cues, sliders, presets, single lights, output and beat; AI over MCP | Starting and stopping with Ableton Link |
+| MIDI controllers with feedback, sending MIDI, MIDI clock, Ableton Link, VirtualDJ (OS2L), Lightkey's Live Triggers | Making new Live Triggers, MIDI time code |
+| OSC for cues, sliders, presets, single lights, output and beat, over UDP and TCP; AI over MCP | |
 
 The full list of what Lightkey does and Lichtwerk does not is in
 [docs/lightkey-parity.md](docs/lightkey-parity.md).

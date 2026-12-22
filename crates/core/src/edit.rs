@@ -394,7 +394,7 @@ impl Show {
             return Err(format!("there is a page \"{name}\" already"));
         }
         let old = std::mem::replace(&mut self.page_mut(page)?.name, name.into());
-        for a in self.midi.iter_mut().map(|b| &mut b.action).chain(self.keys.iter_mut().map(|k| &mut k.action)) {
+        for a in self.midi.iter_mut().map(|b| &mut b.action).chain(self.keys.iter_mut().map(|k| &mut k.action)).chain(self.midi_out.iter_mut().map(|o| &mut o.action)) {
             if let Action::Page { page } = a {
                 if *page == old {
                     *page = name.into();

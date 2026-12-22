@@ -23,6 +23,8 @@ enum Cmd {
     Inspect { file: PathBuf },
     /// Convert a Lightkey project to Lichtwerk JSON
     Convert { file: PathBuf, output: PathBuf },
+    /// Write the list of lights with their addresses as a PDF to print
+    Lights { file: PathBuf, output: PathBuf },
     /// List USB serial ports
     Ports,
     /// Print the DMX of a cue (name or id) at given times as JSON, without sending it
@@ -274,6 +276,8 @@ fn main() -> Result<()> {
             let ai = mcp::serve(live.clone(), ([127, 0, 0, 1], ai_port).into(), Arc::new(AtomicBool::new(!ai_read_only)))
                 .context("cannot open the AI port")?;
             let midi = lichtwerk_live::midi::Midi::serve(live.clone());
+            // Only listens if the show wants it.
+            let _os2l = lichtwerk_live::os2l::Os2l::serve(live.clone(), lichtwerk_live::os2l::PORT);
             println!("AI (MCP) on http://{ai}/mcp");
             let l = live.clone();
             ctrlc::set_handler(move || l.stop())?;
@@ -292,6 +296,13 @@ fn main() -> Result<()> {
         Cmd::Inspect { file } => {
             let (show, warnings) = load(&file)?;
             inspect(&show, &warnings);
+        }
+        Cmd::Lights { file, output } => {
+            if output.exists() {
+                bail!("{} already exists", output.display());
+            }
+            std::fs::write(&output, load(&file)?.0.patch_sheet())?;
+            println!("Wrote {}", output.display());
         }
         Cmd::Convert { file, output } => {
             if output.exists() {

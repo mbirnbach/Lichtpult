@@ -149,7 +149,7 @@ impl Show {
     }
 
     /// Brings presets, effects and defaults of a light over to its new type.
-    fn carry_over(&mut self, before: &Show, was: &Fixture, now: &Fixture, lost: &mut BTreeSet<&'static str>) {
+    pub(crate) fn carry_over(&mut self, before: &Show, was: &Fixture, now: &Fixture, lost: &mut BTreeSet<&'static str>) {
         let (n, m) = (before.beam_count(was).max(1), self.beam_count(now).max(1));
         let (from, to) = (before.paint(was), self.paint(now));
         // The old LED at the same part of the light.

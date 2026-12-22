@@ -1,10 +1,10 @@
-//! OSC over UDP, with the addresses Lightkey documents in its user guide, so
+//! OSC over UDP and TCP, with the addresses Lightkey documents in its user guide, so
 //! existing QLab, TouchOSC and Ableton setups keep working.
 
 use crate::{view, Command, Live};
 use lichtwerk_core::*;
 use rosc::{OscPacket, OscType};
-use std::{collections::BTreeSet, io, net::{SocketAddr, UdpSocket}, sync::Arc};
+use std::{collections::BTreeSet, io::{self, Read}, net::{SocketAddr, TcpListener, TcpStream, UdpSocket}, sync::Arc};
 use uuid::Uuid;
 
 /// Lightkey's default.
@@ -14,6 +14,11 @@ pub const PORT: u16 = 21600;
 pub fn serve(live: Arc<Live>, addr: SocketAddr) -> io::Result<SocketAddr> {
     let socket = UdpSocket::bind(addr)?;
     let bound = socket.local_addr()?;
+    // Most programs use UDP, so that must not fail because of TCP.
+    match TcpListener::bind(bound) {
+        Ok(l) => listen(live.clone(), l),
+        Err(e) => eprintln!("OSC over TCP: {e}"),
+    }
     std::thread::spawn(move || {
         let mut buf = [0; 65536];
         loop {
@@ -25,6 +30,85 @@ pub fn serve(live: Arc<Live>, addr: SocketAddr) -> io::Result<SocketAddr> {
         }
     });
     Ok(bound)
+}
+
+/// More than any program needs, and too few to hurt.
+const MOST_CLIENTS: usize = 16;
+const LONGEST: usize = 65536;
+
+fn listen(live: Arc<Live>, l: TcpListener) {
+    std::thread::spawn(move || {
+        let here = Arc::new(());
+        for s in l.incoming() {
+            // Out of file handles, this would spin.
+            let Ok(s) = s else { std::thread::sleep(std::time::Duration::from_millis(50)); continue };
+            if Arc::strong_count(&here) <= MOST_CLIENTS {
+                let (live, here) = (live.clone(), here.clone());
+                std::thread::spawn(move || {
+                    stream(&live, s);
+                    drop(here);
+                });
+            }
+        }
+    });
+}
+
+fn stream(live: &Live, mut s: TcpStream) {
+    let (mut buf, mut some, mut slip) = (vec![], [0; 4096], None);
+    loop {
+        match s.read(&mut some) {
+            Ok(0) => return,
+            Ok(n) => buf.extend(&some[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => return,
+        }
+        let Some(all) = unpack(&mut buf, &mut slip) else { return };
+        for p in all {
+            if let Ok((_, p)) = rosc::decoder::decode_udp(&p) {
+                packet(live, p, 0);
+            }
+        }
+    }
+}
+
+/// Takes whole packets off the front. OSC 1.1 ends each with a mark (SLIP),
+/// 1.0 puts its length before it, whose first byte is always 0 here. `None`
+/// if this cannot be OSC.
+fn unpack(buf: &mut Vec<u8>, slip: &mut Option<bool>) -> Option<Vec<Vec<u8>>> {
+    const END: u8 = 0xc0;
+    let mut out = vec![];
+    let mut from = 0;
+    if let Some(first) = buf.first() {
+        let slip = *slip.get_or_insert(*first != 0);
+        if slip {
+            while let Some(n) = buf[from..].iter().position(|b| *b == END) {
+                let mut p = vec![];
+                let mut bytes = buf[from..from + n].iter();
+                while let Some(b) = bytes.next() {
+                    p.push(match b {
+                        0xdb => match bytes.next()? { 0xdc => END, 0xdd => 0xdb, _ => return None },
+                        b => *b,
+                    });
+                }
+                from += n + 1;
+                if !p.is_empty() {
+                    out.push(p);
+                }
+            }
+        } else {
+            while let Some(head) = buf.get(from..from + 4) {
+                let n = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
+                if n > LONGEST {
+                    return None;
+                }
+                let Some(p) = buf.get(from + 4..from + 4 + n) else { break };
+                out.push(p.to_vec());
+                from += 4 + n;
+            }
+        }
+    }
+    buf.drain(..from);
+    (buf.len() <= LONGEST + 4).then_some(out)
 }
 
 fn packet(live: &Live, p: OscPacket, depth: usize) {
@@ -41,6 +125,9 @@ fn packet(live: &Live, p: OscPacket, depth: usize) {
 
 /// Runs one message. Returns how many cues, presets or pages it reached.
 pub fn handle(live: &Live, addr: &str, args: &[OscType]) -> Result<usize, String> {
+    if let Some((cues, what @ ("skip" | "unskip"))) = addr.rsplit_once('/') {
+        return skip(live, cues, what == "skip");
+    }
     let commands = {
         let (show, active) = live.read(|e| (e.show_arc(), e.active_cues().into_iter().collect()));
         let here = Here { show: &show, page: live.page(), active: &active, args };
@@ -54,6 +141,26 @@ pub fn handle(live: &Live, addr: &str, args: &[OscType]) -> Result<usize, String
     // One cue that refuses must not keep the others from running.
     let errors: Vec<String> = commands.into_iter().filter_map(|c| live.apply(c).err()).collect();
     if errors.is_empty() { Ok(n) } else { Err(errors.join("; ")) }
+}
+
+/// Lets the cuelist pass over cues, or not any more.
+fn skip(live: &Live, cues: &str, on: bool) -> Result<usize, String> {
+    let (show, active) = live.read(|e| (e.show_arc(), e.active_cues().into_iter().collect()));
+    let here = Here { show: &show, page: live.page(), active: &active, args: &[] };
+    // The same cues that could be switched on by this address.
+    let hits: Vec<Uuid> = plan(&here, &format!("{cues}/activate"))?.iter()
+        .filter_map(|c| if let Command::Activate { cue, .. } = c { cue.parse().ok() } else { None }).collect();
+    if hits.is_empty() {
+        return Err("address not supported".into());
+    }
+    // Said twice, it is no change to undo.
+    if hits.iter().any(|c| show.cues.get(c).is_some_and(|c| c.skip != on)) {
+        live.edit(if on { "Skip cue" } else { "Do not skip cue" }, |s| {
+            hits.iter().for_each(|c| if let Some(c) = s.cues.get_mut(c) { c.skip = on });
+            Ok(())
+        })?;
+    }
+    Ok(hits.len())
 }
 
 fn number(a: &OscType) -> Option<f64> {
@@ -434,6 +541,23 @@ fn matches(pattern: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packets_from_a_stream() {
+        let mut slip = None;
+        let mut b = b"\xc0/a\0\0\xc0/b\xdb\xdc\xdb\xdd\xc0/c".to_vec();
+        assert_eq!(unpack(&mut b, &mut slip).unwrap(), [b"/a\0\0".to_vec(), b"/b\xc0\xdb".to_vec()]);
+        b.push(0xc0);
+        assert_eq!(unpack(&mut b, &mut slip).unwrap(), [b"/c".to_vec()]);
+        let mut slip = None;
+        let mut b = b"\0\0\0\x02/a\0\0\0\x02/".to_vec();
+        assert_eq!(unpack(&mut b, &mut slip).unwrap(), [b"/a".to_vec()]);
+        b.push(b'b');
+        assert_eq!(unpack(&mut b, &mut slip).unwrap(), [b"/b".to_vec()]);
+        assert!(unpack(&mut b"\0\xff\xff\xff".to_vec(), &mut None).is_none(), "far too long");
+        assert!(unpack(&mut vec![b'/'; LONGEST + 5], &mut None).is_none());
+        assert!(unpack(&mut b"/a\xdb\xc0".to_vec(), &mut None).is_none());
+    }
 
     #[test]
     fn patterns_from_the_guide() {

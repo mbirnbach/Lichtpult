@@ -3,11 +3,11 @@
 use super::*;
 use lichtwerk_core::patch::{generic, NewLights, Part, LAST_UNIVERSE, PARTS};
 
-const MARK: Color32 = Color32::from_rgb(120, 200, 255);
 const COLS: u32 = 32;
 const LIBRARY: &str = "Library";
 /// More are found by typing.
 const LISTED: usize = 60;
+const OUT_OF_USE: &str = "For lights that are broken or not there. They stay dark, but keep their places and presets.";
 /// New places snap to steps of this size.
 pub const STEP: f64 = 5.0;
 
@@ -120,6 +120,15 @@ impl App {
             Ok(())
         });
         self.edited(r, if ids.len() == 1 { "Light removed" } else { "Lights removed" });
+    }
+
+    pub fn set_in_use(&mut self, ids: &[Uuid], on: bool) {
+        self.flush();
+        let r = self.live.edit(if on { "Use lights again" } else { "Take lights out of use" }, |s| {
+            s.set_in_use(ids, on);
+            Ok(())
+        });
+        self.edited(r, if on { "Back in use" } else { "Out of use. Click it in the Patch tab to change that" });
     }
 
     fn types(&self) -> Types {
@@ -387,6 +396,11 @@ impl App {
                     self.remove_lights();
                 }
             });
+            let ids: Vec<Uuid> = self.selected.iter().copied().collect();
+            let off = self.show.fixtures.iter().filter(|f| ids.contains(&f.id)).all(|f| f.disabled);
+            if ui.button(if off { "Use again" } else { "Take out of use" }).on_hover_text(OUT_OF_USE).clicked() {
+                self.set_in_use(&ids, off);
+            }
             ui.label(RichText::new("Drag them in the preview, or use the arrow keys.").color(DIM));
             return;
         }
@@ -437,6 +451,7 @@ impl App {
             }
         }
         ui.checkbox(&mut f.ignores_master, "Ignore the master fader");
+        ui.checkbox(&mut f.disabled, "Out of use").on_hover_text(OUT_OF_USE);
         let alike: BTreeSet<Uuid> = show.fixtures.iter().filter(|o| (o.profile, o.mode) == (stored.profile, stored.mode)).map(|o| o.id).collect();
         let turned = head || f.placement.as_ref().is_some_and(|p| !p.line.is_empty());
         self.patch.draft = Some(f);

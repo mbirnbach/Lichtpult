@@ -51,6 +51,9 @@ impl App {
             self.midi.learn(true);
             self.learning = Some(job.clone());
         }
+        if job.is_state() && ui.button("Send MIDI with this").on_hover_text("Tells another program or device when this goes on or off").clicked() {
+            self.add_sending(job.clone());
+        }
         let same = |a: &Job| match (a, &job) {
             (Job::Preset { preset: a, .. }, Job::Preset { preset: b, .. }) => a == b,
             (a, b) if b.cue().is_some() => a.cue() == b.cue(),
@@ -181,6 +184,8 @@ impl App {
                     });
                 }
             });
+            ui.separator();
+            self.sendings(ui);
         });
         self.midi_open = open;
     }

@@ -6,7 +6,6 @@ use lichtwerk_core::{feature::{FadePart, Feature, FEATURES}, motion::{Curve, Pat
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
-const MARK: Color32 = Color32::from_rgb(120, 200, 255);
 const GRID: Color32 = Color32::from_rgb(60, 62, 100);
 /// How close the pointer must be to the line, on screen.
 const NEAR: f32 = 9.0;

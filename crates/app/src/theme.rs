@@ -200,3 +200,5 @@ pub fn crossfader(ui: &mut Ui, rect: Rect, at: f64, on: bool) -> (Option<f64>, R
 pub fn panel(fill: Color32) -> egui::Frame {
     egui::Frame::NONE.fill(fill).corner_radius(8).inner_margin(8)
 }
+/// What is selected, or found.
+pub const MARK: Color32 = Color32::from_rgb(120, 200, 255);

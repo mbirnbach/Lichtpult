@@ -37,6 +37,7 @@ impl App {
             None => all.iter().min_by(|a, b| (a.0 == Spot::List, a.1.1, a.1.0).partial_cmp(&(b.0 == Spot::List, b.1.1, b.1.0)).unwrap_or(std::cmp::Ordering::Equal)).map(|a| a.0),
         };
         if next.is_some() {
+            self.spot_slider = None;
             (self.spot, self.spot_moved) = (next, true);
         }
     }
@@ -48,11 +49,33 @@ impl App {
             Event::Key { key, pressed: true, repeat, modifiers, .. } if !modifiers.command && !modifiers.ctrl => Some((*key, *repeat, *modifiers)),
             _ => None,
         }).collect());
+        let now = ctx.input(|i| i.time);
+        // The page was turned, or the slider is gone.
+        if self.spot_slider.is_some_and(|k| !self.page_sliders(&self.show).iter().any(|s| (s.1.id, s.2) == k)) {
+            (self.spot_slider, self.typed_value) = (None, None);
+        }
         for (key, repeat, m) in events {
             if used.iter().any(|u| u.rsplit('+').next() == Some(key.name())) {
                 continue;
             }
+            if self.type_value(key, now) {
+                continue;
+            }
+            if self.spot_slider.is_some() {
+                let by = if m.shift { 0.2 } else if m.alt { 0.01 } else { 0.05 };
+                match key {
+                    Key::ArrowUp | Key::Plus | Key::Equals => self.push_slider(by),
+                    Key::ArrowDown | Key::Minus => self.push_slider(-by),
+                    Key::ArrowLeft => self.next_slider(true),
+                    Key::ArrowRight | Key::Enter => self.next_slider(false),
+                    Key::Escape => self.spot_slider = None,
+                    Key::Space if !repeat => self.press_spot(m.shift),
+                    _ => {}
+                }
+                continue;
+            }
             match key {
+                Key::Enter if !repeat => self.next_slider(false),
                 Key::ArrowLeft => self.step_spot((-1.0, 0.0)),
                 Key::ArrowRight => self.step_spot((1.0, 0.0)),
                 Key::ArrowUp => self.step_spot((0.0, -1.0)),
@@ -70,6 +93,122 @@ impl App {
                 }
                 _ => {}
             }
+        }
+        // Nobody has to press Enter.
+        if self.typed_value.as_ref().is_some_and(|t| now - t.1 > 0.8 || t.0.len() >= 3 && self.spot_slider.is_none()) {
+            self.take_typed();
+        }
+    }
+
+    /// Goes through the sliders of what is picked, or else all of the page.
+    fn next_slider(&mut self, back: bool) {
+        let show = self.show.clone();
+        let of = match self.spot {
+            Some(Spot::Cue(c)) => show.cues.get(&c).map(|c| c.modifiers.id),
+            Some(Spot::List) => show.pages.get(self.live.page()).map(|p| p.modifiers.id),
+            None => None,
+        };
+        let mut all: Vec<(Uuid, Modifier)> = self.page_sliders(&show).iter().map(|s| (s.1.id, s.2)).collect();
+        if all.is_empty() {
+            return self.tell("There are no sliders on this page".into(), false);
+        }
+        // From one that has its own, only these. A frame has no spot itself.
+        if all.iter().any(|s| Some(s.0) == of) && self.spot_slider.is_none_or(|s| Some(s.0) == of) {
+            all.retain(|s| Some(s.0) == of);
+        }
+        let n = all.len();
+        let at = all.iter().position(|s| Some(*s) == self.spot_slider);
+        let next = at.map_or(0, |i| (if back { i + n - 1 } else { i + 1 }) % n);
+        (self.spot_slider, self.spot_moved) = (Some(all[next]), true);
+    }
+
+    fn push_slider(&mut self, by: f64) {
+        let Some((of, m)) = self.spot_slider else { return };
+        let show = self.show.clone();
+        let Some(v) = self.page_sliders(&show).iter().find(|s| (s.1.id, s.2) == (of, m)).map(|s| self.live.read(|e| e.modifier(s.1, m))) else {
+            self.spot_slider = None;
+            return;
+        };
+        let mut new = m.at(m.place(v) + by);
+        // Beats only have some places, and a small step must reach the next.
+        for i in 2..=20 {
+            if new != v {
+                break;
+            }
+            new = m.at(m.place(v) + by * i as f64);
+        }
+        self.run(Command::Modify { of, modifier: m, value: Some(new) });
+    }
+
+    /// Collects digits for a fader or slider. True if the key was for that.
+    fn type_value(&mut self, key: Key, now: f64) -> bool {
+        let fader = match self.spot {
+            Some(Spot::Cue(c)) => self.show.pages.iter().flat_map(|p| &p.buttons).any(|b| b.cue == c && b.fader),
+            _ => false,
+        };
+        if self.spot_slider.is_none() && !fader {
+            self.typed_value = None;
+            return false;
+        }
+        let begun = self.typed_value.is_some();
+        let c = match key {
+            Key::Enter if begun => {
+                self.take_typed();
+                return true;
+            }
+            Key::Escape if begun => {
+                self.typed_value = None;
+                return true;
+            }
+            Key::Backspace if begun => {
+                self.typed_value = self.typed_value.take().map(|(mut t, _)| { t.pop(); (t, now) }).filter(|t| !t.0.is_empty());
+                return true;
+            }
+            Key::Period | Key::Comma if self.spot_slider.is_some() => '.',
+            // Below zero, for sliders that go there.
+            Key::Minus if !begun && self.spot_slider.is_some_and(|s| s.1.range_low() < 0.0) => '-',
+            Key::Slash if !begun && self.spot_slider.is_some_and(|s| s.1 == Modifier::BeatMultiplier) => '/',
+            k => match k.name().chars().next().filter(|c| k.name().len() == 1 && c.is_ascii_digit()) {
+                Some(c) => c,
+                None => return false,
+            },
+        };
+        let t = self.typed_value.get_or_insert((String::new(), now));
+        if t.0.len() < 6 {
+            t.0.push(c);
+        }
+        t.1 = now;
+        true
+    }
+
+    /// One digit on a fader is tens: 5 is 50 %, but 05 is 5 %.
+    fn take_typed(&mut self) {
+        let Some((text, _)) = self.typed_value.take() else { return };
+        if let Some((of, modifier)) = self.spot_slider {
+            let Some(v) = modifier.typed(&text) else { return };
+            self.run(Command::Modify { of, modifier, value: Some(v) });
+        } else if let (Some(Spot::Cue(cue)), Ok(n)) = (self.spot, text.parse::<f64>()) {
+            let level = (if text.len() == 1 { n / 10.0 } else { n / 100.0 }).clamp(0.0, 1.0);
+            self.run(Command::CueLevel { cue: cue.to_string(), level });
+        }
+    }
+
+    /// What is being typed, beside the thing it is for.
+    fn typed_at(&self, ui: &Ui, r: Rect) {
+        if let Some((t, _)) = &self.typed_value {
+            let g = ui.painter().layout_no_wrap(t.clone(), FontId::proportional(16.0), Color32::WHITE);
+            let b = Rect::from_min_size(r.right_top() - vec2(g.size().x + 14.0, -4.0), g.size() + vec2(10.0, 4.0));
+            ui.painter().rect_filled(b, 4, MARK.gamma_multiply(0.9));
+            ui.painter().galley(b.min + vec2(5.0, 2.0), g, Color32::WHITE);
+        }
+    }
+
+    /// Marks a slider the keys act on.
+    pub fn mark_slider(&mut self, ui: &mut Ui, r: Rect) {
+        ui.painter().rect_stroke(r.shrink(1.0), 6, Stroke::new(2.0, MARK), StrokeKind::Inside);
+        self.typed_at(ui, r);
+        if std::mem::take(&mut self.spot_moved) {
+            ui.scroll_to_rect(r.expand(8.0), None);
         }
     }
 
@@ -97,7 +236,11 @@ impl App {
 
     /// Marks the place the keys act on.
     pub fn mark_spot(&mut self, ui: &mut Ui, r: Rect) {
-        ui.painter().rect_stroke(r.expand(2.0), 6, Stroke::new(2.0, edit::MARK), StrokeKind::Outside);
+        ui.painter().rect_stroke(r.expand(2.0), 6, Stroke::new(2.0, MARK), StrokeKind::Outside);
+        if self.spot_slider.is_some() {
+            return;
+        }
+        self.typed_at(ui, r);
         if std::mem::take(&mut self.spot_moved) {
             ui.scroll_to_rect(r.expand(8.0), None);
         }

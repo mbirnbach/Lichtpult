@@ -161,7 +161,82 @@ pub struct Binding {
     pub action: Action,
 }
 
+/// What to send. Channels count from 1.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Message {
+    /// Velocity 0 lets go of the note.
+    Note { channel: u8, note: u8, velocity: u8 },
+    Cc { channel: u8, cc: u8, value: u8 },
+    Program { channel: u8, program: u8 },
+    /// The bytes between F0 and F7.
+    Sysex(Vec<u8>),
+}
+
+impl Message {
+    pub fn check(&self) -> Result<(), String> {
+        let (channel, data): (u8, &[u8]) = match self {
+            Message::Note { channel, note, velocity } => (*channel, &[*note, *velocity]),
+            Message::Cc { channel, cc, value } => (*channel, &[*cc, *value]),
+            Message::Program { channel, program } => (*channel, &[*program]),
+            Message::Sysex(b) if b.is_empty() || b.len() > 1024 => return Err("a system message has 1 to 1024 bytes".into()),
+            Message::Sysex(b) => (1, b),
+        };
+        if !(1..=16).contains(&channel) {
+            return Err("MIDI channels go from 1 to 16".into());
+        }
+        if data.iter().any(|b| *b > 127) {
+            return Err("MIDI numbers go from 0 to 127".into());
+        }
+        Ok(())
+    }
+
+    pub fn bytes(&self) -> Vec<u8> {
+        let on = |kind: u8, channel: u8| kind | channel.wrapping_sub(1) & 0x0f;
+        match self {
+            Message::Note { channel, note, velocity: 0 } => vec![on(0x80, *channel), *note & 0x7f, 0],
+            Message::Note { channel, note, velocity } => vec![on(0x90, *channel), *note & 0x7f, *velocity & 0x7f],
+            Message::Cc { channel, cc, value } => vec![on(0xb0, *channel), *cc & 0x7f, *value & 0x7f],
+            Message::Program { channel, program } => vec![on(0xc0, *channel), *program & 0x7f],
+            Message::Sysex(b) => [0xf0].into_iter().chain(b.iter().map(|b| b & 0x7f)).chain([0xf7]).collect(),
+        }
+    }
+}
+
+/// Sends a message whenever something goes on or off.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Sending {
+    pub action: Action,
+    /// Name of a MIDI output; `None` is our own port, which others can choose.
+    #[serde(default)]
+    pub to: Option<String>,
+    #[serde(default)]
+    pub on: Option<Message>,
+    #[serde(default)]
+    pub off: Option<Message>,
+}
+
+impl Action {
+    /// Is it on or off, so that a change can send something?
+    pub fn is_state(&self) -> bool {
+        matches!(self, Action::Cue { .. } | Action::Preset { .. } | Action::Page { .. } | Action::CuelistStartStop | Action::Blackout | Action::Freeze | Action::Blind)
+    }
+}
+
 impl Show {
+    /// Replaces all that is sent.
+    pub fn set_midi_out(&mut self, new: Vec<Sending>) -> Result<(), String> {
+        for s in &new {
+            if !s.action.is_state() {
+                return Err("only something that goes on and off can send MIDI".into());
+            }
+            s.on.iter().chain(&s.off).try_for_each(Message::check)?;
+        }
+        self.midi_out = new;
+        self.check_bindings();
+        Ok(())
+    }
+
     /// Adds a binding. What the control did before is replaced, unless the two
     /// are for cues on different pages and so never meet.
     pub fn bind(&mut self, new: Binding) {
@@ -189,7 +264,7 @@ impl Show {
     /// Bindings whose target is gone go too.
     pub(crate) fn check_bindings(&mut self) {
         let sliders: Vec<(Uuid, Modifier)> = self.all_modifiers().flat_map(|m| m.values.keys().map(|k| (m.id, *k))).collect();
-        let Show { midi, keys, cues, presets, pages, .. } = self;
+        let Show { midi, midi_out, keys, cues, presets, pages, .. } = self;
         let there = |a: &Action| match a {
             Action::Cue { cue, .. } | Action::CueLevel { cue } => cues.contains_key(cue),
             Action::Preset { preset, .. } => presets.contains_key(preset),
@@ -199,6 +274,7 @@ impl Show {
         };
         midi.retain(|b| there(&b.action));
         keys.retain(|k| there(&k.action));
+        midi_out.retain(|o| there(&o.action));
     }
 }
 

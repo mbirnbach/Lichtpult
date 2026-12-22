@@ -620,6 +620,9 @@ pub fn fixtures(e: &Engine) -> Json {
             "now": live_values(e, f),
             "manual": e.overrides.contains_key(&f.id),
         });
+        if f.disabled {
+            v["in_use"] = json!(false);
+        }
         if let Some(g) = show.group_of(f.id) {
             v["group"] = json!(g.name);
         }
@@ -863,6 +866,8 @@ pub fn presets(show: &Show) -> Json {
         "sequence": matches!(show.presets[&id].body, PresetBody::Sequence(_)),
         "colors": colors(show, &[id]),
         "contents": contents(show, &show.presets[&id].body),
+        "in_cues": show.cues_with(id).iter().map(|(_, c)| &show.cues[c].name).collect::<Vec<_>>(),
+        "in_sequences": show.sequences_with(id).iter().map(|p| &show.presets[p].name).collect::<Vec<_>>(),
     })).collect()
 }
 

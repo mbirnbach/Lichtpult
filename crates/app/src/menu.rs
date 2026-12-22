@@ -9,6 +9,7 @@ pub enum Action {
     Design, Live, Patch, MoreLights, Palette, Connections,
     Blackout, Freeze, Blind, DropBlind, Always,
     Lock, RemoveLock, FullScreen,
+    TakePresets, PrintLights,
     Midi, Undo, Redo, NewCue, Duplicate, Delete, EditPage, NewPage,
 }
 
@@ -21,6 +22,8 @@ pub const MENU: &[(&str, &[Item])] = &[
         (Action::Open, "Open…", Some((false, Key::O))),
         (Action::SaveAs, "Save as…", Some((true, Key::S))),
         (Action::Save, "Save", Some((false, Key::S))),
+        (Action::TakePresets, "Take presets from another show…", None),
+        (Action::PrintLights, "Print the list of lights…", None),
         (Action::Connections, "Connections", Some((false, Key::Comma))),
         (Action::Midi, "MIDI and keys", Some((true, Key::M))),
         (Action::Lock, "Lock or unlock", None),

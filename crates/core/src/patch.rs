@@ -356,7 +356,7 @@ impl Show {
             self.fixtures.push(Fixture {
                 id, name: name.clone(), profile: profile.id, mode, universe,
                 address: (address as u32 + each * i as u32) as u16,
-                pixels, columns, ignores_master: false,
+                pixels, columns, ignores_master: false, disabled: false,
                 pan_limits: (None, None), tilt_limits: (None, None),
                 placement: Some(Placement {
                     x, y, height_m: None,

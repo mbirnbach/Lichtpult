@@ -515,6 +515,11 @@ impl Engine {
             frame.insert(u.number, [0; 512]);
         }
         for fx in &show.fixtures {
+            if fx.disabled {
+                frame.entry(fx.universe).or_insert([0; 512]);
+                self.resolved.insert(fx.id, vec![Props::new(); show.beam_count(fx) as usize]);
+                continue;
+            }
             let beams: Vec<Props> = (0..show.beam_count(fx)).map(|beam| {
                 let mut out = Props::new();
                 let mut put = |look: Option<&FixtureLook>, level: &dyn Fn(&Prop) -> f64| {

@@ -18,8 +18,11 @@ pub mod patch;
 pub mod pattern;
 pub mod preset;
 pub mod render;
+pub mod reuse;
+pub mod sheet;
 pub mod stage;
 pub mod swap;
+pub mod take;
 
 pub use engine::Engine;
 pub use model::*;

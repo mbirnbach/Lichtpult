@@ -9,7 +9,6 @@ use uuid::Uuid;
 const LINE: Color32 = Color32::from_rgb(168, 171, 208);
 const BODY: Color32 = Color32::from_rgb(84, 86, 134);
 const FLOOR: Color32 = Color32::from_rgb(74, 76, 123);
-const MARK: Color32 = Color32::from_rgb(120, 200, 255);
 /// Pictures are kept no larger than this on either side.
 const SIDE: u32 = 1600;
 

@@ -15,7 +15,7 @@ pub struct Spread {
 
 /// What a click in a light's menu asks for.
 #[derive(Clone, Copy, PartialEq)]
-pub enum Ask { Copy, Paste, SameType, Group, Ungroup, Clear }
+pub enum Ask { Copy, Paste, SameType, Group, Ungroup, Clear, InUse(Uuid, bool) }
 
 fn color(v: &Json) -> Color32 {
     v.as_str().map_or(Color32::WHITE, hex)
@@ -38,6 +38,11 @@ impl App {
             Ask::SameType => self.select_same_type(),
             Ask::Group => self.group_selected(),
             Ask::Ungroup => self.ungroup_selected(),
+            Ask::InUse(l, on) => {
+                // A light that is out of use cannot be selected everywhere.
+                let ids = if self.selected.contains(&l) { self.selected.iter().copied().collect() } else { vec![l] };
+                self.set_in_use(&ids, on);
+            }
             Ask::Clear => self.run(Command::ClearFixtures { fixtures: self.selected.iter().map(|l| l.to_string()).collect(), leds: vec![] }),
         }
     }
@@ -78,20 +83,43 @@ impl App {
         let Some(f) = show.fixtures.iter().find(|f| self.selected.contains(&f.id)) else {
             return self.tell("Select the light to copy from first".into(), false);
         };
-        if let Some(c) = self.live.copy_light(f.id) {
-            self.copied = Some(c);
-            self.tell(format!("Copied what {} does. Select other lights and paste.", f.name), false);
+        if let Some((mut look, beams)) = self.live.copy_light(f.id) {
+            let effects = self.live.copy_effects(f.id);
+            // What an effect changes is no fixed value.
+            for p in effects.effects.iter().flat_map(|e| e.props()) {
+                look.all.remove(&p);
+                look.beams.values_mut().for_each(|b| drop(b.remove(&p)));
+            }
+            self.tell(format!("Copied what {} does{}. Select other lights and paste.", f.name, if effects.effects.is_empty() { "" } else { ", with its effects" }), false);
+            self.copied = Some((look, beams, effects));
         }
     }
 
     pub fn paste_values(&mut self) {
-        let Some((look, beams)) = self.copied.clone() else {
+        let Some((look, beams, effects)) = self.copied.clone() else {
             return self.tell("Copy the values of a light first".into(), false);
         };
         if self.selected.is_empty() {
             return self.tell("Select the lights to paste to first".into(), false);
         }
-        self.run(Command::Paste { fixtures: self.selected.iter().copied().collect(), look, beams });
+        let fixtures: Vec<Uuid> = self.selected.iter().copied().collect();
+        if effects.effects.is_empty() {
+            return self.run(Command::Paste { fixtures, look, beams });
+        }
+        // Effects live in presets, so these lights get one of their own.
+        let lights = self.selected.clone();
+        let r = self.live.edit("Paste effect", |s| s.add_copied(&effects, &effects.name, &lights));
+        let Some(id) = self.edited(r, "") else { return };
+        if !look.is_empty() {
+            self.run(Command::Paste { fixtures: fixtures.clone(), look, beams });
+        }
+        // Values set by hand would hide the effect.
+        let hide: Vec<Prop> = effects.effects.iter().flat_map(|e| e.props()).collect();
+        self.live.release(&fixtures, &hide);
+        self.run(Command::PresetOn { preset: id });
+        self.seek.show(id);
+        let name = self.show.presets.get(&id).map_or(String::new(), |p| p.name.clone());
+        self.tell(format!("These lights now run the new preset \"{name}\""), false);
     }
 
     /// Next to the tabs: what is selected, and what can be done with it.
@@ -388,6 +416,58 @@ impl App {
         } else if let Some(all) = use_it {
             self.run(Command::Paste { fixtures: self.selected.iter().copied().collect(), look: FixtureLook { all, beams: Default::default() }, beams: 1 });
         }
+    }
+
+    /// Picks lights by the start of their name, as it is typed. True if the
+    /// letters were for this, so that they do nothing else.
+    pub fn pick_typed(&mut self, ctx: &Context, used: &[String]) -> bool {
+        let turn = ctx.input_mut(|i| {
+            if i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab) { Some(false) } else { i.consume_key(Modifiers::CTRL, Key::Tab).then_some(true) }
+        });
+        if let Some(on) = turn {
+            // egui also takes Ctrl+Shift+Tab for the control before, and a
+            // control in focus would swallow all keys after this.
+            ctx.memory_mut(|m| m.move_focus(FocusDirection::None));
+            self.next_by_name(on);
+            return true;
+        }
+        let new: String = ctx.input(|i| i.events.iter().filter_map(|e| match e { Event::Text(t) => Some(t.as_str()), _ => None }).collect());
+        if new.trim().is_empty() || used.iter().any(|u| u.eq_ignore_ascii_case(&new)) {
+            return false;
+        }
+        // After a pause a new name begins.
+        let going = self.typed.1.is_some_and(|t| t.elapsed() < Duration::from_millis(1200));
+        let longer = if going { format!("{}{new}", self.typed.0) } else { new.clone() };
+        let mut hits = self.show.lights_typed(&longer);
+        self.typed.0 = longer;
+        if hits.is_empty() && !going {
+            self.typed = (String::new(), None);
+            return false;
+        }
+        self.typed.1 = Some(Instant::now());
+        if hits.is_empty() {
+            self.tell(format!("No light is called \"{}\"", self.typed.0), false);
+            return true;
+        }
+        self.selected = hits.iter().copied().collect();
+        self.live.select(std::mem::take(&mut hits));
+        true
+    }
+
+    /// The next or previous light by name.
+    fn next_by_name(&mut self, on: bool) {
+        let all = self.show.lights_by_name();
+        let (n, at) = (all.len(), all.iter().position(|l| self.selected.contains(l)));
+        if n == 0 {
+            return;
+        }
+        let i = match at {
+            Some(i) if on => (i + 1) % n,
+            Some(i) => (i + n - 1) % n,
+            None => if on { 0 } else { n - 1 },
+        };
+        self.selected = [all[i]].into();
+        self.live.select(vec![all[i]]);
     }
 
     /// The nearest light in a direction becomes the selected one, or joins.

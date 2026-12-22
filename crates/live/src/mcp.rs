@@ -139,6 +139,7 @@ fn tools() -> Json {
         "mirror": { "type": "boolean", "description": "Lights on the left move the other way round" },
     });
     let ready = READY.iter().map(|r| format!("{} ({})", r.key, r.about)).collect::<Vec<_>>().join("; ");
+    let midi = json!({ "type": "object", "description": "One of {\"note\":{\"channel\":1,\"note\":60,\"velocity\":127}} (velocity 0 lets go), {\"cc\":{\"channel\":1,\"cc\":7,\"value\":127}}, {\"program\":{\"channel\":1,\"program\":5}}, {\"sysex\":[bytes between F0 and F7]}. Channels count from 1" });
     let steps = json!({
         "type": "array", "description": "In order. Not other sequences.",
         "items": { "type": "object", "required": ["preset"], "additionalProperties": false, "properties": {
@@ -230,17 +231,20 @@ fn tools() -> Json {
         tool("save_preset", "Keep what set_lights holds right now as a new preset. It takes over from set_lights and stays on.", json!({ "name": { "type": "string" } }), &["name"], false),
         tool("create_effect", "Make a preset that moves by itself. It stays off; try it with switch_preset, use it in create_cue.", with(json!({
             "effect": { "type": "string", "enum": READY.iter().map(|r| r.key).collect::<Vec<_>>(), "description": ready },
+            "like": { "type": "string", "description": "Instead of effect: name or id of a preset whose effects these lights get too, as a copy of their own" },
+            "template": { "type": "string", "description": "Instead of effect: an effect the user kept as a template. A wrong name answers with the list" },
             "fixtures": names,
             "name": { "type": "string" },
             "add_to": { "type": "string", "description": "Name or id of a preset that gets this effect as well, instead of a new preset" },
             "light_on": { "type": "boolean", "description": "Also switch these lights on in full. Default true for a new colour or movement preset; without it something else must set their dimmer" },
-        }), &effect), &["effect", "fixtures"], false),
+        }), &effect), &["fixtures"], false),
         tool("edit_effect", "Change an effect of a preset. Only what you give changes.", with(json!({
             "preset": preset,
             "number": { "type": "integer", "minimum": 1, "description": "Which effect, if it has several; default 1" },
             "name": { "type": "string", "description": "New name of the preset" },
             "fixtures": names,
             "remove": { "type": "boolean", "description": "Take this effect out of the preset" },
+            "save_template": { "type": "string", "description": "Also keep the effect under this name, to use it again with create_effect" },
         }), &effect), &["preset"], false),
         tool("create_sequence", "Make a preset that plays others one after the other. It stays off; try it with switch_preset.", with(json!({ "name": { "type": "string" } }), &sequence), &["name", "steps"], false),
         tool("edit_sequence", "Change a sequence. Only what you give changes; steps replaces all steps.", with(json!({ "preset": preset, "name": { "type": "string" } }), &sequence), &["preset"], false),
@@ -289,6 +293,7 @@ fn tools() -> Json {
             "plan": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "Place as in position.plan of list_fixtures: x to the right, y up. New lights are 30 apart." },
             "height_m": { "type": "number", "minimum": 0, "maximum": 100, "description": "Measured height above the floor" },
             "home_deg": { "type": "number", "description": "Where it points at pan 0: 0 is right, 90 is up on the plan" },
+            "in_use": { "type": "boolean", "description": "false for a broken or missing light: it stays in the show, but dark" },
         }), &["light"], false),
         tool("change_light_type", "Make lights in the show another type, for example when the venue has different ones or a stand-in becomes the real light. Places, presets, cues and effects stay as far as the new type can do them. The answer tells which lights got a new address, which must then be set on the real light, and what is lost. Ask the operator for type and mode if unsure.", json!({
             "fixtures": names,
@@ -301,6 +306,14 @@ fn tools() -> Json {
         tool("add_to_stage", "Draw something on the plan. It does not touch any light.", with(json!({ "kind": kind }), &thing), &["kind"], false),
         tool("edit_stage", "Move or change something on the plan. Only what you give changes.", with(json!({ "thing": { "type": "string", "description": "Name or id from list_stage" }, "kind": kind }), &thing), &["thing"], false),
         tool("remove_from_stage", "Take something off the plan. undo brings it back.", json!({ "thing": { "type": "string", "description": "Name or id from list_stage" } }), &["thing"], false),
+        tool("send_midi", "Tell another program or device over MIDI when something goes on or off. Replaces what was set for it before; without on and off it is taken away.", json!({
+            "cue": { "type": "string", "description": "Name or id. Give either cue, preset, page or when" },
+            "preset": preset,
+            "page": { "type": "string" },
+            "when": { "type": "string", "enum": ["blackout", "freeze", "cuelist"] },
+            "to": { "type": "string", "description": "Name of a MIDI output. Left out it is Lichtwerk's own port, which other programs can choose" },
+            "on": midi, "off": midi,
+        }), &[], false),
         tool("undo", "Take back the last change to the show: cues, presets, pages, lights, the stage.", json!({}), &[], false),
         tool("clear_lights", "Give lights back to the cues. All of them if none are named.", json!({ "fixtures": names, "leds": leds }), &[], false),
         tool("set_global", "Settings for the whole rig. Give one or more.", json!({
@@ -556,18 +569,46 @@ fn edit(live: &Live, name: &str, a: &Json) -> Result<String, String> {
         }
         "save_preset" => live.save_preset(text("name")?).map(|id| format!("saved ({id})")),
         "create_effect" => {
-            let key = text("effect")?;
             let names: Vec<String> = serde_json::from_value(a["fixtures"].clone()).map_err(|_| "\"fixtures\" must be a list of names")?;
-            let ids = crate::find_fixtures(&show, &names)?.into_iter().collect();
-            let mut e = show.ready_effect(key, &ids)?;
-            shape(&show, &mut e, a)?;
-            let left = ids.len() - e.lights().len();
+            let ids: std::collections::BTreeSet<_> = crate::find_fixtures(&show, &names)?.into_iter().collect();
+            let mut source = None;
+            let (mut new, title) = match (a["effect"].as_str(), a["like"].as_str(), a["template"].as_str()) {
+                (Some(key), None, None) => (vec![show.ready_effect(key, &ids)?], READY.iter().find(|r| r.key == key).map_or("", |r| r.name)),
+                (None, Some(p), None) => {
+                    let p = &show.presets[&find_preset(&show, p)?];
+                    let PresetBody::Look { effects, .. } = &p.body else { return Err("this is a sequence; name one of its steps".into()) };
+                    if effects.is_empty() {
+                        return Err(format!("\"{}\" has no effects", p.name));
+                    }
+                    let fit: Vec<Effect> = effects.iter().filter_map(|e| show.fit_effect(e, &ids).ok()).collect();
+                    if fit.is_empty() {
+                        return Err("none of these lights can do this effect".into());
+                    }
+                    source = Some(p.lit());
+                    (fit, p.name.as_str())
+                }
+                (None, None, Some(t)) => {
+                    let t = show.templates.iter().find(|x| x.name.eq_ignore_ascii_case(t.trim())).ok_or_else(|| {
+                        let all: Vec<_> = show.templates.iter().map(|t| t.name.as_str()).collect();
+                        if all.is_empty() { "there are no templates".to_string() } else { format!("no such template; there are: {}", all.join(", ")) }
+                    })?;
+                    (vec![show.fit_effect(&t.effect, &ids)?], t.name.as_str())
+                }
+                _ => return Err("give one of \"effect\", \"like\" and \"template\"".into()),
+            };
+            // Settings mean one effect.
+            if new.len() == 1 {
+                shape(&show, &mut new[0], a)?;
+            } else if ["seconds", "beats", "order", "start", "leds", "offset", "curve", "path", "low", "high", "area", "mirror", "colors"].iter().any(|k| !a[k].is_null()) {
+                return Err("this preset has several effects; copy it first, then change each with edit_effect".into());
+            }
+            let left = ids.len() - new.iter().flat_map(|e| e.lights()).collect::<std::collections::BTreeSet<_>>().len();
             let id = if let Some(to) = a["add_to"].as_str() {
                 let id = find_preset(&show, to)?;
                 let mut p = show.presets[&id].clone();
                 let before = p.effect_lights();
                 match &mut p.body {
-                    PresetBody::Look { effects, .. } => effects.push(e),
+                    PresetBody::Look { effects, .. } => effects.extend(new),
                     PresetBody::Sequence(_) => return Err("a sequence takes presets, not effects".into()),
                 }
                 show.tend(&mut p, &before);
@@ -577,9 +618,9 @@ fn edit(live: &Live, name: &str, a: &Json) -> Result<String, String> {
                 live.edit("Add effect", |s| s.set_preset(id, p))?;
                 id
             } else {
-                let title = READY.iter().find(|r| r.key == key).map_or("", |r| r.name);
-                let on = a["light_on"].as_bool().unwrap_or(e.kind() != Some(Kind::Brightness));
-                let mut p = Preset { name: a["name"].as_str().unwrap_or(title).into(), body: PresetBody::Look { look: Look::new(), effects: vec![e] } };
+                let bright = new.iter().any(|e| e.kind() == Some(Kind::Brightness));
+                let on = a["light_on"].as_bool().unwrap_or(source.unwrap_or(true) && !bright);
+                let mut p = Preset { name: a["name"].as_str().unwrap_or(title).into(), body: PresetBody::Look { look: Look::new(), effects: new } };
                 show.tend(&mut p, &Default::default());
                 if on {
                     show.set_lit(&mut p, true);
@@ -601,13 +642,48 @@ fn edit(live: &Live, name: &str, a: &Json) -> Result<String, String> {
             } else {
                 shape(&show, e, a)?;
             }
+            let kept = match a["save_template"].as_str() {
+                Some(_) if a["remove"].as_bool() == Some(true) => return Err("\"remove\" and \"save_template\" do not go together".into()),
+                name => name.map(|n| (n.to_string(), effects[at].clone())),
+            };
             show.tend(&mut p, &before);
             p.name = a["name"].as_str().unwrap_or(&p.name).into();
-            if p == show.presets[&id] {
+            if p == show.presets[&id] && kept.is_none() {
                 return Err("nothing to change".into());
             }
-            live.edit("Change preset", |s| s.set_preset(id, p))?;
+            live.edit("Change preset", |s| {
+                s.set_preset(id, p)?;
+                kept.map_or(Ok(()), |(name, e)| s.save_template(&name, &e).map(drop))
+            })?;
             Ok("effect changed".into())
+        }
+        "send_midi" => {
+            use lichtwerk_core::midi::{Action, How, Message, Sending};
+            let action = match (a["cue"].as_str(), a["preset"].as_str(), a["page"].as_str(), a["when"].as_str()) {
+                (Some(c), None, None, None) => Action::Cue { cue: find_cue(&show, c)?, how: How::Toggle },
+                (None, Some(p), None, None) => Action::Preset { preset: find_preset(&show, p)?, how: How::Toggle },
+                (None, None, Some(p), None) => Action::Page { page: show.pages.iter().find(|x| x.name.eq_ignore_ascii_case(p.trim())).ok_or("no such page")?.name.clone() },
+                (None, None, None, Some("blackout")) => Action::Blackout,
+                (None, None, None, Some("freeze")) => Action::Freeze,
+                (None, None, None, Some("cuelist")) => Action::CuelistStartStop,
+                _ => return Err("give one of \"cue\", \"preset\", \"page\" and \"when\"".into()),
+            };
+            let message = |k: &str| match &a[k] {
+                Json::Null => Ok(None),
+                m => serde_json::from_value::<Message>(m.clone()).map(Some).map_err(|e| format!("\"{k}\" is no MIDI message: {e}")),
+            };
+            let (on, off) = (message("on")?, message("off")?);
+            let mut all: Vec<Sending> = show.midi_out.iter().filter(|o| match (&o.action, &action) {
+                (Action::Cue { cue: x, .. }, Action::Cue { cue: y, .. }) => x != y,
+                (Action::Preset { preset: x, .. }, Action::Preset { preset: y, .. }) => x != y,
+                (x, y) => x != y,
+            }).cloned().collect();
+            let any = on.is_some() || off.is_some();
+            if any {
+                all.push(Sending { action, to: a["to"].as_str().map(str::to_string), on, off });
+            }
+            live.edit("Send MIDI", |s| s.set_midi_out(all))?;
+            Ok(if any { "it will be sent from the next change on" } else { "nothing is sent for it any more" }.into())
         }
         "create_sequence" => {
             let mut s = Sequence::new([]);
@@ -672,6 +748,7 @@ fn edit(live: &Live, name: &str, a: &Json) -> Result<String, String> {
             f.mode = whole("mode", 0)?.map_or(f.mode, |m| m as usize);
             f.universe = whole("universe", 1)?.unwrap_or(f.universe);
             f.address = whole("address", 1)?.map_or(f.address, |n| n - 1);
+            f.disabled = a["in_use"].as_bool().map_or(f.disabled, |on| !on);
             let place = match &a["plan"] {
                 Json::Null => None,
                 v => Some(v[0].as_f64().zip(v[1].as_f64()).ok_or("\"plan\" must be two numbers")?),
@@ -796,7 +873,7 @@ fn find_thing(show: &Show, words: &str) -> Result<uuid::Uuid, String> {
 
 fn call(live: &Live, allow: bool, name: &str, a: &Json) -> Result<Json, String> {
     let text = |k: &str| a[k].as_str().map(str::to_string).ok_or_else(|| format!("\"{k}\" is missing"));
-    if matches!(name, "create_cue" | "edit_cue" | "delete_cue" | "save_preset" | "create_effect" | "edit_effect" | "create_sequence" | "edit_sequence" | "delete_preset" | "undo" | "add_lights" | "edit_light" | "change_light_type" | "remove_lights" | "add_to_stage" | "edit_stage" | "remove_from_stage") {
+    if matches!(name, "send_midi" | "create_cue" | "edit_cue" | "delete_cue" | "save_preset" | "create_effect" | "edit_effect" | "create_sequence" | "edit_sequence" | "delete_preset" | "undo" | "add_lights" | "edit_light" | "change_light_type" | "remove_lights" | "add_to_stage" | "edit_stage" | "remove_from_stage") {
         return if allow { edit(live, name, a).map(Json::String) } else { Err(OFF.into()) };
     }
     let mut commands = vec![];

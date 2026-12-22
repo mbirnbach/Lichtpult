@@ -107,6 +107,24 @@ impl Modifier {
         }
     }
 
+    pub fn range_low(self) -> f64 {
+        self.range().0
+    }
+
+    /// What somebody typed, in the unit it is shown in: "50" for half a
+    /// dimmer, "1.5" for the speed, "/4" for beats four times as short.
+    pub fn typed(self, text: &str) -> Option<f64> {
+        use Modifier::*;
+        let v = match text.strip_prefix('/') {
+            Some(n) => 1.0 / n.parse::<f64>().ok().filter(|n| *n > 0.0)?,
+            None => text.parse::<f64>().ok()?,
+        };
+        Some(self.limit(match self {
+            Speed | BeatMultiplier | TimeOffset | Hue | PanAngle | TiltAngle | ColorTemperature => v,
+            _ => v / 100.0,
+        }))
+    }
+
     /// The closest value it may have. Speeds and amounts go beyond the slider.
     pub fn limit(self, v: f64) -> f64 {
         let (lo, hi) = self.range();

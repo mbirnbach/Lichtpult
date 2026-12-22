@@ -12,7 +12,7 @@ use std::{
 
 /// Our own ports, which other programs see. Not on Windows, which has none.
 pub const OWN_INPUT: &str = "Lichtwerk Input";
-const OWN_OUTPUT: &str = "Lichtwerk Output";
+pub const OWN_OUTPUT: &str = "Lichtwerk Output";
 
 /// How long to watch a control to tell a button from a fader.
 const LEARN_SECS: f64 = 0.35;
@@ -46,6 +46,11 @@ struct State {
     /// What each controller shows now.
     shown: HashMap<(String, Control), Vec<u8>>,
     clock: Clock,
+    outputs: Vec<String>,
+    /// What sends something, and whether it was on.
+    states: Vec<(Action, bool)>,
+    /// To send at once: output and message.
+    waiting: Vec<(Option<String>, Vec<u8>)>,
 }
 
 pub struct Midi {
@@ -57,6 +62,7 @@ pub struct Midi {
 #[derive(Clone, Debug, Default)]
 pub struct Status {
     pub inputs: Vec<String>,
+    pub outputs: Vec<String>,
     pub problem: Option<String>,
     /// Last message: input, what, and how many seconds ago.
     pub last: Option<(String, String, f64)>,
@@ -127,9 +133,11 @@ impl Midi {
                 }
                 turn = turn.wrapping_add(1);
                 m.feedback(|port, bytes| ports.send(port, bytes));
+                m.announce(|port, bytes| ports.send(Some(port), bytes));
                 std::thread::sleep(Duration::from_millis(25));
             }
             m.dark(|port, bytes| ports.send(port, bytes));
+            m.last_word(|port, bytes| ports.send(Some(port), bytes));
         });
         midi
     }
@@ -139,6 +147,7 @@ impl Midi {
         let s = crate::lock(&self.state);
         Status {
             inputs: s.inputs.clone(),
+            outputs: s.outputs.clone(),
             problem: s.problem.clone(),
             last: s.last.as_ref().map(|(p, e, t)| (p.clone(), describe(&e.control), now - t)),
             clock: s.clock.bpm.filter(|_| s.clock.ticks.back().is_some_and(|t| now - t < 1.0)),
@@ -237,7 +246,7 @@ impl Midi {
             return e.level;
         }
         let turn = if e.raw < 64 { e.raw as f64 } else { e.raw as f64 - 128.0 };
-        (self.now(b, usize::MAX) + turn / 100.0).clamp(0.0, 1.0)
+        (self.now(&b.action, usize::MAX) + turn / 100.0).clamp(0.0, 1.0)
     }
 
     fn set(&self, a: &Action, level: f64) -> Result<String, String> {
@@ -301,15 +310,15 @@ impl Midi {
     }
 
     /// Where the thing a binding controls stands, 0..1.
-    fn now(&self, b: &Binding, page: usize) -> f64 {
+    fn now(&self, a: &Action, page: usize) -> f64 {
         let on = |v: bool| if v { 1.0 } else { 0.0 };
-        if b.action == Action::Crossfade {
+        if *a == Action::Crossfade {
             return self.live.crossfader();
         }
-        if b.action == Action::Blind {
+        if *a == Action::Blind {
             return on(self.live.is_blind());
         }
-        self.live.read(|e| match &b.action {
+        self.live.read(|e| match a {
             Action::Cue { cue, .. } => on(e.active_cues().contains(cue)),
             Action::Preset { preset, .. } => on(e.active_presets().contains(preset)),
             Action::Page { page: name } => on(e.show().pages.get(page).is_some_and(|p| p.name == *name)),
@@ -336,7 +345,7 @@ impl Midi {
         for b in show.midi.iter().filter(|b| b.feedback) {
             // One button can have a job on each page.
             let hidden = b.action.cue().is_some_and(|c| elsewhere(&show, c, page).is_some());
-            let level = if hidden { 0.0 } else { self.now(b, page) };
+            let level = if hidden { 0.0 } else { self.now(&b.action, page) };
             let w = want.entry((b.input.clone(), describe(&b.control))).or_insert((b.control, 0.0));
             w.1 = w.1.max(level);
         }
@@ -355,6 +364,52 @@ impl Midi {
         for (input, m) in out {
             send(input.as_deref(), &m);
         }
+    }
+
+    /// Sends what the show wants others to know, when something goes on or
+    /// off. How things are when a show opens is no news.
+    pub fn announce(&self, mut send: impl FnMut(&str, &[u8])) {
+        let (show, page) = (self.live.show(), self.live.page());
+        let mut states: Vec<(Action, bool)> = vec![];
+        for o in &show.midi_out {
+            if !states.iter().any(|s| s.0 == o.action) {
+                states.push((o.action.clone(), self.now(&o.action, page) > 0.0));
+            }
+        }
+        let (before, mut out) = {
+            let mut s = crate::lock(&self.state);
+            (std::mem::replace(&mut s.states, states.clone()), std::mem::take(&mut s.waiting))
+        };
+        let changed = |a: &Action| {
+            let on = states.iter().find(|s| s.0 == *a)?.1;
+            (before.iter().find(|s| s.0 == *a)?.1 != on).then_some(on)
+        };
+        // First what ends, then what begins: both may use the same note.
+        for turn in [false, true] {
+            for o in show.midi_out.iter().filter(|o| changed(&o.action) == Some(turn)) {
+                out.extend(if turn { &o.on } else { &o.off }.iter().map(|m| (o.to.clone(), m.bytes())));
+            }
+        }
+        for (to, m) in out {
+            send(to.as_deref().unwrap_or(OWN_INPUT), &m);
+        }
+    }
+
+    /// So that no note hangs when the program ends.
+    fn last_word(&self, mut send: impl FnMut(&str, &[u8])) {
+        let on = std::mem::take(&mut crate::lock(&self.state).states);
+        for o in &self.live.show().midi_out {
+            if let Some(m) = o.off.as_ref().filter(|_| on.iter().any(|s| s.1 && s.0 == o.action)) {
+                send(o.to.as_deref().unwrap_or(OWN_INPUT), &m.bytes());
+            }
+        }
+    }
+
+    /// Sends a message right away, to try it out.
+    pub fn send(&self, to: Option<&str>, m: &Message) -> Result<(), String> {
+        m.check()?;
+        crate::lock(&self.state).waiting.push((to.map(str::to_string), m.bytes()));
+        Ok(())
     }
 
     /// Everything lit goes dark, except faders, which stay where they are.
@@ -511,6 +566,7 @@ impl Ports {
         let mut s = crate::lock(&midi.state);
         s.problem = None;
         s.inputs = self.inputs.keys().cloned().collect();
+        s.outputs = self.outputs.keys().cloned().collect();
         s.inputs.extend(self.own_input.is_some().then(|| OWN_INPUT.to_string()));
     }
 

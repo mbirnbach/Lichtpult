@@ -25,7 +25,7 @@ fn show() -> Show {
     s.universes.push(Universe { number: 1, label: Default::default(), priority: 100, refresh_hz: Default::default() });
     for i in 0..3u16 {
         s.fixtures.push(Fixture {
-            id: id(10 + i as u128), name: format!("L{i}"), profile: id(1), mode: 0, universe: 1, address: i, pixels: 1, columns: 0, ignores_master: false,
+            id: id(10 + i as u128), name: format!("L{i}"), profile: id(1), mode: 0, universe: 1, address: i, pixels: 1, columns: 0, ignores_master: false, disabled: false,
             pan_limits: (None, None), tilt_limits: (None, None),
             placement: Some(Placement { x: i as f64 * 10.0, y: 0.0, height_m: None, home_deg: 0.0, rotation_deg: 0.0, pan_inverted: false, size: (0.0, 0.0), line: vec![] }),
         });
@@ -106,6 +106,65 @@ fn osc_over_udp() {
     live.stop();
 }
 
+#[test]
+fn osc_over_tcp() {
+    let (live, _) = Live::start(Arc::new(show()));
+    let to = osc::serve(live.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
+    let m = |a: &str| encoder::encode(&OscPacket::Message(OscMessage { addr: a.into(), args: vec![] })).unwrap();
+    let until = |want: &[Uuid]| {
+        let start = Instant::now();
+        while on(&live) != want {
+            assert!(start.elapsed() < Duration::from_secs(3), "{want:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    // With a length before each, as OSC 1.0 has it, in two parts.
+    let mut old = TcpStream::connect(to).unwrap();
+    let back = m("/live/selected/cue/Back/toggle");
+    let all = [&(back.len() as u32).to_be_bytes()[..], &back].concat();
+    old.write_all(&all[..7]).unwrap();
+    std::thread::sleep(Duration::from_millis(30));
+    assert!(on(&live).is_empty());
+    old.write_all(&all[7..]).unwrap();
+    until(&[id(31)]);
+    // With marks, as OSC 1.1 has it, on a second connection.
+    let mut new = TcpStream::connect(to).unwrap();
+    new.write_all(&[&[0xc0][..], &back, &[0xc0]].concat()).unwrap();
+    until(&[]);
+    // Nonsense ends only its own connection.
+    let mut bad = TcpStream::connect(to).unwrap();
+    bad.write_all(&[0, 0xff, 0xff, 0xff]).unwrap();
+    assert!(matches!(bad.read(&mut [0; 8]), Ok(0) | Err(_)));
+    old.write_all(&all).unwrap();
+    until(&[id(31)]);
+    live.stop();
+}
+
+#[test]
+fn osc_skips_cues() {
+    let mut s = show();
+    let page = s.pages[0].name.replace(' ', "_");
+    let list: Vec<Uuid> = ["Intro", "Verse", "End"].map(|n| s.add_to_cuelist(0, None, n, vec![]).unwrap()).to_vec();
+    let (live, _) = Live::start(Arc::new(s));
+    let run = |a: &str| osc::handle(&live, a, &[]);
+    let skipped = || live.show().cues[&list[1]].skip;
+    assert_eq!(run(&format!("/live/{page}/cue/Verse/skip")), Ok(1));
+    assert_eq!(run("/live/selected/cue/Verse/skip"), Ok(1));
+    assert!(skipped());
+    run("/live/nextCue").unwrap();
+    run("/live/nextCue").unwrap();
+    assert!(on(&live).contains(&list[2]) && !on(&live).contains(&list[1]));
+    run("/live/selected/cue/*/unskip").unwrap();
+    assert!(!skipped());
+    live.undo(false).unwrap();
+    live.undo(false).unwrap();
+    assert!(!skipped() && live.undo(false).is_err(), "said twice it is one change");
+    for bad in ["/live/selected/cue/Nobody/skip", "/palette/*/skip", "/live/skip", "skip", "/skip"] {
+        assert!(run(bad).is_err(), "{bad}");
+    }
+    live.stop();
+}
+
 fn http(to: std::net::SocketAddr, extra: &str, body: &str) -> (u16, Json) {
     let mut s = TcpStream::connect(to).unwrap();
     let host = if extra.contains("Host:") { String::new() } else { format!("Host: {to}\r\n") };
@@ -132,7 +191,7 @@ fn assistant_session() {
     };
     assert_eq!(rpc("initialize", json!({ "protocolVersion": "2025-06-18" }))["protocolVersion"], "2025-06-18");
     assert_eq!(http(to, "", r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).0, 202);
-    assert_eq!(rpc("tools/list", json!({}))["tools"].as_array().unwrap().len(), 34);
+    assert_eq!(rpc("tools/list", json!({}))["tools"].as_array().unwrap().len(), 35);
 
     let rig: Json = serde_json::from_str(&call("list_fixtures", json!({})).0).unwrap();
     assert_eq!(rig[1]["position"]["order_in_model"], "2 of 3 from the left");
@@ -263,6 +322,14 @@ fn assistant_patches_lights() {
     assert!(!call("edit_light", json!({ "light": "P2", "name": "Middle", "address": 101, "plan": [10, 90], "height_m": 3.5 })).0);
     let rig: Json = serde_json::from_str(&call("list_fixtures", json!({})).1).unwrap();
     assert_eq!((&rig[1]["dmx"]["address"], &rig[1]["position"]["plan"], &rig[1]["position"]["height_m"]), (&json!(101), &json!([10.0, 90.0]), &json!(3.5)));
+    // A broken light is left out, and comes back.
+    assert!(!call("edit_light", json!({ "light": "Middle", "in_use": false })).0);
+    let rig: Json = serde_json::from_str(&call("list_fixtures", json!({})).1).unwrap();
+    assert!(live.show().fixtures[1].disabled && rig[1]["in_use"] == json!(false) && rig[0]["in_use"].is_null());
+    assert!(!call("edit_light", json!({ "light": "Middle", "height_m": 3.5 })).0);
+    assert!(live.show().fixtures[1].disabled, "only what was said changes");
+    assert!(!call("edit_light", json!({ "light": "Middle", "in_use": true })).0);
+    assert!(!live.show().fixtures[1].disabled);
     // Nothing of a failed change stays.
     assert!(call("edit_light", json!({ "light": "P1", "name": "X", "address": 100 })).0);
     assert_eq!(live.show().fixtures[0].name, "P1");
@@ -612,7 +679,7 @@ fn follows_a_shared_beat() {
     // Nobody here changes the tempo of the music.
     assert!(live.apply(Command::Tap).is_err() && ask(json!({ "bpm": 60 })).1.contains("Ableton Link"));
     assert_eq!(offers().len(), 2);
-    assert_eq!(live.state_json()["ableton_link"], json!({ "on": true, "other_programs": 1 }));
+    assert_eq!(live.state_json()["ableton_link"], json!({ "on": true, "starts_cuelist": false, "other_programs": 1 }));
     live.undo(false).unwrap();
     frames();
     assert!(!on() && live.link_peers().is_none());
@@ -1021,5 +1088,40 @@ fn assistant_sets_leds_defaults_and_curves() {
     assert!(ask("edit_cue", json!({ "cue": "Back", "own_curves": [{ "features": ["smell"], "in": "steps" }] })).0);
     ok("create_sequence", json!({ "name": "S", "steps": [{ "preset": "P0", "fade": 1, "fade_curve": "early" }, { "preset": "P1" }], "own_curves": [{ "features": ["dimmer"], "curve": "smooth" }] }));
     assert!(ok("list_presets", json!({})).contains(r#""curve":"smooth""#));
+    live.stop();
+}
+
+#[test]
+fn assistant_reuses_effects() {
+    let (live, _) = Live::start(Arc::new(show()));
+    let ask = |name: &str, a: Json| {
+        let r = mcp::rpc(&live, true, &json!({ "id": 1, "method": "tools/call", "params": { "name": name, "arguments": a } })).unwrap()["result"].clone();
+        (r["isError"].as_bool().unwrap(), r["content"][0]["text"].as_str().unwrap().to_string())
+    };
+    let ok = |name: &str, a: Json| {
+        let (bad, text) = ask(name, a);
+        assert!(!bad, "{name}: {text}");
+        text
+    };
+    let effect = |name: &str| match live.show().presets.values().find(|p| p.name == name).map(|p| p.body.clone()) {
+        Some(PresetBody::Look { effects, .. }) => effects[0].clone(),
+        _ => panic!("no preset {name}"),
+    };
+    assert!(ask("create_effect", json!({ "template": "Swell", "fixtures": ["L0"] })).1.contains("no templates"));
+    ok("create_effect", json!({ "effect": "wave", "fixtures": ["L0", "L1"], "name": "One", "seconds": 7, "offset": 0.5 }));
+    ok("create_effect", json!({ "like": "One", "fixtures": ["L2"], "name": "Two" }));
+    assert_eq!((effect("Two").length, effect("Two").lights()), (EffectLength::Seconds(7.0), [id(12)].into()));
+    ok("edit_effect", json!({ "preset": "One", "save_template": "Swell" }));
+    assert_eq!(live.show().templates.len(), 1);
+    ok("create_effect", json!({ "template": "swell", "fixtures": ["L0", "L1", "L2"], "beats": 4 }));
+    assert_eq!((effect("Swell").length, effect("Swell").lights().len()), (EffectLength::Beats(4.0), 3));
+    assert!(ask("create_effect", json!({ "template": "Nope", "fixtures": ["L0"] })).1.contains("Swell"));
+    // One source, and one that has effects.
+    assert!(ask("create_effect", json!({ "fixtures": ["L0"] })).0);
+    assert!(ask("create_effect", json!({ "effect": "wave", "like": "One", "fixtures": ["L0"] })).0);
+    assert!(ask("create_effect", json!({ "like": "P0", "fixtures": ["L0"] })).1.contains("no effects"));
+    let all: Json = serde_json::from_str(&ok("list_presets", json!({}))).unwrap();
+    let p0 = all.as_array().unwrap().iter().find(|p| p["name"] == "P0").unwrap();
+    assert_eq!(p0["in_cues"], json!(["Front Lights"]));
     live.stop();
 }

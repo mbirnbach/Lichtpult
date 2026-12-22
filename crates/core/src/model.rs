@@ -282,6 +282,9 @@ pub struct Fixture {
     #[serde(default)]
     pub columns: u16,
     pub ignores_master: bool,
+    /// Out of use for now: all its channels are 0.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
     pub pan_limits: (Option<f64>, Option<f64>),
     pub tilt_limits: (Option<f64>, Option<f64>),
     pub placement: Option<Placement>,
@@ -542,14 +545,43 @@ pub struct Show {
     /// Follow the tempo and beat of music programs over Ableton Link.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub link: bool,
+    /// Start and stop the cuelist when they do.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub link_start: bool,
+    /// Listen to VirtualDJ and others that speak OS2L.
+    #[serde(default, skip_serializing_if = "Os2lFrom::is_nobody")]
+    pub os2l: Os2lFrom,
+    /// Messages to other programs and devices.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub midi_out: Vec<crate::midi::Sending>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<crate::several::LightGroup>,
     /// Colours for quick use, with everything that goes into them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub favorites: Vec<Props>,
+    /// Effects kept for reuse.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub templates: Vec<crate::reuse::Template>,
     /// What stands and hangs around the lights, from back to front.
     #[serde(default)]
     pub stage: Vec<crate::stage::StageObject>,
+}
+
+/// Whose OS2L messages count.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Os2lFrom {
+    #[default]
+    Nobody,
+    /// Programs on this computer.
+    Here,
+    Network,
+}
+
+impl Os2lFrom {
+    fn is_nobody(&self) -> bool {
+        *self == Os2lFrom::Nobody
+    }
 }
 
 impl Show {

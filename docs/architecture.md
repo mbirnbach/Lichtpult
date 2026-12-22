@@ -63,6 +63,14 @@ thread, so a slow window does not disturb the output.
 - **Ableton Link follows, it does not lead.** While others take part, tempo commands are refused, so
   that a slip at the lights cannot change the music. The Link session is created when it is switched
   on: the older of two sessions wins, and one made at program start pulled the music to our tempo.
+- **Link's start and stop only count as changes.** Joining music that plays already starts nothing.
+  A start is announced ahead for the next bar, so `playing` looks at its time as well.
+- **OS2L is closed until the show asks for it, and then open to this computer only.** Allowing the
+  network is a choice of its own, since OS2L has no password. The same goes for the Bonjour entry.
+  A button that says "on" twice switches off the second time, as Lightkey's manual describes it;
+  a button that says "off" when let go works while pressed. `cmd` is ignored.
+- **MIDI is sent from states, not from commands.** `Midi::announce` compares what is on with the
+  round before, so it makes no difference who switched it. Opening a show sends nothing.
 - **Link is a crate of its own, `crates/link`**, because Ableton's library is under GPL-2.0-or-later.
   `live` only knows the trait `BeatSource`. Building it needs CMake, a C++ compiler and libclang.
 - **Curves for some values or lights: the first that fits counts.** A fade cut short keeps where each
@@ -102,8 +110,14 @@ thread, so a slow window does not disturb the output.
 - **Precedence follows Lightkey.** Manual values, then palette presets by activation, then
   cues. Cues of a page that is not shown give no light and return with their page.
 - **OSC takes Lightkey's documented addresses** on its default port 21600, so existing
-  QLab, TouchOSC and Ableton setups work. Not yet:
-  `skip` and OSC over TCP.
+  QLab, TouchOSC and Ableton setups work,
+  over UDP and TCP. A TCP connection may mark its packets either way: with a length before
+  each (OSC 1.0) or as SLIP (OSC 1.1); the first byte tells which.
+- **Presets are pulled from a show file, not exported.** `core/take.rs` reads any show or
+  Lightkey project, gives each of our lights the part of one over there, and drops what our
+  light cannot do. So there is no export format, and the other show needs no preparation.
+- **A light out of use sends zeros** on its own channels and is left out of the look, but
+  every preset keeps it.
 - **Modifiers act on the finished look of a cue**, after its effects and sequences. Speed
   moves a clock of the cue's own ahead or back, so a change never jumps. Live values belong
   to the engine and are not edits; only which sliders exist and where they start is saved.
@@ -113,6 +127,10 @@ thread, so a slow window does not disturb the output.
 - **A spread is a tool, not a thing.** It sets ordinary values by hand and is not stored. Places
   along the lights count, not lights: those above each other get the same value. Lights that
   cannot do it take no place. The window and AI use the same command.
+- **A template is an effect with a stand-in for its lights.** The stand-in keeps how many turns there
+  were, so `Effect::arrange` fits the timing to any lights. Copying an effect goes the same way.
+- **Letters pick lights in Design and Patch.** T (tap) and B (blackout) do their own job there only
+  while no light's name starts with them, and always in the Live view.
 - **An LED is what can change by itself.** Beams on the same channels count as one, numbered from 1.
   A value the LEDs share, such as one dimmer for all, goes to the whole light, and the answer says so.
 - **Swinging gobos are ours, not the light's.** Hardly any light has a channel for it, so the engine

@@ -137,13 +137,13 @@ impl App {
     }
 
     /// The effect goes on at once, so its lights show what it does.
-    fn add_effect(&mut self, key: &str, name: &str, to: Option<Uuid>) {
+    fn add_effect(&mut self, name: &str, to: Option<Uuid>, make: impl Fn(&Show, &BTreeSet<Uuid>) -> Result<Effect, String>) {
         let lights = if self.selected.is_empty() { self.show.fixtures.iter().map(|f| f.id).collect() } else { self.selected.clone() };
         let dark = self.live.read(|e| !lights.iter().any(|l| {
             e.resolved().get(l).is_some_and(|b| b.iter().any(|b| b.get(&Prop::Dimmer).and_then(Value::num).unwrap_or(0.0) > 0.0))
         }));
         let r = self.live.edit("Add effect", |s| {
-            let mut e = s.ready_effect(key, &lights)?;
+            let mut e = make(s, &lights)?;
             if let Some(id) = to {
                 let mut p = s.presets.get(&id).ok_or("there is no such preset")?.clone();
                 let before = p.effect_lights();
@@ -198,7 +198,7 @@ impl App {
             });
         });
         let show = self.show.clone();
-        let mut hit = None;
+        let (mut hit, mut own, mut act) = (None, None, None);
         ScrollArea::vertical().id_salt("choose").auto_shrink(false).show(ui, |ui| {
             for (kind, label) in [(Kind::Brightness, "Brightness"), (Kind::Colour, "Colour"), (Kind::Movement, "Movement")] {
                 let able = show.fixtures.iter().any(|f| (n == 0 || self.selected.contains(&f.id)) && show.can(f, kind));
@@ -213,9 +213,47 @@ impl App {
                     }
                 });
             }
+            if !show.templates.is_empty() {
+                ui.add_space(4.0);
+                ui.label(RichText::new("Your own").color(DIM));
+                ui.horizontal_wrapped(|ui| {
+                    for t in &show.templates {
+                        let able = show.fixtures.iter().any(|f| (n == 0 || self.selected.contains(&f.id)) && show.can_do(f, &t.effect));
+                        // Not switched off, so that its menu still opens.
+                        let text = RichText::new(&t.name).color(if able { TEXT } else { DIM });
+                        let k = ui.add(egui::Button::new(text).min_size(vec2(132.0, 34.0)))
+                            .on_hover_text(if able { "Right-click to rename or delete" } else { "These lights can't do this. Right-click to rename or delete" });
+                        if k.clicked() && able {
+                            own = Some(t.clone());
+                        }
+                        k.context_menu(|ui| {
+                            if ui.button("Rename").clicked() {
+                                act = Some((t.id, true));
+                            }
+                            if ui.button("Delete").clicked() {
+                                act = Some((t.id, false));
+                            }
+                        });
+                    }
+                });
+            }
         });
+        match act {
+            Some((id, true)) => {
+                let name = show.templates.iter().find(|t| t.id == id).map_or(String::new(), |t| t.name.clone());
+                self.naming = Some((Naming::Rename(id), name));
+            }
+            Some((id, false)) => {
+                let r = self.live.edit("Delete template", |s| s.remove_template(id));
+                self.edited(r, "Template deleted");
+            }
+            None => {}
+        }
         if let Some(r) = hit {
-            self.add_effect(r.key, r.name, to);
+            self.add_effect(r.name, to, |s, lights| s.ready_effect(r.key, lights));
+        }
+        if let Some(t) = own {
+            self.add_effect(&t.name, to, |s, lights| s.fit_effect(&t.effect, lights));
         }
     }
 
@@ -305,6 +343,11 @@ impl App {
                 self.choose_effect(Some(id));
                 leave = true;
             }
+            if let Some(e) = effects.get(self.studio.effect.min(effects.len().saturating_sub(1))) {
+                if ui.button("Save as template").on_hover_text("Keeps this effect with all its settings, to use it again for other lights").clicked() {
+                    self.naming = Some((Naming::Template(e.clone()), String::new()));
+                }
+            }
         }
         if relight {
             show.set_lit(p, lit);
@@ -372,10 +415,13 @@ impl App {
                 if ui.button("Show").on_hover_text("Selects them in the preview").clicked() {
                     self.selected = lights.clone();
                 }
-                let kind = e.kind();
-                let able: BTreeSet<Uuid> = show.fixtures.iter().filter(|f| self.selected.contains(&f.id) && kind.is_none_or(|k| show.can(f, k))).map(|f| f.id).collect();
-                if !able.is_empty() && able != lights && ui.button("Use selected").clicked() {
-                    (lights, other) = (able, true);
+                let able: BTreeSet<Uuid> = show.fixtures.iter().filter(|f| self.selected.contains(&f.id) && show.can_do(f, e)).map(|f| f.id).collect();
+                if !able.is_empty() && able != lights && ui.button("Use selected").on_hover_text("Only the lights selected in the preview").clicked() {
+                    (lights, other) = (able.clone(), true);
+                }
+                if !able.is_subset(&lights) && ui.button("Add").on_hover_text("The lights selected in the preview join in").clicked() {
+                    lights.extend(able);
+                    other = true;
                 }
             });
             if other || (e.order.is_some() && Some(order) != before) {

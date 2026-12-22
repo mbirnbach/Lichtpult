@@ -4,6 +4,7 @@ pub mod download;
 pub mod library;
 pub mod mcp;
 pub mod midi;
+pub mod os2l;
 pub mod osc;
 pub mod view;
 
@@ -159,18 +160,24 @@ pub trait BeatSource: Send {
     fn beat(&mut self) -> (f64, f64);
     /// Sets the common tempo and beat.
     fn offer(&mut self, bpm: f64, beat: f64);
+    /// Is the music playing? `None` if nobody says.
+    fn playing(&mut self) -> Option<bool> {
+        None
+    }
 }
 
 #[derive(Default)]
 struct Shared {
     source: Option<Box<dyn BeatSource>>,
     on: bool,
+    playing: Option<bool>,
 }
 
 impl Shared {
-    /// Joins or leaves as the show says, and keeps the engine in time.
-    fn follow(&mut self, e: &mut Engine, now: f64) {
-        let Some(source) = &mut self.source else { return };
+    /// Joins or leaves as the show says, and keeps the engine in time. Tells
+    /// when the music starts or stops, if the show wants to know.
+    fn follow(&mut self, e: &mut Engine, now: f64) -> Option<bool> {
+        let source = self.source.as_mut()?;
         let on = e.show().link;
         if on != self.on {
             if on {
@@ -178,12 +185,17 @@ impl Shared {
                 source.offer(e.bpm, e.beat(now));
             }
             source.enable(on);
-            self.on = on;
+            (self.on, self.playing) = (on, None);
         }
-        if on {
-            let (bpm, beat) = source.beat();
-            e.follow(bpm, beat, BAR, now);
+        if !on {
+            return None;
         }
+        let (bpm, beat) = source.beat();
+        e.follow(bpm, beat, BAR, now);
+        let playing = source.playing();
+        let before = std::mem::replace(&mut self.playing, playing);
+        // The first answer is how things are, not a change.
+        playing.filter(|p| before.is_some_and(|b| b != *p) && e.show().link_start)
     }
 
     fn offer(&mut self, e: &Engine, now: f64) {
@@ -275,10 +287,11 @@ impl Live {
             while !l.stop.load(Ordering::Relaxed) {
                 // Always locked before the engine.
                 let mut outs = lock(&l.outputs);
+                let mut music = None;
                 let mut frame = {
                     let mut e = lock(&l.engine);
                     let now = l.now();
-                    lock(&l.shared).follow(&mut e, now);
+                    music = music.or(lock(&l.shared).follow(&mut e, now));
                     follow_cuelist(&mut e, &mut lock(&l.session), now);
                     let frame = e.tick(now);
                     match &mut *lock(&l.blind) {
@@ -298,6 +311,10 @@ impl Live {
                 sent = now;
                 outs.iter_mut().for_each(|o| o.send(&frame));
                 drop(outs);
+                if let Some(on) = music {
+                    // A page without a cuelist has nothing to start.
+                    let _ = l.apply(Command::RunCuelist { on: Some(on) });
+                }
                 next = (next + period).max(Instant::now());
                 std::thread::sleep(next.saturating_duration_since(Instant::now()));
             }
@@ -647,6 +664,33 @@ impl Live {
         Some((look, beams))
     }
 
+    /// The effects that a light shows right now. Values set by hand hide them.
+    pub fn copy_effects(&self, id: Uuid) -> lichtwerk_core::reuse::Copied {
+        let e = lock(&self.engine);
+        let show = e.show();
+        let mut on = e.active_presets();
+        on.extend(e.active_cues().iter().filter_map(|c| show.cues.get(c)).flat_map(|c| c.presets.iter().copied()));
+        let mut out = show.effects_of(id, &on);
+        if let Some(by_hand) = e.overrides.get(&id) {
+            out.effects.retain(|e| !e.props().iter().any(|p| by_hand.all.contains_key(p)));
+        }
+        out
+    }
+
+    /// Gives some values of these lights back to the cues.
+    pub fn release(&self, lights: &[Uuid], props: &[Prop]) {
+        let mut e = lock(&self.engine);
+        for id in lights {
+            let Some(l) = e.overrides.get_mut(id) else { continue };
+            l.all.retain(|p, _| !props.contains(p));
+            l.beams.values_mut().for_each(|b| b.retain(|p, _| !props.contains(p)));
+            l.beams.retain(|_, b| !b.is_empty());
+            if l.is_empty() {
+                e.overrides.remove(id);
+            }
+        }
+    }
+
     /// Tells other programs which lights "selected" means.
     pub fn select(&self, lights: Vec<Uuid>) {
         *lock(&self.selected) = lights;
@@ -676,9 +720,23 @@ impl Live {
         }
     }
 
+    /// Like `beat_at`, now, with the number of the beat; every fourth begins
+    /// a bar. Ableton Link and MIDI clock come first.
+    pub fn bar_at(&self, bpm: f64, beat: Option<f64>) {
+        let mut e = lock(&self.engine);
+        if lock(&self.shared).on || e.show().midi_clock {
+            return;
+        }
+        let now = self.now();
+        match beat {
+            Some(b) => e.follow(bpm, b, BAR, now),
+            None => e.set_tempo(bpm, now, true),
+        }
+    }
+
     /// Where the beat comes from when a show follows Ableton Link.
     pub fn share_beat(&self, source: Box<dyn BeatSource>) {
-        *lock(&self.shared) = Shared { source: Some(source), on: false };
+        *lock(&self.shared) = Shared { source: Some(source), ..Shared::default() };
     }
 
     /// How many other programs take part, if the show follows Ableton Link.
@@ -732,7 +790,9 @@ impl Live {
             "selected_in_window": show.fixtures.iter().filter(|f| lock(&self.selected).contains(&f.id)).map(|f| &f.name).collect::<Vec<_>>(),
             "modifiers": view::modifiers(&e, page),
             "bpm": (e.bpm * 100.0).round() / 100.0,
-            "ableton_link": { "on": show.link, "other_programs": lock(&self.shared).peers() },
+            "virtualdj": show.os2l,
+            "midi_sent": show.midi_out,
+            "ableton_link": { "on": show.link, "starts_cuelist": show.link_start, "other_programs": lock(&self.shared).peers() },
             "outputs": outputs.iter().map(|(name, problem)| json!({ "name": name, "problem": problem })).collect::<Vec<_>>(),
         })
     }
