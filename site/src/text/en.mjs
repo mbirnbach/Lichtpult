@@ -1,0 +1,106 @@
+export default {
+  lang: 'en', path: '/', other: { lang: 'de', path: '/de/', label: 'Deutsch' },
+  title: 'Lichtwerk: free, open source DMX lighting control',
+  description: 'Lichtwerk is a free, open source DMX lighting program for macOS, Windows and Linux. Patch, effects, cues, MIDI, Ableton Link, Art-Net and sACN, from a rehearsal room to a hall.',
+  skip: 'Skip to content',
+  nav: { play: 'Try it', app: 'The app', connect: 'Connections', download: 'Download', menu: 'Pages' },
+  hero: {
+    h1: 'Lighting control for every stage.',
+    lead: 'Lichtwerk runs your DMX lights from macOS, Windows or Linux. It is open source and free, with no paid version behind it.',
+    stage: 'A venue with moving heads, PARs, LED strips and an audience, playing the selected cue',
+    rigs: { room: 'Rehearsal room', club: 'Club', hall: 'Hall' }, choose: 'Venue',
+    lights: 'lights', channels: 'channels',
+  },
+  scenes: {
+    patch: { h2: 'Every lamp has an address.', text: 'Type in the maker or model, and Lichtwerk gives each light the next free DMX address. Hang it on the plan where it hangs in the room. These labels show the real addresses in this rig, and how bright each head is right now.' },
+    aim: { h2: 'Point, and they look.', text: 'Move across the stage and the back row follows. In Lichtwerk you drag on the position pad for one head, or for twenty at once.', touch: 'Tap the stage and the back row turns there. In Lichtwerk you drag on the position pad for one head, or for twenty at once.' },
+    curve: { h2: 'Draw the effect.', text: 'Most brightness effects in Lichtwerk are a curve like this one. Pull its points and watch it run through the back row.', point: 'Point', of: 'of', time: 'time', level: 'brightness', reset: 'Reset curve', label: 'Brightness curve with draggable points' },
+    live: { h2: 'Your turn.', text: 'Six cues, fading into each other. The lights play DMX recorded from Lichtwerk itself, and the strip below shows the channels as they change.', keys: 'Cues', freeze: 'Freeze', blackout: 'Blackout' },
+  },
+  get: {
+    ready: { mac: 'Download for macOS', windows: 'Download for Windows', linux: 'Download for Linux', other: 'Download' },
+    soon: { mac: 'Coming for macOS', windows: 'Coming for Windows', linux: 'Coming for Linux', other: 'Coming soon' },
+  },
+  app: { h2: 'One window, from the first address to the last song.', text: 'A native program, not a web page. Patch the lights, design the looks, play the show, with the stage always in view.', tabs: 'Parts of the program' },
+  tour: [
+    {
+      id: 'patch', shot: 'patch', name: 'Patch',
+      alt: 'The Patch tab of Lichtwerk with a club stage on the left and the patched lights with their DMX addresses',
+      h2: 'Put the lights where they hang.',
+      text: 'Type the maker or model of your light and pick the mode it is set to. Lichtwerk gives it the next free address and shows who has which of the 512 channels. Then drag it to its place on the plan, between the trusses and the drum riser.',
+      rows: [
+        ['Light types', 'More than 650 models from the Open Fixture Library, GDTF files from the makers, or typed in from the channel list in the manual.'],
+        ['Stage plans', 'MVR files from Vectorworks, Capture, grandMA3 or Depence open with the lights already hanging in place.'],
+        ['Different lights tonight', 'Change the type of a light in a finished show. Positions, colours and effects stay, as far as the new light can do them.'],
+        ['Coming from Lightkey', 'Opens .lightkeyproj files with patch, presets, sequences and cues. Your original file is never changed.'],
+      ],
+    },
+    {
+      id: 'design', shot: 'design', name: 'Design',
+      alt: 'The Design tab of Lichtwerk: selected moving heads with colour, dimmer and position, and the preset palette',
+      h2: 'Click a light, then make it do something.',
+      text: 'Select lights on the plan and set colour, brightness and direction. Keep the result as a preset, drag presets onto a page and they become cues. Every edit can be undone.',
+      rows: [
+        ['Effects', 'Waves, chases, rainbows, fire, circles and figure eights, timed in seconds or on the beat. You can redraw brightness curves and movement paths by hand.'],
+        ['Spread', 'One value at the first light, another at the last: a colour gradient or a fan of beams in one go.'],
+        ['Single LEDs', 'Get up close to a strip or panel and set only the LEDs you drag over.'],
+        ['Gobos and prisms', 'Choose them as pictures and let them turn, swing or hold an angle.'],
+      ],
+    },
+    {
+      id: 'live', shot: 'live', name: 'Live',
+      alt: 'The Live tab of Lichtwerk with cue buttons, two of them lit, next to the preview of the stage',
+      h2: 'Then play the show.',
+      text: 'Buttons and faders for playing freely, a cuelist for a fixed running order. Fade to the next cue by time, on its own after a hold, or by hand with a crossfader.',
+      rows: [
+        ['Hands on', 'Assign any MIDI controller or key. Lit buttons and motor faders follow the show.'],
+        ['Blind mode', 'Try out the next look in the preview while the stage keeps the current one.'],
+        ['Lock', 'Keep other people’s fingers out of the show, with a password if you like. Cues still play.'],
+        ['After a restart', 'Lichtwerk remembers which cues, sliders and master level were on, and offers to bring them back.'],
+      ],
+    },
+  ],
+  connect: {
+    h2: 'What it plugs into',
+    groups: [
+      ['Out to the lights', [
+        ['Art-Net', 'over the network'],
+        ['sACN', 'over the network (E1.31)'],
+        ['USB', 'Enttec DMX USB Pro and compatible interfaces'],
+      ]],
+      ['In from the band', [
+        ['MIDI', 'controllers with feedback, and MIDI clock for the tempo'],
+        ['Ableton Link', 'effects and sequences follow the beat of Ableton Live and other programs'],
+        ['OSC', 'cues, sliders and single lights, for QLab, TouchOSC and others'],
+      ]],
+    ],
+    ai: {
+      quote: '“Warm light on the singer, the rest dark blue.”', h3: 'Say it to an AI assistant',
+      text: 'Lichtwerk can be operated by AI assistants over MCP. They see the same plan you do: which truss a light is on, who stands next to it, what it is doing right now. What they change can be undone like any other edit. Only programs on your own computer can connect, and one switch limits the assistant to looking.',
+      cmd: 'For Claude Code:',
+    },
+  },
+  open: {
+    h2: 'Free, and it stays that way',
+    text: 'Lichtwerk is under the GNU General Public License, version 3 or later. You may use it for paid jobs, read the code, change it and pass it on. If you pass on a changed version, its source has to come along.',
+    repo: 'Source code on GitHub',
+    repoSoon: 'The source code goes public on GitHub together with the first version.',
+    notYet: 'Not in there yet',
+    missing: 'RDM, Philips Hue, Open DMX USB interfaces, MIDI time code, separate windows for the preview and the Live view. The app itself speaks English only for now.',
+  },
+  download: {
+    h2: 'Download',
+    ready: 'Version {v}. No account, no e-mail address.',
+    soon: 'Lichtwerk has to prove itself on real lights first. After that, the first version will appear here.',
+    yours: 'your system',
+    mobile: 'Lichtwerk runs on a computer. Open this page there to download it.',
+    names: { mac: 'macOS', windows: 'Windows', linux: 'Linux' },
+    button: 'Download', wait: 'not out yet',
+  },
+  foot: {
+    lightkey: 'Lichtwerk is not affiliated with Lightkey or Monospace GmbH. Other names belong to their owners.',
+    privacy: 'This site sets no cookies, counts no visitors and loads nothing from other servers. It only remembers your choice of language, in your browser.',
+    imprint: 'Imprint',
+  },
+  missing: { h1: 'No light at this address', text: 'This page does not exist.', back: 'To the start page' },
+};

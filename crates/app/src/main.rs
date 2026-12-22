@@ -7,6 +7,8 @@ mod gobo;
 mod menu;
 mod stage;
 #[cfg(test)]
+mod shots;
+#[cfg(test)]
 mod tests;
 mod theme;
 mod things;

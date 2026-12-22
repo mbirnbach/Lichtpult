@@ -1,0 +1,106 @@
+export default {
+  lang: 'de', path: '/de/', other: { lang: 'en', path: '/', label: 'English' },
+  title: 'Lichtwerk: freie DMX-Lichtsteuerung, kostenlos und Open Source',
+  description: 'Lichtwerk ist ein kostenloses Open-Source-Programm für DMX-Licht auf macOS, Windows und Linux. Patch, Effekte, Cues, MIDI, Ableton Link, Art-Net und sACN, vom Proberaum bis zur Halle.',
+  skip: 'Zum Inhalt',
+  nav: { play: 'Ausprobieren', app: 'Das Programm', connect: 'Anschlüsse', download: 'Download', menu: 'Seiten' },
+  hero: {
+    h1: 'Lichtsteuerung für jede Bühne.',
+    lead: 'Lichtwerk steuert dein DMX-Licht von macOS, Windows oder Linux aus. Es ist Open Source und kostenlos, ohne Bezahlversion dahinter.',
+    stage: 'Ein Saal mit Moving Heads, PARs, LED-Leisten und Publikum, der den gewählten Cue spielt',
+    rigs: { room: 'Proberaum', club: 'Club', hall: 'Halle' }, choose: 'Raum',
+    lights: 'Lampen', channels: 'Kanäle',
+  },
+  scenes: {
+    patch: { h2: 'Jede Lampe hat eine Adresse.', text: 'Tippe Hersteller oder Modell ein, und Lichtwerk gibt jeder Lampe die nächste freie DMX-Adresse. Häng sie im Plan dorthin, wo sie im Raum hängt. Die Schilder zeigen die echten Adressen in diesem Aufbau und wie hell jeder Kopf gerade ist.' },
+    aim: { h2: 'Zeig hin, und sie schauen.', text: 'Fahr über die Bühne, und die hintere Reihe folgt dir. In Lichtwerk ziehst du dafür im Positionsfeld, für einen Kopf oder für zwanzig zugleich.', touch: 'Tippe auf die Bühne, und die hintere Reihe dreht sich dorthin. In Lichtwerk ziehst du dafür im Positionsfeld, für einen Kopf oder für zwanzig zugleich.' },
+    curve: { h2: 'Zeichne den Effekt.', text: 'Die meisten Helligkeitseffekte in Lichtwerk sind so eine Kurve. Zieh an den Punkten und schau, wie sie durch die hintere Reihe läuft.', point: 'Punkt', of: 'von', time: 'Zeit', level: 'Helligkeit', reset: 'Kurve zurücksetzen', label: 'Helligkeitskurve mit verschiebbaren Punkten' },
+    live: { h2: 'Jetzt du.', text: 'Sechs Cues, die ineinander überblenden. Die Lampen spielen DMX, das aus Lichtwerk selbst aufgenommen ist, und der Streifen darunter zeigt die Kanäle, während sie sich ändern.', keys: 'Cues', freeze: 'Freeze', blackout: 'Blackout' },
+  },
+  get: {
+    ready: { mac: 'Für macOS laden', windows: 'Für Windows laden', linux: 'Für Linux laden', other: 'Download' },
+    soon: { mac: 'Bald für macOS', windows: 'Bald für Windows', linux: 'Bald für Linux', other: 'Erscheint bald' },
+  },
+  app: { h2: 'Ein Fenster, von der ersten Adresse bis zur letzten Zugabe.', text: 'Ein echtes Programm, keine Webseite. Lampen patchen, Looks bauen, Show fahren, und die Bühne ist immer im Blick.', tabs: 'Bereiche des Programms' },
+  tour: [
+    {
+      id: 'patch', shot: 'patch', name: 'Patch',
+      alt: 'Der Patch-Bereich von Lichtwerk: links die Bühne eines Clubs, daneben die Lampen mit ihren DMX-Adressen',
+      h2: 'Jede Lampe an ihren Platz.',
+      text: 'Tippe Hersteller oder Modell ein und wähle den Modus, der an der Lampe eingestellt ist. Lichtwerk vergibt die nächste freie Adresse und zeigt, wem welcher der 512 Kanäle gehört. Dann ziehst du die Lampe auf dem Plan an ihren Platz, zwischen Traversen und Drumriser.',
+      rows: [
+        ['Lampentypen', 'Über 650 Modelle aus der Open Fixture Library, GDTF-Dateien der Hersteller oder selbst eingegeben nach der Kanalliste im Handbuch.'],
+        ['Bühnenpläne', 'MVR-Dateien aus Vectorworks, Capture, grandMA3 oder Depence öffnen sich mit allen Lampen am richtigen Platz.'],
+        ['Heute andere Lampen', 'Tausche den Typ einer Lampe in der fertigen Show. Positionen, Farben und Effekte bleiben, soweit die neue Lampe sie kann.'],
+        ['Umzug von Lightkey', 'Öffnet .lightkeyproj-Dateien mit Patch, Presets, Sequenzen und Cues. Deine Originaldatei bleibt unverändert.'],
+      ],
+    },
+    {
+      id: 'design', shot: 'design', name: 'Design',
+      alt: 'Der Design-Bereich von Lichtwerk: ausgewählte Moving Heads mit Farbe, Dimmer und Position, dazu die Preset-Palette',
+      h2: 'Klick eine Lampe an und gib ihr was zu tun.',
+      text: 'Wähle Lampen auf dem Plan aus und stelle Farbe, Helligkeit und Richtung ein. Das Ergebnis speicherst du als Preset. Zieh Presets auf eine Seite, und sie werden zu Cues. Jede Änderung lässt sich rückgängig machen.',
+      rows: [
+        ['Effekte', 'Wellen, Lauflichter, Regenbogen, Feuer, Kreise und Achten, in Sekunden oder auf den Beat. Helligkeitskurven und Bewegungen kannst du von Hand nachzeichnen.'],
+        ['Verteilen', 'Ein Wert für die erste Lampe, ein anderer für die letzte: So entsteht ein Farbverlauf oder ein Strahlenfächer in einem Zug.'],
+        ['Einzelne LEDs', 'Geh nah an eine Leiste oder ein Panel heran und stelle nur die LEDs ein, über die du ziehst.'],
+        ['Gobos und Prismen', 'Als Bilder zum Anklicken. Sie drehen sich, pendeln oder bleiben in einem Winkel stehen.'],
+      ],
+    },
+    {
+      id: 'live', shot: 'live', name: 'Live',
+      alt: 'Der Live-Bereich von Lichtwerk mit Cue-Tasten, zwei davon leuchten, neben der Vorschau der Bühne',
+      h2: 'Und dann fährst du die Show.',
+      text: 'Tasten und Fader, wenn du frei spielst, eine Cueliste für den festen Ablauf. In den nächsten Cue blendest du nach Zeit, automatisch nach einer Haltezeit oder von Hand mit dem Crossfader.',
+      rows: [
+        ['Zum Anfassen', 'Belege beliebige MIDI-Controller oder Tasten. Beleuchtete Knöpfe und Motorfader folgen der Show.'],
+        ['Blind-Modus', 'Probiere den nächsten Look in der Vorschau aus, während die Bühne beim aktuellen bleibt.'],
+        ['Sperre', 'Hält fremde Finger aus der Show heraus, auf Wunsch mit Passwort. Cues laufen weiter.'],
+        ['Nach einem Neustart', 'Lichtwerk merkt sich Cues, Slider und Master und bietet an, sie zurückzuholen.'],
+      ],
+    },
+  ],
+  connect: {
+    h2: 'Was sich anschließen lässt',
+    groups: [
+      ['Raus zu den Lampen', [
+        ['Art-Net', 'übers Netzwerk'],
+        ['sACN', 'übers Netzwerk (E1.31)'],
+        ['USB', 'Enttec DMX USB Pro und kompatible Interfaces'],
+      ]],
+      ['Rein von der Band', [
+        ['MIDI', 'Controller mit Rückmeldung, dazu MIDI-Clock fürs Tempo'],
+        ['Ableton Link', 'Effekte und Sequenzen folgen dem Beat von Ableton Live und anderen Programmen'],
+        ['OSC', 'Cues, Slider und einzelne Lampen, für QLab, TouchOSC und andere'],
+      ]],
+    ],
+    ai: {
+      quote: '„Warmes Licht auf den Sänger, der Rest dunkelblau.“', h3: 'Sag es einem KI-Assistenten',
+      text: 'KI-Assistenten können Lichtwerk über MCP bedienen. Sie sehen denselben Plan wie du: an welcher Traverse eine Lampe hängt, wer daneben steht, was sie gerade macht. Was sie ändern, nimmst du zurück wie jede andere Änderung. Verbinden können sich nur Programme auf deinem eigenen Rechner, und mit einem Schalter darf der Assistent nur noch zuschauen.',
+      cmd: 'Für Claude Code:',
+    },
+  },
+  open: {
+    h2: 'Kostenlos, und das bleibt so',
+    text: 'Lichtwerk steht unter der GNU General Public License, Version 3 oder neuer. Du darfst es für bezahlte Jobs nutzen, den Code lesen, ändern und weitergeben. Gibst du eine geänderte Version weiter, gehört ihr Quellcode dazu.',
+    repo: 'Quellcode auf GitHub',
+    repoSoon: 'Der Quellcode erscheint zusammen mit der ersten Version auf GitHub.',
+    notYet: 'Noch nicht dabei',
+    missing: 'RDM, Philips Hue, Open-DMX-USB-Interfaces, MIDI-Timecode, eigene Fenster für Vorschau und Live-Ansicht. Die Oberfläche gibt es bisher nur auf Englisch.',
+  },
+  download: {
+    h2: 'Download',
+    ready: 'Version {v}. Ohne Konto, ohne E-Mail-Adresse.',
+    soon: 'Erst muss sich Lichtwerk an echten Lampen bewähren. Danach erscheint hier die erste Version.',
+    yours: 'dein System',
+    mobile: 'Lichtwerk läuft auf dem Computer. Öffne diese Seite dort, um es zu laden.',
+    names: { mac: 'macOS', windows: 'Windows', linux: 'Linux' },
+    button: 'Laden', wait: 'noch nicht da',
+  },
+  foot: {
+    lightkey: 'Lichtwerk steht in keiner Verbindung zu Lightkey oder der Monospace GmbH. Andere Namen gehören ihren Inhabern.',
+    privacy: 'Diese Seite setzt keine Cookies, zählt keine Besucher und lädt nichts von anderen Servern. Sie merkt sich nur deine Sprachwahl, in deinem Browser.',
+    imprint: 'Impressum',
+  },
+  missing: { h1: 'Kein Licht an dieser Adresse', text: 'Diese Seite gibt es nicht.', back: 'Zur Startseite' },
+};
