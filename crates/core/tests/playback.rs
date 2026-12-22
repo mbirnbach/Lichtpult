@@ -51,7 +51,7 @@ fn show() -> Show {
             address: 10,
             pixels: 1,
             columns: 0,
-            ignores_master: false, disabled: false,
+            ignores_master: false, disabled: false, hue: None,
             pan_limits: (None, None),
             tilt_limits: (None, None),
             placement: None,

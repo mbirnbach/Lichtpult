@@ -17,6 +17,7 @@ lichtwerk-lightkey = { path = "crates/lightkey" }
 lichtwerk-ofl = { path = "crates/ofl" }
 lichtwerk-output = { path = "crates/output" }
 lichtwerk-link = { path = "crates/link" }
+lichtwerk-hue = { path = "crates/hue" }
 lichtwerk-live = { path = "crates/live" }
 
 # Debug information leaves thousands of files behind on macOS, which makes the

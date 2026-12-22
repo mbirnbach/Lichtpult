@@ -12,6 +12,7 @@ thread, so a slow window does not disturb the output.
          crates/core                 show model, playback, rendering
                 |
          crates/output               Art-Net, sACN, ESP Net, OLA, USB
+         crates/hue                  Philips Hue
 ```
 
 | Crate | Job |
@@ -20,6 +21,7 @@ thread, so a slow window does not disturb the output.
 | `lightkey` | Reads `.lightkeyproj` into the show model. |
 | `ofl` | Reads light types of the Open Fixture Library and GDTF files, and stage plans in MVR files. Writes MVR files with GDTF light types, and compares a show with a newer plan. |
 | `output` | DMX protocols. |
+| `hue` | Philips Hue Bridges in the local network: finding, linking, sending. |
 | `live` | Runs the engine at 40 frames/s on its own thread. Commands, MIDI, OSC, MCP. |
 | `link` | Ableton Link, with Ableton's library (GPL). |
 | `app` | The desktop app, `lichtwerk-app`. |
@@ -35,6 +37,15 @@ thread, so a slow window does not disturb the output.
   tie), then manual overrides. This matches the rules in the Lightkey user guide.
 - **Attached cues crossfade.** Properties both cues define blend directly, so the light
   does not dip. The rest fade out.
+- **Hue lights are lights like any others.** `core/smart.rs` gives them light types and addresses
+  in universes above the last real one, which no DMX output gets. So presets, effects and AI need to
+  know nothing about them. A bridge takes about ten commands a second, so `hue/plan.rs` always sends
+  the most visible change next, with a fade until the light's next turn, and one command for a room
+  whose lights should all look the same. An entertainment area gets a stream of 50 pictures a second
+  instead. Its encryption (DTLS with a shared key) is written by hand in `hue/dtls.rs`, with the
+  ciphers of `ring`, and tested against OpenSSL.
+- **Keys of a Hue Bridge stay on this computer**, in `hue.json` that only the user can read, never
+  in a show. The bridge's certificate is not checked, since bridges sign theirs themselves.
 - **Native UI with egui.** No web view. One codebase draws the same window on macOS,
   Windows and Linux. The layout follows Lightkey, the artwork is our own.
 - **Menus.** The system menu bar on macOS, a menu in the window on Windows and Linux. Both

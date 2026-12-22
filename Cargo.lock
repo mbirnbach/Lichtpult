@@ -2329,6 +2329,7 @@ dependencies = [
  "egui_kittest",
  "image",
  "lichtwerk-core",
+ "lichtwerk-hue",
  "lichtwerk-lightkey",
  "lichtwerk-link",
  "lichtwerk-live",
@@ -2339,6 +2340,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tiny_http",
  "uuid",
  "zip",
 ]
@@ -2351,6 +2353,7 @@ dependencies = [
  "clap",
  "ctrlc",
  "lichtwerk-core",
+ "lichtwerk-hue",
  "lichtwerk-lightkey",
  "lichtwerk-link",
  "lichtwerk-live",
@@ -2366,6 +2369,20 @@ dependencies = [
  "base64",
  "serde",
  "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "lichtwerk-hue"
+version = "0.1.0"
+dependencies = [
+ "lichtwerk-core",
+ "lichtwerk-output",
+ "ring",
+ "serde",
+ "serde_json",
+ "tiny_http",
+ "ureq",
  "uuid",
 ]
 
@@ -2394,6 +2411,7 @@ version = "0.1.0"
 dependencies = [
  "core-foundation 0.10.1",
  "lichtwerk-core",
+ "lichtwerk-hue",
  "lichtwerk-lightkey",
  "lichtwerk-ofl",
  "lichtwerk-output",

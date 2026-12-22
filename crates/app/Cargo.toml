@@ -8,6 +8,7 @@ license.workspace = true
 lichtwerk-core.workspace = true
 lichtwerk-lightkey.workspace = true
 lichtwerk-link.workspace = true
+lichtwerk-hue.workspace = true
 lichtwerk-live.workspace = true
 lichtwerk-ofl.workspace = true
 lichtwerk-output.workspace = true
@@ -23,6 +24,7 @@ sha2 = "0.10"
 muda = { version = "0.17", default-features = false }
 
 [dev-dependencies]
+tiny_http = "0.12"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
 

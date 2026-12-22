@@ -67,6 +67,8 @@ impl App {
         let Book { outputs, inputs, .. } = book.as_ref().map(|b| read(b)).unwrap_or_default();
         outputs.into_iter().for_each(|w| self.attach(w));
         self.dmx_in.set(inputs);
+        // Apart, since nobody else may read the keys in there.
+        self.remember_bridges(book.as_ref().map(|b| b.with_file_name("hue.json")));
         self.last.book = book;
     }
 

@@ -123,7 +123,8 @@ impl App {
 
     fn types(&self) -> Types {
         let lib = generic();
-        let known = |p: &&Profile| !lib.iter().any(|g| g.id == p.id);
+        // Hue lights are chosen by their bridge.
+        let known = |p: &&Profile| lichtwerk_core::smart::Kind::of(p).is_none() && !lib.iter().any(|g| g.id == p.id);
         let mine = self.show.profiles.values().filter(known).cloned().map(Arc::new).collect();
         let more = self.live.library().types().iter().filter(|p| !self.show.profiles.contains_key(&p.id)).cloned().collect();
         vec![("In this show", mine), (LIBRARY, more), ("Generic", lib.into_iter().map(Arc::new).collect())]
@@ -178,7 +179,7 @@ impl App {
         let (mut hit, mut gone, mut open) = (None, None, None);
         let (mut any, mut more) = (false, false);
         let words = self.patch.filter.to_lowercase();
-        let h = (ui.available_height() - 62.0).max(40.0);
+        let h = (ui.available_height() - 90.0).max(40.0);
         ScrollArea::vertical().id_salt("types").auto_shrink(false).max_height(h).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             ui.spacing_mut().interact_size.y = 20.0;
@@ -264,6 +265,9 @@ impl App {
         }
         if ui.button("Describe your own").on_hover_text("List the channels as printed in the light's manual").clicked() {
             self.describe_new();
+        }
+        if ui.button("Philips Hue lights").on_hover_text("Lamps and strips that belong to a Hue Bridge").clicked() {
+            self.open_hue();
         }
         if ui.button("Import light types").on_hover_text("GDTF files from the maker's website, other light files you have, Lightkey projects or other Lichtwerk shows. You can also drop them on the window.").clicked() {
             if let Some(f) = rfd::FileDialog::new().add_filter("Light types and shows", &["gdtf", "json", "zip", "mvr", "lightkeyproj"]).pick_files() {
@@ -443,10 +447,16 @@ impl App {
                 number(ui, "LEDs", &mut f.pixels, 1..=512);
             }
         }
-        number(ui, "Universe", &mut f.universe, 1..=LAST_UNIVERSE);
-        let mut address = f.address.saturating_add(1);
-        if number(ui, "Address", &mut address, 1..=512) {
-            f.address = address.max(1) - 1;
+        if f.hue.is_some() {
+            if self.hue_choice(ui, stored) {
+                return;
+            }
+        } else {
+            number(ui, "Universe", &mut f.universe, 1..=LAST_UNIVERSE);
+            let mut address = f.address.saturating_add(1);
+            if number(ui, "Address", &mut address, 1..=512) {
+                f.address = address.max(1) - 1;
+            }
         }
         let head = view::has(&show, &f, |x| *x == Function::Pan);
         if let Some(p) = &mut f.placement {

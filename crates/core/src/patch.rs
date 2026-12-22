@@ -167,7 +167,7 @@ impl Show {
         self.free_name(&format!("{stem}1"))
     }
 
-    fn free_name(&self, wanted: &str) -> String {
+    pub(crate) fn free_name(&self, wanted: &str) -> String {
         let taken = |n: &str| self.fixtures.iter().any(|f| f.name.eq_ignore_ascii_case(n));
         let (stem, number) = numbered(wanted);
         let (mut n, width) = number.unwrap_or((2, 1));
@@ -180,7 +180,7 @@ impl Show {
     }
 
     pub(crate) fn universe(&mut self, number: u16) {
-        if !self.universes.iter().any(|u| u.number == number) {
+        if !crate::smart::inside(number) && !self.universes.iter().any(|u| u.number == number) {
             self.universes.push(Universe { number, label: String::new(), refresh_hz: 40.0, priority: 100 });
             self.universes.sort_by_key(|u| u.number);
         }
@@ -221,7 +221,7 @@ impl Show {
             self.fixtures.push(Fixture {
                 id, name: name.clone(), profile: profile.id, mode, universe,
                 address: (address as u32 + each * i as u32) as u16,
-                pixels, columns, ignores_master: false, disabled: false,
+                pixels, columns, ignores_master: false, disabled: false, hue: None,
                 pan_limits: (None, None), tilt_limits: (None, None),
                 placement: Some(Placement {
                     x, y, height_m: None,
@@ -250,6 +250,9 @@ impl Show {
         }
         let where_ = |f: &Fixture| (f.universe, f.address, f.profile, f.mode, f.pixels);
         if where_(&new) != where_(&old) {
+            if old.hue.is_some() {
+                return Err(format!("{} is a Hue light, so it has no DMX address", old.name));
+            }
             if self.mode(&new).is_none() {
                 return Err("this light type has no such mode".into());
             }

@@ -772,7 +772,7 @@ fn values_of(e: &Engine, f: &Fixture, beams: &[Props]) -> Json {
 /// Light types to add lights from: those of the show, then the generic ones.
 /// Those of the show first, then the generic ones, then the library.
 pub fn light_types(show: &Show, library: &[Arc<Profile>]) -> Vec<Arc<Profile>> {
-    let mut all: Vec<Arc<Profile>> = show.profiles.values().cloned().map(Arc::new).collect();
+    let mut all: Vec<Arc<Profile>> = show.profiles.values().filter(|p| smart::Kind::of(p).is_none()).cloned().map(Arc::new).collect();
     let more = patch::generic().into_iter().map(Arc::new).chain(library.iter().cloned());
     all.extend(more.filter(|g| !show.profiles.contains_key(&g.id)));
     all
@@ -802,6 +802,9 @@ pub fn fixtures(e: &Engine) -> Json {
             "now": live_values(e, f),
             "manual": e.overrides.contains_key(&f.id),
         });
+        if f.hue.is_some() {
+            v["dmx"] = json!("none, a Philips Hue light. It is slow, so no fast effects");
+        }
         let told: Vec<String> = show.commands(f).iter().map(|c| extra::command_name(&c.0).to_string()).collect();
         if !told.is_empty() {
             v["commands"] = json!(told);

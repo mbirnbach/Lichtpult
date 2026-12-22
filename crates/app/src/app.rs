@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 mod edit;
 mod guard;
+mod hue;
 mod keys;
 mod last;
 mod leds;
@@ -119,6 +120,7 @@ pub struct App {
     picked: Hsva,
     palette_open: bool,
     settings_open: bool,
+    pub(crate) hue: hue::HueWindow,
     notes_open: bool,
     /// Last answer worth telling the user: text, is it a problem, when.
     message: Option<(String, bool, Instant)>,
@@ -188,7 +190,7 @@ impl App {
             file: None, saved: show.clone(), editor: Default::default(), patch: Default::default(), more: Default::default(), studio: Default::default(), step_from_hand: false, aimed: None, asking: None, quitting: false, naming: None, seek: Seek::default(), typed: (String::new(), None), menu: if remote { menu::Bar::install() } else { None },
             live, engine: Some(engine), show: show.clone(), colors: BTreeMap::new(), warnings: vec![], tab: Tab::Live,
             selected: BTreeSet::new(), leds: None, drag: None, flashing: None, keys_down: vec![], windows: Default::default(), last: Default::default(), copied: None, spread: None, lock: Default::default(), spot: None, spot_moved: false, spot_slider: None, typed_value: None, take: None, newer: None, said: None, closed: BTreeSet::new(), midi, os2l, sending: None, midi_open: false, clips_at: None, learning: None, picked: Hsva::new(0.0, 0.0, 1.0, 1.0),
-            palette_open: true, settings_open: false, notes_open: false, message: None, protocol: Protocol::ArtNet, device: Device::Pro, usb_universe: 0, wires: vec![], dmx_in, source: Source::ArtNet { universe: 1 },
+            palette_open: true, settings_open: false, hue: Default::default(), notes_open: false, message: None, protocol: Protocol::ArtNet, device: Device::Pro, usb_universe: 0, wires: vec![], dmx_in, source: Source::ArtNet { universe: 1 },
             address: String::new(), ports: vec![], port: String::new(), ai_allowed, remote: services,
         };
         app.adopt(show, warnings);
@@ -311,7 +313,7 @@ impl App {
 
     fn act(&mut self, ctx: &Context, a: Action) {
         use Action::*;
-        let edits = matches!(a, Undo | Redo | EditPage | NewCue | NewPage | Duplicate | Delete | SavePreset | Patch | Group | Ungroup | Midi | Always | MoreLights | RemoveLock | TakePresets | UpdatePlan)
+        let edits = matches!(a, Undo | Redo | EditPage | NewCue | NewPage | Duplicate | Delete | SavePreset | Patch | Group | Ungroup | Midi | Always | MoreLights | HueLights | RemoveLock | TakePresets | UpdatePlan)
             && !(a == RemoveLock && self.is_locked());
         let design = matches!(a, Design | Clear | Copy | Paste | Palette | SelectAll | SameType | LampsOn | LampsOff);
         if (edits || design && self.live_only()) && self.refuse() {
@@ -329,6 +331,7 @@ impl App {
             Action::PreviewWindow => self.toggle_preview_window(),
             Action::CloseWindow => self.close_front(ctx),
             Action::MoreLights => self.more_lights(),
+            Action::HueLights => self.open_hue(),
             Action::LampsOn | Action::LampsOff => self.switch_lamps(a == Action::LampsOn),
             Action::TakePresets => self.choose_source(),
             Action::UpdatePlan => self.choose_plan(),
@@ -430,6 +433,7 @@ impl App {
         self.take_window(ctx);
         self.plan_window(ctx);
         self.more_window(ctx);
+        self.hue_window(ctx);
         if let Some((what, mut name)) = self.naming.take() {
             let mut keep = true;
             let (title, button) = match what {
@@ -562,7 +566,8 @@ impl App {
                 }
                 ui.separator();
             }
-            let outputs = self.live.outputs();
+            let mut outputs = self.live.outputs();
+            outputs.extend(self.live.bridges().into_iter().map(|(l, s)| (l.name, s.problem)));
             let trouble = outputs.iter().find_map(|(n, p)| p.as_ref().map(|p| format!("{n}: {p}")));
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -1553,6 +1558,22 @@ impl App {
             });
             self.output_choice(ui);
             self.lamp_settings(ui);
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.strong("Philips Hue");
+                let bridges = self.live.bridges();
+                let bad = bridges.iter().filter(|b| b.1.problem.is_some()).count();
+                let (said, color) = match bridges.len() {
+                    0 => ("no bridge linked".into(), DIM),
+                    1 if bad == 0 => (bridges[0].0.name.clone(), DIM),
+                    n if bad == 0 => (format!("{n} bridges"), DIM),
+                    _ => ("there is a problem".into(), ALERT),
+                };
+                ui.label(RichText::new(said).color(color));
+                if ui.button("Hue lights").clicked() {
+                    self.open_hue();
+                }
+            });
             ui.separator();
             self.dmx_inputs(ui);
             ui.separator();

@@ -1,0 +1,17 @@
+[package]
+name = "lichtwerk-hue"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lichtwerk-core.workspace = true
+lichtwerk-output.workspace = true
+ring = "0.17"
+serde.workspace = true
+serde_json.workspace = true
+ureq = "3"
+
+[dev-dependencies]
+uuid.workspace = true
+tiny_http = "0.12"

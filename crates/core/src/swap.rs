@@ -79,7 +79,7 @@ impl Show {
         let mut lost = BTreeSet::new();
         for was in &old {
             let mut f = was.clone();
-            (f.profile, f.mode, f.pixels, f.columns) = (id, mode, pixels, columns);
+            (f.profile, f.mode, f.pixels, f.columns, f.hue) = (id, mode, pixels, columns, None);
             (f.universe, f.address) = at[&(was.universe, was.address, before.footprint(was))];
             self.universe(f.universe);
             let turns = |s: &Show, f: &Fixture| s.mode(f).is_some_and(|(_, m)| m.channels.iter().any(|c| c.function == Function::Pan));

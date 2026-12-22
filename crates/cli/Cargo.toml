@@ -10,6 +10,7 @@ lichtwerk-lightkey.workspace = true
 lichtwerk-ofl.workspace = true
 lichtwerk-output.workspace = true
 lichtwerk-link.workspace = true
+lichtwerk-hue.workspace = true
 lichtwerk-live.workspace = true
 ctrlc = { version = "3", features = ["termination"] }
 serde_json.workspace = true

@@ -1,6 +1,6 @@
 //! The list of lights as a PDF, to print and take along while hanging them.
 
-use crate::model::*;
+use crate::{model::*, smart::inside};
 use std::fmt::Write;
 
 /// A4 in points.
@@ -60,7 +60,7 @@ impl Show {
         let mut lights: Vec<&Fixture> = self.fixtures.iter().collect();
         lights.sort_by_key(|f| (f.universe, f.address));
         let many = |n: usize, one: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") };
-        let mut universes: Vec<u16> = lights.iter().map(|f| f.universe).collect();
+        let mut universes: Vec<u16> = lights.iter().map(|f| f.universe).filter(|u| !inside(*u)).collect();
         universes.dedup();
 
         let mut pages = vec![String::new()];
@@ -71,7 +71,8 @@ impl Show {
         write(&mut pages[0], &format!("{} in {}", many(lights.len(), "light"), many(universes.len(), "universe")), (EDGE, y), 400.0, 10.0, false);
         let mut current = None;
         for f in lights {
-            let new = current != Some(f.universe);
+            let universe = if inside(f.universe) { u16::MAX } else { f.universe };
+            let new = current != Some(universe);
             // A heading never stands alone at the bottom.
             if y - if new { 4.0 * ROW } else { ROW } < EDGE + 16.0 {
                 pages.push(String::new());
@@ -79,21 +80,21 @@ impl Show {
                 current = None;
             }
             let Some(out) = pages.last_mut() else { break };
-            if current != Some(f.universe) {
+            if new || current.is_none() {
                 y -= 1.8 * ROW;
                 let label = self.universes.iter().find(|u| u.number == f.universe).map_or("", |u| u.label.trim());
-                let heading = if label.is_empty() { format!("Universe {}", f.universe) } else { format!("Universe {}, {label}", f.universe) };
+                let heading = if inside(f.universe) { "Philips Hue".into() } else if label.is_empty() { format!("Universe {}", f.universe) } else { format!("Universe {}, {label}", f.universe) };
                 write(out, &heading, (EDGE, y), 400.0, 12.0, true);
                 y -= ROW;
                 for (s, x, w) in COLUMNS {
                     write(out, s, (EDGE + x, y), w, 9.0, true);
                 }
-                current = Some(f.universe);
+                current = Some(universe);
             }
             let _ = writeln!(out, "0.8 G 0.5 w {EDGE} {} m {} {} l S", y - 4.5, PAGE.0 - EDGE, y - 4.5);
             y -= ROW;
             let n = self.footprint(f).max(1);
-            let channels = if n == 1 { format!("{}", f.address + 1) } else { format!("{}–{}", f.address + 1, f.address + n) };
+            let channels = if f.hue.is_some() { String::new() } else if n == 1 { format!("{}", f.address + 1) } else { format!("{}–{}", f.address + 1, f.address + n) };
             let (light, mode) = self.profiles.get(&f.profile).map_or(("?".into(), String::new()), |p| {
                 (format!("{} {}", p.manufacturer, p.name).trim().to_string(), {
                     // How many channels it has stands in the first column.

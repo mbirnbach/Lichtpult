@@ -92,8 +92,10 @@ pub fn mvr(show: &Show) -> Result<(Vec<u8>, Vec<String>), String> {
                 turned(turn, h.is_none_or(|h| h >= STANDS), spot)
             }
         });
-        let _ = writeln!(lights, "<Fixture name=\"{}\" uuid=\"{}\">{at}{spec}<Addresses><Address break=\"0\">{}</Address></Addresses><FixtureID>{n}</FixtureID><FixtureIDNumeric>{n}</FixtureIDNumeric><UnitNumber>0</UnitNumber><CustomId>0</CustomId></Fixture>",
-            esc(&f.name), id(f.id), (f.universe.max(1) as u32 - 1) * 512 + f.address as u32 + 1, n = i + 1);
+        // Smart lights have none.
+        let address = if f.hue.is_some() { String::new() } else { format!("<Address break=\"0\">{}</Address>", (f.universe.max(1) as u32 - 1) * 512 + f.address as u32 + 1) };
+        let _ = writeln!(lights, "<Fixture name=\"{}\" uuid=\"{}\">{at}{spec}<Addresses>{}</Addresses><FixtureID>{n}</FixtureID><FixtureIDNumeric>{n}</FixtureIDNumeric><UnitNumber>0</UnitNumber><CustomId>0</CustomId></Fixture>",
+            esc(&f.name), id(f.id), address, n = i + 1);
     }
 
     let mut things = String::new();

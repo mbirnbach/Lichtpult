@@ -293,6 +293,9 @@ pub struct Fixture {
     /// Out of use for now: all its channels are 0.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub disabled: bool,
+    /// A smart light instead of one with a DMX address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hue: Option<crate::smart::Hue>,
     pub pan_limits: (Option<f64>, Option<f64>),
     pub tilt_limits: (Option<f64>, Option<f64>),
     pub placement: Option<Placement>,

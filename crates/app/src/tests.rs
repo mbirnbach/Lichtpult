@@ -45,7 +45,7 @@ fn small() -> Show {
     s.universes.push(Universe { number: 1, label: Default::default(), priority: 100, refresh_hz: Default::default() });
     for (n, x) in [(10, 0.0), (11, 50.0)] {
         s.fixtures.push(Fixture {
-            id: id(n), name: format!("L{n}"), profile: id(1), mode: 0, universe: 1, address: n as u16 - 10, pixels: 1, columns: 0, ignores_master: false, disabled: false,
+            id: id(n), name: format!("L{n}"), profile: id(1), mode: 0, universe: 1, address: n as u16 - 10, pixels: 1, columns: 0, ignores_master: false, disabled: false, hue: None,
             pan_limits: (None, None), tilt_limits: (None, None),
             placement: Some(Placement { x, y: 0.0, height_m: None, home_deg: 0.0, rotation_deg: 0.0, pan_inverted: false, size: (0.0, 0.0), line: vec![] }),
         });
@@ -2640,5 +2640,95 @@ fn a_desk_controls_the_show() {
     click(&mut h, "Connections");
     click(&mut h, "Remove USB none-2, universe 1");
     assert!(h.state().as_ref().unwrap().dmx_in.sources().is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A Hue Bridge on this computer: a colour lamp, a white one, one that is
+/// away, and an entertainment area. It notes the orders it gets.
+fn hue_bridge() -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+    let s = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let at = format!("http://{}", s.server_addr());
+    let told = Arc::new(std::sync::Mutex::new(vec![]));
+    let t = told.clone();
+    std::thread::spawn(move || {
+        let mut asked = 0;
+        for mut r in s.incoming_requests() {
+            let mut body = String::new();
+            let _ = r.as_reader().read_to_string(&mut body);
+            let answer = match r.url() {
+                "/api/0/config" => r#"{"name":"Living room","bridgeid":"ECB5FAFFFE000001"}"#.to_string(),
+                "/api" => {
+                    asked += 1;
+                    if asked < 2 { r#"[{"error":{"type":101,"description":"link button not pressed"}}]"#.into() } else { r#"[{"success":{"username":"me","clientkey":"00"}}]"#.into() }
+                }
+                "/clip/v2/resource" => serde_json::json!({ "data": [
+                    { "type": "light", "id": "l1", "owner": { "rid": "d1" }, "metadata": { "name": "Sofa" }, "color": {}, "dimming": {} },
+                    { "type": "light", "id": "l2", "owner": { "rid": "d2" }, "metadata": { "name": "Desk" }, "color_temperature": {}, "dimming": {} },
+                    { "type": "light", "id": "l3", "owner": { "rid": "d3" }, "metadata": { "name": "Shelf" }, "color": {}, "dimming": {} },
+                    { "type": "zigbee_connectivity", "id": "z", "owner": { "rid": "d3" }, "status": "connectivity_issue" },
+                    { "type": "entertainment_configuration", "id": "a1", "metadata": { "name": "Stage" }, "channels": [] },
+                ] }).to_string(),
+                url => {
+                    t.lock().unwrap().push(format!("{url} {body}"));
+                    r#"{"data":[]}"#.into()
+                }
+            };
+            let _ = r.respond(tiny_http::Response::from_string(answer));
+        }
+    });
+    (at, told)
+}
+
+#[test]
+fn hue_lights_from_link_to_light() {
+    let dir = std::env::temp_dir().join(format!("lichtwerk-hue-app-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (at, told) = hue_bridge();
+    let (mut h, live) = harness(small());
+    h.state_mut().as_mut().unwrap().remember(Some(dir.join("last.json")));
+    click(&mut h, "Patch");
+    click(&mut h, "Philips Hue lights");
+    h.get_by_label("Address of the Hue Bridge").focus();
+    h.run_steps(1);
+    h.get_by_label("Address of the Hue Bridge").type_text(&at);
+    h.run_steps(3);
+    shot(&mut h, "hue_link");
+    click(&mut h, "Link");
+    wait("the request to press", || { h.run_steps(1); h.query_by_label_contains("press the round button").is_some() });
+    shot(&mut h, "hue_press");
+    wait("the lights", || { h.run_steps(1); h.query_by_label("Add all 3").is_some() });
+    shot(&mut h, "hue_lights");
+    click(&mut h, "Add Sofa");
+    assert_eq!(live.show().fixtures.len(), 3);
+    // Its own form offers the lamps instead of an address.
+    h.state_mut().as_mut().unwrap().hue.open = false;
+    h.run_steps(3);
+    shot(&mut h, "hue_form");
+    h.get_by_label("Hue light");
+    assert!(h.query_by_label("Address").is_none());
+    click(&mut h, "Hue lights");
+    wait("the others", || { h.run_steps(1); h.query_by_label("Add all 2").is_some() });
+    click(&mut h, "Add all 2");
+    let show = live.show();
+    assert_eq!((show.fixtures.len(), show.universes.len()), (5, 1));
+    shot(&mut h, "hue_added");
+    click(&mut h, "Blink Desk");
+    wait("the blink", || told.lock().unwrap().iter().any(|t| t.contains("/light/l2") && t.contains("identify")));
+
+    // A value set by hand gets to the lamp.
+    live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec!["Sofa".into()], values: [("dimmer".to_string(), 1.0.into()), ("color".to_string(), "#ff0000".into())].into(), leds: vec![] }).unwrap();
+    wait("red", || told.lock().unwrap().iter().any(|t| t.contains("/light/l1") && t.contains("\"on\":true") && t.contains("\"brightness\":100.0")));
+
+    // The link is kept apart, and there again next time.
+    let kept = std::fs::read_to_string(dir.join("hue.json")).unwrap();
+    assert!(kept.contains("\"key\": \"me\"") && !std::fs::read_to_string(dir.join("last.json")).unwrap_or_default().contains("\"me\""));
+    let (mut h, live) = harness(Show::default());
+    h.state_mut().as_mut().unwrap().remember(Some(dir.join("last.json")));
+    assert_eq!(live.bridges()[0].0.name, "Living room");
+    click(&mut h, "Connections");
+    click(&mut h, "Hue lights");
+    wait("the bridge", || { h.run_steps(1); h.query_by_label("Unlink").is_some() });
+    click(&mut h, "Unlink");
+    assert!(live.bridges().is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }

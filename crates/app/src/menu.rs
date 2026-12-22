@@ -6,7 +6,7 @@ use eframe::egui::{self, Key, Ui};
 pub enum Action {
     NewShow, Open, Save, SaveAs, Quit,
     SelectAll, SelectNone, SameType, Copy, Paste, Group, Ungroup, SavePreset, Clear,
-    Design, Live, Patch, MoreLights, Palette, Connections,
+    Design, Live, Patch, MoreLights, HueLights, Palette, Connections,
     Blackout, Freeze, Blind, DropBlind, Always,
     Lock, RemoveLock, FullScreen, LiveWindow, PreviewWindow, CloseWindow,
     TakePresets, UpdatePlan, WritePlan, PrintLights, LampsOn, LampsOff,
@@ -60,6 +60,7 @@ pub const MENU: &[(&str, &[Item])] = &[
         (Action::LampsOn, "Lamps on", None),
         (Action::LampsOff, "Lamps off", None),
         (Action::MoreLights, "Get more lights…", None),
+        (Action::HueLights, "Philips Hue lights…", None),
     ]),
     ("View", &[
         (Action::Design, "Design", Some((false, Key::D))),

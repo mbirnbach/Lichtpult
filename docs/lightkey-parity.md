@@ -52,7 +52,9 @@ real show first.
 - [x] Taking lights out of use without deleting them; printing the patch
 - [x] Importing which lights are out of use
 - [x] Gobo and colour wheels, prisms and several heads in hand-made types; changing and copying types
-- [ ] Philips Hue
+- [x] Philips Hue: linking bridges, adding lights, replacing one by another, whole rooms at once, and
+  entertainment areas for fast changes, which Lightkey does not have (only tried with a simulated bridge)
+- [ ] Making and changing Hue rooms from here; the Hue app does that
 
 ## Connections
 

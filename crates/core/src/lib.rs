@@ -23,6 +23,7 @@ pub mod preset;
 pub mod render;
 pub mod reuse;
 pub mod sheet;
+pub mod smart;
 pub mod stage;
 pub mod swap;
 pub mod take;

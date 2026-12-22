@@ -25,7 +25,7 @@ fn show() -> Show {
     s.universes.push(Universe { number: 1, label: Default::default(), priority: 100, refresh_hz: Default::default() });
     for i in 0..3u16 {
         s.fixtures.push(Fixture {
-            id: id(10 + i as u128), name: format!("L{i}"), profile: id(1), mode: 0, universe: 1, address: i, pixels: 1, columns: 0, ignores_master: false, disabled: false,
+            id: id(10 + i as u128), name: format!("L{i}"), profile: id(1), mode: 0, universe: 1, address: i, pixels: 1, columns: 0, ignores_master: false, disabled: false, hue: None,
             pan_limits: (None, None), tilt_limits: (None, None),
             placement: Some(Placement { x: i as f64 * 10.0, y: 0.0, height_m: None, home_deg: 0.0, rotation_deg: 0.0, pan_inverted: false, size: (0.0, 0.0), line: vec![] }),
         });

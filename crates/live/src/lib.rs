@@ -9,7 +9,8 @@ pub mod osc;
 pub mod view;
 
 use library::Library;
-use lichtwerk_core::*;
+use lichtwerk_core::{patch::LAST_UNIVERSE, *};
+use lichtwerk_hue::{Link, Sender};
 use lichtwerk_core::{feature::FEATURES, several::{between, Along}};
 use lichtwerk_output::Output;
 use serde::{Deserialize, Serialize};
@@ -244,6 +245,8 @@ pub struct Live {
     shared: Mutex<Shared>,
     started: Instant,
     outputs: Mutex<Vec<Out>>,
+    /// Hue Bridges. Locked after the outputs.
+    bridges: Mutex<Vec<(Link, Sender)>>,
     stop: AtomicBool,
     guard: Mutex<Guard>,
 }
@@ -293,6 +296,7 @@ impl Live {
             shared: Mutex::default(),
             started: Instant::now(),
             outputs: Mutex::default(),
+            bridges: Mutex::default(),
             stop: AtomicBool::new(false),
             guard: Mutex::default(),
         });
@@ -326,7 +330,7 @@ impl Live {
                     frame.entry(*u).or_insert([0; 512]);
                 }
                 sent = now;
-                outs.iter_mut().for_each(|o| o.send(&frame));
+                l.emit(&mut outs, frame);
                 drop(outs);
                 if let Some(on) = music {
                     // A page without a cuelist has nothing to start.
@@ -343,13 +347,60 @@ impl Live {
             }
             // Those that send on threads of their own get to finish.
             outs.clear();
+            drop(outs);
+            let bridges = std::mem::take(&mut *lock(&l.bridges));
+            bridges.iter().for_each(|b| b.1.stop());
         });
         (live, thread)
     }
 
     /// All channels at 0, so a rig is not left holding its last look.
     fn dark(&self) -> engine::DmxFrame {
-        lock(&self.engine).show().universes.iter().map(|u| (u.number, [0; 512])).collect()
+        let e = lock(&self.engine);
+        let inside = e.show().fixtures.iter().map(|f| f.universe).filter(|u| smart::inside(*u));
+        e.show().universes.iter().map(|u| u.number).chain(inside).map(|u| (u, [0; 512])).collect()
+    }
+
+    /// Every light gets its values the way it can take them.
+    fn emit(&self, outs: &mut [Out], mut frame: engine::DmxFrame) {
+        let smart = frame.split_off(&(LAST_UNIVERSE + 1));
+        outs.iter_mut().for_each(|o| o.send(&frame));
+        if !smart.is_empty() {
+            for (_, b) in lock(&self.bridges).iter_mut() {
+                smart.iter().for_each(|(u, d)| { let _ = b.send(*u, d); });
+            }
+        }
+    }
+
+    /// The Hue Bridges and how each is doing.
+    pub fn bridges(&self) -> Vec<(Link, lichtwerk_hue::State)> {
+        lock(&self.bridges).iter().map(|(l, s)| (l.clone(), s.state())).collect()
+    }
+
+    pub fn set_bridges(self: &Arc<Live>, links: Vec<Link>) {
+        let mut all = lock(&self.bridges);
+        let mut old = std::mem::take(&mut *all);
+        for link in links {
+            let same = old.iter().position(|o| o.0 == link).map(|i| old.remove(i));
+            all.push(same.unwrap_or_else(|| {
+                let (live, id) = (Arc::downgrade(self), link.id.clone());
+                let spots = move || live.upgrade().map_or(vec![], |l| lichtwerk_hue::spots(&l.show(), &id));
+                (link.clone(), Sender::start(link, spots))
+            }));
+        }
+        drop(all);
+        // One that does not answer takes a moment to end.
+        std::thread::spawn(move || old.iter().for_each(|o| o.1.stop()));
+    }
+
+    /// A Hue light blinks, so that one sees which it is.
+    pub fn blink(&self, hue: &smart::Hue) {
+        lock(&self.bridges).iter().filter(|b| b.0.id == hue.bridge).for_each(|b| b.1.blink(&hue.light));
+    }
+
+    /// Asks the bridges for new lights.
+    pub fn look_for_hue_lights(&self) {
+        lock(&self.bridges).iter().for_each(|b| b.1.look());
     }
 
     /// The end of a show: cues meant for it are lit for half a second, then all
@@ -358,9 +409,8 @@ impl Live {
     fn farewell(&self, outs: &mut [Out]) {
         let show = self.show();
         let last: Vec<Uuid> = show.cues.values().filter(|c| c.shutdown).map(|c| c.id).collect();
-        if last.is_empty() || outs.is_empty() {
-            let dark = self.dark();
-            return outs.iter_mut().for_each(|o| o.send(&dark));
+        if last.is_empty() || outs.is_empty() && lock(&self.bridges).is_empty() {
+            return self.emit(outs, self.dark());
         }
         // Nothing else that is on has a say any more.
         let mut e = Engine::new(show);
@@ -368,7 +418,7 @@ impl Live {
         for i in 0..=20 {
             e.blackout = i == 20;
             let frame = e.tick(i as f64 * 0.025);
-            outs.iter_mut().for_each(|o| o.send(&frame));
+            self.emit(outs, frame);
             std::thread::sleep(Duration::from_millis(if i < 20 { 25 } else { 0 }));
         }
     }
@@ -425,7 +475,7 @@ impl Live {
         loop {
             let t = start.elapsed().as_secs_f64();
             let frame = e.tick(t);
-            outs.iter_mut().for_each(|o| o.send(&frame));
+            self.emit(outs, frame);
             // One more after the time is up lets go of the command.
             if t > longest {
                 return true;
@@ -435,7 +485,8 @@ impl Live {
     }
 
     pub fn remove_output(&self, index: usize) {
-        let dark = self.dark();
+        let mut dark = self.dark();
+        dark.retain(|u, _| !smart::inside(*u));
         let mut outs = lock(&self.outputs);
         if index < outs.len() {
             let mut out = outs.remove(index);
@@ -888,7 +939,7 @@ impl Live {
     }
 
     pub fn state_json(&self) -> Json {
-        let outputs = self.outputs();
+        let (outputs, bridges) = (self.outputs(), self.bridges());
         let e = lock(&self.engine);
         let show = e.show();
         let pages = lock(&self.session).pages();
@@ -911,6 +962,7 @@ impl Live {
             "virtualdj": show.os2l,
             "midi_sent": show.midi_out,
             "ableton_link": { "on": show.link, "starts_cuelist": show.link_start, "other_programs": lock(&self.shared).peers() },
+            "hue_bridges": bridges.iter().map(|(l, s)| json!({ "name": l.name, "problem": s.problem, "fast": s.fast })).collect::<Vec<_>>(),
             "outputs": outputs.iter().map(|(name, problem)| json!({ "name": name, "problem": problem })).collect::<Vec<_>>(),
         })
     }

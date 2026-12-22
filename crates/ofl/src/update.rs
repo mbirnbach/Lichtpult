@@ -143,7 +143,7 @@ pub fn compare(show: &Show, bytes: &[u8]) -> Result<Update, String> {
     let addressed = |s: &Show, ok: &dyn Fn(&Fixture) -> bool| -> Vec<_> {
         s.fixtures.iter().map(|f| (f.id, ok(f).then(|| (f.universe, f.address, s.footprint(f))))).collect()
     };
-    pair(&addressed(show, &|_| true), &addressed(&plan.show, &|f| plan.lights.get(&f.id).is_some_and(|a| a.addressed)), &mut lights);
+    pair(&addressed(show, &|f| f.hue.is_none()), &addressed(&plan.show, &|f| plan.lights.get(&f.id).is_some_and(|a| a.addressed)), &mut lights);
 
     let mut things: BTreeMap<Uuid, Uuid> = show.stage.iter().filter(|o| plan.show.stage.iter().any(|p| p.id == o.id)).map(|o| (o.id, o.id)).collect();
     let called = |s: &Show| -> Vec<_> { s.stage.iter().map(|o| (o.id, write::solid(o.kind).then(|| (o.kind.name(), o.name.trim().to_lowercase())))).collect() };
@@ -152,17 +152,17 @@ pub fn compare(show: &Show, bytes: &[u8]) -> Result<Update, String> {
     let mut u = Update { notes: vec![], changes: vec![], plan, base, lights, things };
     let mut changes = vec![];
     let mut add = |what: What, id: Uuid, text: String| changes.push(Change { what, id, text });
-    let place = |f: &Fixture| format!("{}.{:03}", f.universe, f.address + 1);
+    let place = |f: &Fixture| if f.hue.is_some() { "Philips Hue".into() } else { format!("{}.{:03}", f.universe, f.address + 1) };
     for f in &show.fixtures {
         let Some((new, was)) = u.lights.get(&f.id).and_then(|i| light(&u.plan.show, *i)).zip(light(&u.base.show, f.id)) else {
             add(What::Gone, f.id, format!("{}, {}", f.name, place(f)));
             continue;
         };
         let about = &u.plan.lights[&new.id];
-        if about.addressed && (new.universe, new.address) != (f.universe, f.address) {
+        if f.hue.is_none() && about.addressed && (new.universe, new.address) != (f.universe, f.address) {
             add(What::Address, f.id, format!("{}: {} to {}", f.name, place(f), place(new)));
         }
-        if about.light.is_some() && !(same_type(&u.plan, new, &u.base, was) && mode(Some(about)) == mode(u.base.lights.get(&f.id))) {
+        if f.hue.is_none() && about.light.is_some() && !(same_type(&u.plan, new, &u.base, was) && mode(Some(about)) == mode(u.base.lights.get(&f.id))) {
             let label = |s: &Show, f: &Fixture| s.profiles.get(&f.profile).map_or("?".into(), |p| format!("{}, {}", p.name, p.mode_label(f.mode)));
             add(What::Type, f.id, format!("{}: {} to {}", f.name, label(show, f), label(&u.plan.show, new)));
         }
@@ -334,7 +334,7 @@ impl Update {
             }
         }
 
-        let used: BTreeSet<u16> = show.fixtures.iter().map(|f| f.universe).collect();
+        let used: BTreeSet<u16> = show.fixtures.iter().filter(|f| f.hue.is_none()).map(|f| f.universe).collect();
         for n in used {
             if !show.universes.iter().any(|u| u.number == n) {
                 show.universes.push(Universe { number: n, label: String::new(), refresh_hz: 40.0, priority: 100 });

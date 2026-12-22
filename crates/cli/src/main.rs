@@ -36,6 +36,10 @@ enum Cmd {
     Lights { file: PathBuf, output: PathBuf },
     /// List USB serial ports
     Ports,
+    /// Look for Philips Hue Bridges in the local network
+    FindHue,
+    /// Link a Hue Bridge by its address. Someone has to press its button
+    LinkHue { address: String },
     /// Print the DMX of a cue (name or id) at given times as JSON, without sending it
     Render {
         file: PathBuf,
@@ -61,6 +65,9 @@ enum Cmd {
         outputs: Outputs,
         #[command(flatten)]
         inputs: DmxInputs,
+        /// Also control the Philips Hue lights of the show, through the bridges linked before
+        #[arg(long)]
+        hue: bool,
         /// Address for OSC; 0.0.0.0 accepts it from the network
         #[arg(long, default_value = "127.0.0.1")]
         listen: std::net::IpAddr,
@@ -196,7 +203,7 @@ fn inspect(show: &Show, warnings: &[String]) {
             format!("x {:.0}, y {:.0}, home {:.0}°", p.x, p.y, p.home_deg)
         });
         println!("{:<6} {:<34} {:>8} {:>4}  {}", f.name, model,
-            format!("{}.{:03}", f.universe, f.address + 1), show.footprint(f), pos);
+            if f.hue.is_some() { "Hue".into() } else { format!("{}.{:03}", f.universe, f.address + 1) }, show.footprint(f), pos);
     }
     for page in &show.pages {
         println!("\nPage \"{}\"", page.name);
@@ -244,7 +251,8 @@ fn play(a: Play) -> Result<()> {
     let mut printed = -1.0;
     while start.elapsed().as_secs_f64() < a.seconds {
         let now = start.elapsed().as_secs_f64();
-        let frame = engine.tick(now);
+        let mut frame = engine.tick(now);
+        frame.retain(|u, _| !lichtwerk_core::smart::inside(*u));
         for (u, dmx) in &frame {
             for (i, (name, o)) in outputs.iter_mut().enumerate() {
                 // They come back by themselves, so a pulled cable is only worth a word.
@@ -277,8 +285,50 @@ fn play(a: Play) -> Result<()> {
     Ok(())
 }
 
+/// The same links as in the app.
+fn hue_file() -> Result<PathBuf> {
+    let lights = lichtwerk_live::library::folder().context("cannot tell where the links to Hue Bridges are kept")?;
+    Ok(lights.with_file_name("hue.json"))
+}
+
 fn main() -> Result<()> {
     match Cli::parse().cmd {
+        Cmd::FindHue => {
+            let all = lichtwerk_hue::find::find(Duration::from_secs(3))?;
+            if all.is_empty() {
+                println!("No Hue Bridge found.");
+            }
+            for a in all {
+                match lichtwerk_hue::api::Bridge::about(&a.to_string()) {
+                    Ok(b) => println!("{a}  {}", b.name),
+                    Err(e) => println!("{a}  {e}"),
+                }
+            }
+        }
+        Cmd::LinkHue { address } => {
+            use lichtwerk_hue::{Job, Step};
+            let job = Job::link(address);
+            let mut asked = false;
+            loop {
+                match job.step() {
+                    Step::Press(b) if !asked => {
+                        println!("Now press the round button on the Hue Bridge ({}).", b.name);
+                        asked = true;
+                    }
+                    Step::Linked(link) => {
+                        let file = hue_file()?;
+                        let mut links = lichtwerk_hue::read_links(&file);
+                        links.retain(|l| l.id != link.id);
+                        println!("Linked {link:?}");
+                        links.push(link);
+                        lichtwerk_hue::write_links(&file, &links)?;
+                        return Ok(());
+                    }
+                    Step::Failed(e) => bail!(e),
+                    _ => std::thread::sleep(Duration::from_millis(100)),
+                }
+            }
+        }
         Cmd::AddLights { files } => {
             let mut library = lichtwerk_live::library::Library::open(&lichtwerk_live::library::folder().context("cannot tell where to keep the light types")?);
             for f in files {
@@ -314,7 +364,7 @@ fn main() -> Result<()> {
                 }
             }
         }
-        Cmd::Serve { file, outputs, inputs, listen, osc_port, ai_port, ai_read_only } => {
+        Cmd::Serve { file, outputs, inputs, hue, listen, osc_port, ai_port, ai_read_only } => {
             let (show, _) = load(&file)?;
             let outs = outputs.open(&show)?;
             let (live, thread) = Live::start(Arc::new(show));
@@ -322,7 +372,14 @@ fn main() -> Result<()> {
             if let Some(dir) = lichtwerk_live::library::folder() {
                 live.open_library(&dir);
             }
-            if outs.is_empty() {
+            if hue {
+                let links = lichtwerk_hue::read_links(&hue_file()?);
+                if links.is_empty() {
+                    bail!("no Hue Bridge is linked; see `lichtwerk link-hue`");
+                }
+                links.iter().for_each(|l| println!("Controlling the lights of {l:?}"));
+                live.set_bridges(links);
+            } else if outs.is_empty() {
                 println!("No output given, nothing is sent to lights.");
             }
             for (name, o) in outs {
