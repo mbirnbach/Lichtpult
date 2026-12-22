@@ -119,9 +119,24 @@ files; Lightkey has 14. Others are reported on import.
 - Live Triggers use control 1 with value 1 to 5 for start/stop, pause, next, previous and all
   cues off, program changes for pages, and notes for cues.
 - Pages reuse the same notes, so a note only reaches the page on show.
-- `activationBehavior` 1 (buttons) is on while the note is held, 2 (cuelists) switches on
-  only. 0 as toggle and 3 as off are inferred.
-- `triggerType` 0 is a button. No file at hand has faders or wheels; they are reported.
+- `activationBehavior` 0 toggles, 1 (buttons) is on while the note is held, 2 (cuelists) switches
+  on only, 3 off only.
+- `triggerType` 0 is a button, 1 a fader or knob, 2 a wheel. `shift` means the Shift button is
+  held; `onOff` a button that sends on and off in turn. Faders have `inverted` and `fourteenBit`
+  (two controls, 32 apart) and ignore `controllerValue`. `wheelSensitivity` is the share of the
+  whole range per step, 0.01 if left alone.
+- `feedbackType` 0 is the usual feedback, 1 none, 3 a note with its own numbers. The other codes
+  were not looked at; such buttons get the usual feedback.
+- `action.params.type` names the action. "All", "next" and "previous" are placeholders instead of
+  a UUID, such as `LXAllCuesPlaceholderObject` or `LXNextLivePagePlaceholderObject`.
+  `PreviousNextCue` has `direction` 1 for next. `Reset…Modifier` has `resetMode` 1 for the start
+  value and leaves it out for the neutral one. `groupUUID` is a frame.
+- `keyBindingsCategory` has the same shape. Its triggers have a `shortcut` with
+  `charactersIgnoringModifiers`, the Mac's `keyCode` and `modifierFlags` (bit 17 Shift, 18 Ctrl,
+  19 Alt, 20 Cmd).
+
+This was seen in a project made for it, with one binding of each kind. `SelectConfiguration` is
+reported on import.
 
 ## Cuelists
 
@@ -176,7 +191,7 @@ names of the features are those of the presets (`Intensity`, `PanTilt`, `Shutter
 
 ## Not decoded yet
 
-Fade curves of sequences (no sample yet), key and DMX bindings, MIDI faders and wheels, JPEG 2000 images on the stage and the
+Fade curves of sequences (no sample yet), DMX bindings, JPEG 2000 images on the stage and the
 colours of its shapes.
 
 ## Modifiers
@@ -204,6 +219,4 @@ unused), `greenSaturation` and `xfadeToColor`.
 
 `activateAtStartup`, `activateAtShutdown` and `requiresUnlockedApp` on `LXCue` are flags. In a
 cuelist, an entry of `childNodes` without a `cue` is taken for a group with a `name`; no project at
-hand has one. `keyBindingsCategory` has the
-same shape as the MIDI bindings; the projects at hand have none in it, so how a key is stored
-is unknown.
+hand has one.

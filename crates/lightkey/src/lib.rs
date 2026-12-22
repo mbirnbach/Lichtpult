@@ -6,7 +6,7 @@
 mod archive;
 
 use archive::{number, Archive, Node};
-use lichtwerk_core::{extra, feature::{Curves, FadePart, Feature}, list::CueGroup, midi::{Action, Binding, Control, How}, modify::SPEEDS, motion::{Curve, Path, PathKind}, pattern::{ColorModel, Pattern}, stage::{Picture, StageObject, Thing}, *};
+use lichtwerk_core::{extra, feature::{Curves, FadePart, Feature}, list::CueGroup, midi::{Action, Binding, Control, How, Pick, Shortcut, LIVE_TRIGGERS}, modify::SPEEDS, motion::{Curve, Path, PathKind}, pattern::{ColorModel, Pattern}, stage::{Picture, StageObject, Thing}, *};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde_json::Value as J;
 use uuid::Uuid;
@@ -879,24 +879,29 @@ impl Reader {
         }
     }
 
-    /// MIDI bindings, among them the Live Triggers for Ableton Live.
+    /// Assignments of MIDI controls and keys, among them the Live Triggers for Ableton Live.
     fn bindings(&mut self, a: &Archive) {
-        for k in ["keyBindingsCategory", "DMXBindingsCategory"] {
-            let n: usize = a.top(k).and_then(|c| c.get("currentConfiguration")).and_then(|c| c.get("bindings")).map_or(0, |b| b.list().len());
-            for _ in 0..n {
-                self.warn(if k.starts_with("key") { "keyboard shortcut skipped" } else { "DMX input binding skipped" });
+        fn list(c: Node) -> Vec<Node> {
+            c.get("bindings").map(Node::list).unwrap_or_default()
+        }
+        for _ in 0..a.top("DMXBindingsCategory").and_then(|c| c.get("currentConfiguration")).map_or(0, |c| list(c).len()) {
+            self.warn("DMX input binding skipped");
+        }
+        for b in a.top("keyBindingsCategory").and_then(|c| c.get("currentConfiguration")).map(list).unwrap_or_default() {
+            match self.job(b, a).and_then(|action| if action.is_level() { Err("a key cannot be a fader".into()) } else { Ok(Shortcut { key: key(b)?, action }) }) {
+                Ok(k) => self.show.keys.push(k),
+                Err(e) => self.warn(format!("key skipped: {e}")),
             }
         }
         let Some(all) = a.top("MIDIBindingsCategory") else { return };
         // Live Triggers sit in a configuration of their own beside the chosen one.
         let chosen = all.get("currentConfiguration").and_then(|c| id(c, "UUID"));
-        let live = |c: Node| c.get("bindings").map(Node::list).unwrap_or_default().first()
-            .and_then(|b| b.get("trigger")).is_some_and(|t| int(t, "channel") == 15);
+        let live = |c: Node| list(c).first().and_then(|b| b.get("trigger")).is_some_and(|t| int(t, "channel") == 15);
         for c in all.get("configurations").map(Node::list).unwrap_or_default() {
             if id(c, "UUID") != chosen && !live(c) {
                 continue;
             }
-            for b in c.get("bindings").map(Node::list).unwrap_or_default() {
+            for b in list(c) {
                 match self.binding(b, a) {
                     Ok(b) => self.show.midi.push(b),
                     Err(e) => self.warn(format!("MIDI binding skipped: {e}")),
@@ -905,49 +910,137 @@ impl Reader {
         }
     }
 
-    fn binding(&self, b: Node, a: &Archive) -> Result<Binding, String> {
-        let (t, p) = (b.get("trigger").ok_or("no trigger")?, b.get("action").and_then(|x| x.get("params")).ok_or("no action")?);
-        let param = |k: &str| p.entry(k);
-        // No project at hand has faders, wheels or shift, so their codes are unknown.
-        if int(t, "triggerType") != 0 || int(t, "shift") != 0 {
-            return Err("only plain buttons can be imported".into());
-        }
+    fn binding(&mut self, b: Node, a: &Archive) -> Result<Binding, String> {
+        let t = b.get("trigger").ok_or("no trigger")?;
         let small = |k: &str| u8::try_from(int(t, k)).ok().filter(|v| *v < 128).ok_or(format!("odd {k}"));
         let channel = small("channel")?.min(15) + 1;
+        let fader = match int(t, "triggerType") {
+            0 => false,
+            1 | 2 => true,
+            _ => return Err("unknown kind of control".into()),
+        };
         let control = match int(t, "commandType") & 0xf0 {
             0x90 => Control::Note { channel, note: small("note")? },
-            0xb0 => Control::Cc { channel, cc: small("controllerNumber")?, value: Some(small("controllerValue")?) },
+            // Pads send 127 and then 0. Other values are buttons that share a control.
+            0xb0 => Control::Cc { channel, cc: small("controllerNumber")?, value: Some(small("controllerValue")?).filter(|v| !fader && (*v != 127 || channel == LIVE_TRIGGERS)) },
             0xc0 => Control::Program { channel, program: small("programNumber")? },
+            0xe0 => Control::Pitch { channel },
             c => return Err(format!("message {c:#x} is unknown")),
         };
-        let kind = param("type").and_then(Node::str).unwrap_or("").to_string();
-        let action = match kind.as_str() {
-            "ToggleCue" => {
-                let cue = param("cueUUID").and_then(Node::uuid).filter(|c| self.show.cues.contains_key(c)).ok_or("its cue is gone")?;
-                // 1 and 2 follow from the triggers for buttons and cuelists; 0 and 3 from the guide's order.
-                let how = match param("activationBehavior").and_then(Node::i64).unwrap_or(0) {
-                    0 => How::Toggle,
-                    1 => How::Hold,
-                    2 => How::On,
-                    3 => How::Off,
-                    _ => return Err("odd behaviour".into()),
-                };
-                Action::Cue { cue, how }
-            }
-            "SelectLivePage" => {
-                let page = param("livePageUUID").and_then(Node::uuid).ok_or("no page")?;
-                let page = a.top("livePanels").map(Node::list).unwrap_or_default().into_iter().find(|n| id(*n, "UUID") == Some(page)).ok_or("its page is gone")?;
-                Action::Page { page: text(page, "name") }
-            }
+        let action = self.job(b, a)?;
+        if action.is_level() != fader {
+            return Err(if fader { "a fader cannot do what a button does" } else { "a button cannot move a slider" }.into());
+        }
+        // 0 is the usual feedback and 1 none.
+        if int(t, "feedbackType") > 1 {
+            self.warn("special light feedback of a MIDI button replaced by the usual one");
+        }
+        let input = Some(text(t, "endpointName")).filter(|n| !n.is_empty());
+        let wheel = int(t, "triggerType") == 2;
+        Ok(Binding {
+            steps: wheel,
+            speed: if wheel { (num(t, "wheelSensitivity") * 100.0).clamp(0.1, 25.0) } else { 1.0 },
+            feedback: int(t, "feedbackType") != 1 && channel != LIVE_TRIGGERS,
+            shift: int(t, "shift") != 0,
+            inverted: flag(t, "inverted"),
+            fine: flag(t, "fourteenBit") && matches!(control, Control::Cc { cc: 0..32, .. }),
+            latch: flag(t, "onOff"),
+            ..Binding::new(input, control, action)
+        })
+    }
+
+    /// What a button, fader or key does.
+    fn job(&self, b: Node, a: &Archive) -> Result<Action, String> {
+        let p = b.get("action").and_then(|x| x.get("params")).ok_or("no action")?;
+        let param = |k: &str| p.entry(k);
+        let word = |k: &str| param(k).and_then(Node::str).unwrap_or("").to_string();
+        let how = || Ok::<How, String>(match param("activationBehavior").and_then(Node::i64).unwrap_or(0) {
+            0 => How::Toggle,
+            1 => How::Hold,
+            2 => How::On,
+            3 => How::Off,
+            _ => return Err("odd behaviour".into()),
+        });
+        let cue = || param("cueUUID").and_then(Node::uuid).filter(|c| self.show.cues.contains_key(c)).ok_or("its cue is gone");
+        let preset = |k: &str| param(k).and_then(Node::uuid).filter(|c| self.show.presets.contains_key(c)).ok_or("its preset is gone");
+        let frame = || param("groupUUID").and_then(Node::uuid).map(|g| Uuid::from_u128(!g.as_u128()))
+            .filter(|g| self.show.pages.iter().flat_map(|p| &p.frames).any(|f| f.modifiers.id == *g)).ok_or("its frame is gone");
+        let modifier = || {
+            let key = word("metaModifier");
+            Modifier::named(if key == "intensity" { "dimmer" } else { &key }).ok_or(format!("slider '{key}' is unknown"))
+        };
+        let has = |of: Uuid, m: Modifier| match self.show.all_modifiers().any(|x| x.id == of && x.values.contains_key(&m)) {
+            true => Ok(of),
+            false => Err(format!("what it moves has no slider \"{}\"", m.label())),
+        };
+        let all_cues = word("cueUUID") == "LXAllCuesPlaceholderObject";
+        let start = param("resetMode").and_then(Node::i64) == Some(1);
+        Ok(match word("type").as_str() {
+            "" => return Err("it has no action".into()),
+            "ToggleCue" => Action::Cue { cue: cue()?, how: how()? },
+            "TogglePreset" => Action::Preset { preset: preset("presetUUID")?, how: how()? },
+            "ToggleSequence" => Action::Preset { preset: preset("sequenceUUID")?, how: how()? },
+            "DeactivateAllPresets" => Action::PresetsOff { sequences: false },
+            "StopAllSequences" => Action::PresetsOff { sequences: true },
+            "SelectLivePage" => match word("livePageUUID").as_str() {
+                "LXNextLivePagePlaceholderObject" => Action::PageStep { back: false },
+                s if s.starts_with("LXPrev") => Action::PageStep { back: true },
+                _ => {
+                    let page = param("livePageUUID").and_then(Node::uuid).ok_or("no page")?;
+                    let page = a.top("livePanels").map(Node::list).unwrap_or_default().into_iter().find(|n| id(*n, "UUID") == Some(page)).ok_or("its page is gone")?;
+                    Action::Page { page: text(page, "name") }
+                }
+            },
             "StartStopCuelist" => Action::CuelistStartStop,
             "PauseResumeCuelist" => Action::CuelistPause,
             "NextCue" => Action::CuelistNext,
             "PreviousCue" => Action::CuelistBack,
+            "XfadeCuelist" => Action::Crossfade,
             "DeactivateAllCues" => Action::CuesOff,
+            "PreviousNextCue" => Action::FrameStep { frame: frame()?, back: param("direction").and_then(Node::i64) != Some(1) },
+            "DeactivateCuesInFrame" => Action::FrameOff { frame: frame()? },
+            "ChangeCueIntensity" => Action::CueLevel { cue: cue()? },
+            "ChangeCueModifier" if all_cues => Action::Everywhere { modifier: modifier()? },
+            "ChangeCueModifier" => Action::Modifier { of: has(self.show.cues[&cue()?].modifiers.id, modifier()?)?, modifier: modifier()? },
+            "ChangeFrameModifier" => Action::Modifier { of: has(frame()?, modifier()?)?, modifier: modifier()? },
+            "ResetCueModifier" if all_cues => Action::ResetModifier { of: None, modifier: modifier()?, start },
+            "ResetCueModifier" => Action::ResetModifier { of: Some(has(self.show.cues[&cue()?].modifiers.id, modifier()?)?), modifier: modifier()?, start },
+            "ResetFrameModifier" => Action::ResetModifier { of: Some(has(frame()?, modifier()?)?), modifier: modifier()?, start },
+            "MasterIntensity" => Action::Master,
+            "SetBeat" => {
+                let end = |k: &str, other: f64| param(k).and_then(Node::f64).filter(|v| (20.0..=400.0).contains(v)).unwrap_or(other);
+                Action::Tempo { low: end("minBPM", 40.0), high: end("maxBPM", 400.0) }
+            }
+            "TapBeat" => Action::Tap,
+            "SyncBeat" => Action::Sync { downbeat: false },
+            "SyncDownbeat" => Action::Sync { downbeat: true },
+            "HalveBeat" => Action::HalfTempo,
+            "DoubleBeat" => Action::DoubleTempo,
+            "ClearOverrides" => Action::Clear,
+            "BlindMode" => Action::Blind,
+            "FreezeOutput" => Action::Freeze,
+            "Shift" => Action::Shift,
+            "SelectFixtures" => {
+                let list = param("fixtureUUIDs").map(Node::list).unwrap_or_default();
+                let special = |s: &str| list.iter().any(|n| n.str().is_some_and(|x| x.starts_with(s)));
+                let these: Vec<Uuid> = list.iter().filter_map(|n| n.uuid()).filter(|u| self.show.fixtures.iter().any(|f| f.id == *u)).collect();
+                Action::Select { what: match () {
+                    _ if special("LXAll") => Pick::All,
+                    _ if special("LXNext") => Pick::Next,
+                    _ if special("LXPrev") => Pick::Back,
+                    _ if list.is_empty() => Pick::None,
+                    _ if these.is_empty() => return Err("its lights are gone".into()),
+                    _ => Pick::These(these),
+                } }
+            }
+            "ChangeFixtureProperty" => {
+                let key = word("property");
+                let property = PROPERTIES.iter().find(|p| p.0 == key).ok_or(format!("a fader for '{key}' is not supported yet"))?.1.to_string();
+                let lights = param("fixtureUUIDs").map(|l| l.list().iter().filter_map(|n| n.uuid()).collect::<Vec<_>>()).filter(|l| !l.is_empty());
+                Action::Property { property, lights }
+            }
             other => return Err(format!("{other} is not supported yet")),
-        };
-        let input = Some(text(t, "endpointName")).filter(|n| !n.is_empty());
-        Ok(Binding { input, control, steps: false, feedback: int(t, "feedbackType") != 0, action })
+        })
     }
 
     /// Buttons that touch each other are "attached": only one can be active.
@@ -1103,6 +1196,39 @@ impl Reader {
         }
         out
     }
+}
+
+/// Numbers a fader can set: Lightkey's name and ours.
+const PROPERTIES: [(&str, &str); 17] = [
+    ("dimmer", "dimmer"), ("panAngle", "pan"), ("tiltAngle", "tilt"), ("zoomAngle", "zoom"), ("focus", "focus"), ("irisSize", "iris"),
+    ("frostAmount", "frost"), ("fogAmount", "fog"), ("vectorSpeed", "move_speed"), ("strobeSpeed", "strobe_hz"), ("colorTemperature", "color_temperature"),
+    ("greenSaturation", "green"), ("xfadeToColor", "white_to_color"), ("warmWhite", "warm_white"), ("coolWhite", "cool_white"), ("amber", "amber"), ("ultraviolet", "uv"),
+];
+
+/// The key of a shortcut, by the name it has in a show.
+fn key(b: Node) -> Result<String, String> {
+    let s = b.get("trigger").and_then(|t| t.get("shortcut")).ok_or("no key")?;
+    let of = |k: &str| s.get(k).or_else(|| s.entry(k));
+    let flags = of("modifierFlags").and_then(Node::i64).unwrap_or(0);
+    if flags & (1 << 18 | 1 << 20) != 0 {
+        return Err("keys with Ctrl or Cmd belong to the menus here".into());
+    }
+    let c = of("charactersIgnoringModifiers").and_then(Node::str).and_then(|s| s.chars().next()).ok_or("no key")?;
+    // With Shift a digit is another character, so the place on the keyboard counts.
+    let digit = [29, 18, 19, 20, 21, 23, 22, 26, 28, 25].iter().position(|k| of("keyCode").and_then(Node::i64) == Some(*k));
+    let name = match (c, digit) {
+        (_, Some(d)) => d.to_string(),
+        ('a'..='z' | 'A'..='Z', _) => c.to_ascii_uppercase().to_string(),
+        ('\u{f704}'..='\u{f717}', _) => format!("F{}", c as u32 - 0xf703),
+        (' ', _) => "Space".into(),
+        ('\r', _) => "Enter".into(),
+        (',' | '<', _) => "Comma".into(),
+        ('.' | '>', _) => "Period".into(),
+        ('-', _) => "Minus".into(),
+        ('+', _) => "Plus".into(),
+        _ => return Err(format!("the key {c:?} cannot be used here")),
+    };
+    Ok(format!("{}{}{name}", if flags & (1 << 19) != 0 { "Alt+" } else { "" }, if flags & (1 << 17) != 0 { "Shift+" } else { "" }))
 }
 
 fn button_cue(n: Node) -> Option<Uuid> {
@@ -1433,5 +1559,89 @@ mod tests {
         assert_eq!(get(serde_json::json!({ "type": 65539.0, "blockSize": 2.0 })), [1, 1, 0, 0, 1, 1]);
         assert_eq!(get(serde_json::json!({ "type": 132096.0, "options": 256.0 })), [2, 1, 0, 0, 1, 2]);
         assert_eq!(get(serde_json::json!({ "type": 132096.0, "options": 512.0 })), [0, 1, 2, 2, 1, 0]);
+    }
+
+    /// The way Lightkey 4 writes them, seen in a project with one of each kind.
+    #[test]
+    fn midi_and_keys() {
+        use plist::{Dictionary, Value as P};
+        use serde_json::json;
+        fn plain(v: &J) -> P {
+            match v {
+                J::Object(o) => P::Dictionary(o.iter().map(|(k, v)| (k.clone(), plain(v))).collect()),
+                J::Array(a) => P::Array(a.iter().map(plain).collect()),
+                J::String(s) => match Uuid::parse_str(s) {
+                    Ok(u) => P::Dictionary([("NS.uuidbytes".to_string(), P::Data(u.as_bytes().to_vec()))].into_iter().collect()),
+                    Err(_) => P::String(s.clone()),
+                },
+                J::Bool(b) => P::Boolean(*b),
+                v => P::Real(v.as_f64().unwrap()),
+            }
+        }
+        let binding = |trigger: J, params: J| {
+            let (keys, values): (Vec<J>, Vec<J>) = params.as_object().unwrap().iter().map(|(k, v)| (J::from(k.as_str()), v.clone())).unzip();
+            json!({ "trigger": trigger, "action": { "params": { "NS.keys": keys, "NS.objects": values } } })
+        };
+        let (mut r, lights) = reader(&[1.0, 2.0]);
+        r.show.add_page("One");
+        let c = r.show.add_button(0, "Red", vec![], None).unwrap();
+        let of = r.show.cues[&c].modifiers.id;
+        r.show.cues.get_mut(&c).unwrap().modifiers.values.insert(Modifier::Speed, 1.0);
+        let (cue, all) = (c.to_string(), "LXAllCuesPlaceholderObject");
+        let cc = |kind: u8, n: u8| json!({ "triggerType": kind, "commandType": 191, "channel": 0, "controllerNumber": n, "controllerValue": 10, "feedbackType": 0 });
+        let with = |mut t: J, k: &str, v: J| { t[k] = v; t };
+        let pad = |v: u8| with(cc(0, 80), "controllerValue", json!(v));
+        let midi = [
+            binding(with(with(with(cc(1, 7), "fourteenBit", json!(true)), "inverted", json!(true)), "shift", json!(1)), json!({ "type": "MasterIntensity" })),
+            binding(with(cc(2, 27), "wheelSensitivity", json!(0.03)), json!({ "type": "ChangeCueModifier", "cueUUID": cue, "metaModifier": "speed" })),
+            binding(with(cc(1, 26), "feedbackType", json!(1)), json!({ "type": "SetBeat", "minBPM": 60, "maxBPM": 180 })),
+            binding(json!({ "triggerType": 1, "commandType": 239, "channel": 2 }), json!({ "type": "ChangeCueModifier", "cueUUID": all, "metaModifier": "intensity" })),
+            binding(with(pad(127), "onOff", json!(true)), json!({ "type": "ToggleCue", "cueUUID": cue, "activationBehavior": 1 })),
+            binding(pad(5), json!({ "type": "ResetCueModifier", "cueUUID": cue, "metaModifier": "speed", "resetMode": 1 })),
+            binding(pad(127), json!({ "type": "Shift" })),
+            binding(cc(1, 25), json!({ "type": "ChangeFixtureProperty", "property": "zoomAngle" })),
+            // These cannot come along.
+            binding(cc(1, 28), json!({ "type": "ChangeCueModifier", "cueUUID": cue, "metaModifier": "hue" })),
+            binding(cc(1, 29), json!({ "type": "TapBeat" })),
+            binding(pad(127), json!({ "type": "SelectConfiguration" })),
+        ];
+        let stroke = |c: &str, code: u8, flags: u32| json!({ "triggerType": 0, "shortcut": { "charactersIgnoringModifiers": c, "keyCode": code, "modifierFlags": flags } });
+        let keys = [
+            binding(stroke("k", 40, 0), json!({ "type": "SelectFixtures", "fixtureUUIDs": ["LXAllFixturesPlaceholderObject"] })),
+            binding(stroke("L", 37, 1 << 17), json!({ "type": "SelectFixtures", "fixtureUUIDs": [lights[1].to_string()] })),
+            binding(stroke("!", 18, 1 << 17), json!({ "type": "TapBeat" })),
+            binding(stroke("\u{f708}", 96, 1 << 19), json!({ "type": "SelectLivePage", "livePageUUID": "LXNextLivePagePlaceholderObject" })),
+            binding(stroke("s", 1, 1 << 20), json!({ "type": "TapBeat" })),
+        ];
+        let config = |b: &[J]| json!({ "UUID": Uuid::from_u128(9).to_string(), "bindings": b });
+        let top = json!({
+            "MIDIBindingsCategory": { "currentConfiguration": config(&[]), "configurations": [config(&midi)] },
+            "keyBindingsCategory": { "currentConfiguration": config(&keys) },
+        });
+        let root: Dictionary = [("$objects".to_string(), P::Array(vec![P::String("$null".into())])), ("$top".to_string(), plain(&top))].into_iter().collect();
+        let mut file = vec![];
+        P::Dictionary(root).to_writer_xml(&mut file).unwrap();
+        r.bindings(&Archive::parse(&file).unwrap());
+
+        let cc = |cc, value| Control::Cc { channel: 1, cc, value };
+        let new = |c, a| Binding::new(None, c, a);
+        assert_eq!(r.show.midi, [
+            Binding { fine: true, inverted: true, shift: true, ..new(cc(7, None), Action::Master) },
+            Binding { steps: true, speed: 3.0, ..new(cc(27, None), Action::Modifier { of, modifier: Modifier::Speed }) },
+            Binding { feedback: false, ..new(cc(26, None), Action::Tempo { low: 60.0, high: 180.0 }) },
+            new(Control::Pitch { channel: 3 }, Action::Everywhere { modifier: Modifier::Dimmer }),
+            Binding { latch: true, ..new(cc(80, None), Action::Cue { cue: c, how: How::Hold }) },
+            new(cc(80, Some(5)), Action::ResetModifier { of: Some(of), modifier: Modifier::Speed, start: true }),
+            new(cc(80, None), Action::Shift),
+            new(cc(25, None), Action::Property { property: "zoom".into(), lights: None }),
+        ]);
+        let key = |k: &str, action| Shortcut { key: k.into(), action };
+        assert_eq!(r.show.keys, [
+            key("K", Action::Select { what: Pick::All }),
+            key("Shift+L", Action::Select { what: Pick::These(vec![lights[1]]) }),
+            key("Shift+1", Action::Tap),
+            key("Alt+F5", Action::PageStep { back: false }),
+        ]);
+        assert_eq!(r.warn.len(), 4, "{:?}", r.warn);
     }
 }

@@ -2279,3 +2279,49 @@ fn describe_programs_and_commands() {
     assert_eq!((&c[1].function, &c[2].function), (&Function::Extra("Program speed".into()), &Function::Command));
     assert_eq!(c[2].ranges.iter().filter_map(|r| r.state.as_deref()).collect::<Vec<_>>(), ["lampOn", "lampOff", "Reset"]);
 }
+
+#[test]
+fn second_jobs_and_clips() {
+    let (mut h, live) = harness(small());
+    let midi = h.state().as_ref().unwrap().midi();
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::M);
+    h.run_steps(3);
+    let learn = |h: &mut Harness<'static, Option<App>>, path: &[&str], messages: &[[u8; 3]]| {
+        path.iter().for_each(|p| click(h, p));
+        assert!(h.query_by_label("Cancel").is_some(), "{path:?}");
+        messages.iter().for_each(|m| midi.receive("Pad", m));
+        std::thread::sleep(Duration::from_millis(400));
+        h.run_steps(4);
+        assert!(h.query_by_label("Cancel").is_none(), "{path:?}");
+    };
+    learn(&mut h, &["Add", "Shift button"], &[[0x90, 1, 100], [0x80, 1, 0]]);
+    learn(&mut h, &["Add", "Choosing lights", "Select all lights"], &[[0x90, 2, 100], [0x80, 2, 0]]);
+    learn(&mut h, &["Add", "Tempo", "Half tempo"], &[[0x90, 1, 100], [0x90, 2, 100], [0x80, 2, 0], [0x80, 1, 0]]);
+    learn(&mut h, &["Add", "Tempo", "Tempo from 60 to 180 bpm"], &[[0xb0, 7, 3], [0xb0, 39, 9], [0xb0, 7, 4]]);
+    let b = live.show().midi.clone();
+    assert_eq!(b.iter().map(|b| (b.shift, b.fine)).collect::<Vec<_>>(), [(false, false), (false, false), (true, false), (false, true)]);
+    h.get_by_label("Shift + Note 2, channel 1");
+    // The window takes over what a controller selects.
+    midi.receive("Pad", &[0x90, 2, 100]);
+    h.run_steps(3);
+    assert_eq!(live.selected().len(), live.show().fixtures.len());
+    click(&mut h, "Options for Control 7, channel 1");
+    click(&mut h, "Upside down");
+    assert!(live.show().midi[3].inverted);
+    h.get_by_label("Sends fine steps");
+    shot(&mut h, "midi-options");
+
+    let dir = std::env::temp_dir().join(format!("lichtwerk-library-{}", uuid::Uuid::new_v4()));
+    h.state_mut().as_mut().unwrap().make_clips(&dir);
+    h.run_steps(3);
+    let cues = live.show().pages.iter().map(|p| p.cues.len() + p.cuelist.len()).sum::<usize>();
+    assert_eq!(live.show().midi.len(), 4 + 5 + live.show().pages.len() + cues);
+    assert!(std::fs::read_dir(dir.join("Lichtwerk")).unwrap().count() == 1);
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    h.get_by_label("Update clips");
+    shot(&mut h, "midi-clips");
+    std::fs::remove_dir_all(dir).unwrap();
+    live.undo(false).unwrap();
+    assert_eq!(live.show().midi.len(), 4);
+}

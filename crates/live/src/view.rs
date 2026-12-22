@@ -554,15 +554,19 @@ pub fn light(show: &Show, f: &Fixture, b: &Props) -> f64 {
 
 /// The nearest number a light can do, by its entry in [`controls`].
 pub fn within(can: &Json, n: f64) -> f64 {
+    range(can).map_or(n, |(lo, hi)| n.clamp(lo, hi))
+}
+
+/// Both ends of a number, by its entry in [`controls`].
+pub fn range(can: &Json) -> Option<(f64, f64)> {
     let range = ["degrees", "turns_per_second", "shakes_per_second", "kelvin"].iter().map(|u| &can[*u]).find(|r| r.is_array());
-    let (lo, hi) = match (range, can.as_str()) {
-        (Some(r), _) => (r[0].as_f64().unwrap_or(n), r[1].as_f64().unwrap_or(n)),
+    Some(match (range, can.as_str()) {
+        (Some(r), _) => (r[0].as_f64()?, r[1].as_f64()?),
         (None, Some("-1..1")) => (-1.0, 1.0),
         (None, Some("0..1")) => (0.0, 1.0),
         (None, Some("0 is off")) => (0.0, 25.0),
-        _ => return n,
-    };
-    n.clamp(lo, hi)
+        _ => return None,
+    })
 }
 
 /// What can be spread over lights: key in [`controls`], name for people.
@@ -573,7 +577,7 @@ pub const SPREADS: [(&str, &str, Prop); 17] = [
     ("warm_white", "Warm white", Prop::WarmWhite), ("cool_white", "Cool white", Prop::CoolWhite), ("amber", "Amber", Prop::Amber), ("lime", "Lime", Prop::Lime), ("uv", "UV", Prop::Ultraviolet),
 ];
 
-fn live_values(e: &Engine, f: &Fixture) -> Json {
+pub(crate) fn live_values(e: &Engine, f: &Fixture) -> Json {
     let none = vec![];
     let beams = e.resolved().get(&f.id).unwrap_or(&none);
     let empty = Props::new();

@@ -1,14 +1,15 @@
 //! MIDI controllers and programs such as Ableton Live. Listens to every
 //! input, and to a port of its own that other programs can send to.
 
-use crate::{elsewhere, Command, Live};
-use lichtwerk_core::{midi::*, Show};
+use crate::{elsewhere, view, Command, Live};
+use lichtwerk_core::{midi::*, Modifier, PresetBody, Show};
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex},
     time::Duration,
 };
+use uuid::Uuid;
 
 /// Our own ports, which other programs see. Not on Windows, which has none.
 pub const OWN_INPUT: &str = "Lichtwerk Input";
@@ -25,6 +26,10 @@ pub struct Learned {
     pub input: String,
     pub control: Control,
     pub fader: bool,
+    /// The Shift button of the controller was held.
+    pub shift: bool,
+    /// It has a second control for small steps.
+    pub fine: bool,
 }
 
 #[derive(Default)]
@@ -41,10 +46,20 @@ struct State {
     problem: Option<String>,
     last: Option<(String, Event, f64)>,
     learning: Option<Vec<(String, Event, f64)>>,
+    /// Was Shift held when that began?
+    learning_shift: bool,
+    /// Inputs whose Shift button is held.
+    shift: HashSet<String>,
+    /// Buttons that are down: did they go down with Shift?
+    held: HashMap<(String, Control), bool>,
+    /// The clips that play on each note.
+    clips: HashMap<(String, u8), Vec<u8>>,
+    /// The large steps of faders that have two controls.
+    coarse: HashMap<(String, Control), u16>,
     /// Buttons that send control changes, while they are down.
     down: HashMap<(String, Control), bool>,
     /// What each controller shows now.
-    shown: HashMap<(String, Control), Vec<u8>>,
+    shown: HashMap<(String, Control), Vec<Vec<u8>>>,
     clock: Clock,
     outputs: Vec<String>,
     /// What sends something, and whether it was on.
@@ -78,6 +93,7 @@ pub fn describe(c: &Control) -> String {
         Control::Cc { cc, value: Some(v), .. } => format!("Control {cc} at {v}"),
         Control::Program { program, .. } => format!("Program {program}"),
         Control::Pitch { .. } => "Pitch wheel".into(),
+        Control::Clip { note, velocity, .. } => format!("Clip {note}/{velocity}"),
     };
     format!("{what}, channel {}", c.channel())
 }
@@ -87,11 +103,14 @@ pub fn binding(show: &Show, action: Action, with: Learned) -> Result<Binding, St
     let action = match (action, with.fader) {
         (Action::Cue { cue, .. }, true) => Action::CueLevel { cue },
         (a, true) if !a.is_level() => return Err("that is a fader or knob; use a button for this".into()),
-        (Action::Master | Action::Modifier { .. } | Action::Crossfade, false) => return Err("that is a button; use a fader or knob for this".into()),
-        (a, false) => for_button(show, a),
+        (a, false) => match for_button(show, a) {
+            a if a.is_level() => return Err("that is a button; use a fader or knob for this".into()),
+            Action::Shift if !matches!(with.control, Control::Note { .. } | Control::Cc { .. }) => return Err("Shift needs a button that can be held".into()),
+            a => a,
+        },
         (a, true) => a,
     };
-    Ok(Binding { input: Some(with.input), control: with.control, steps: false, feedback: true, action })
+    Ok(Binding { shift: with.shift && action != Action::Shift, fine: with.fine, ..Binding::new(Some(with.input), with.control, action) })
 }
 
 /// What a button or key does for something that can also have a fader.
@@ -106,10 +125,32 @@ fn for_button(show: &Show, action: Action) -> Action {
 /// Fits a key to what it should control.
 pub fn shortcut(show: &Show, action: Action, key: String) -> Result<Shortcut, String> {
     let action = for_button(show, action);
+    if action == Action::Shift {
+        return Err("on the keyboard Shift works by itself; hold it while you press the key".into());
+    }
     if action.is_level() {
         return Err("a key cannot move a slider; use a fader or knob for this".into());
     }
     Ok(Shortcut { key, action })
+}
+
+/// The sliders of all cues on a page that have this one.
+fn on_page(show: &Show, page: usize, m: Modifier) -> Vec<Uuid> {
+    let cues = show.pages.get(page).into_iter().flat_map(|p| p.cues.iter().chain(&p.cuelist));
+    let mut out: Vec<Uuid> = cues.filter_map(|c| show.cues.get(c)).filter(|c| c.modifiers.values.contains_key(&m)).map(|c| c.modifiers.id).collect();
+    out.dedup();
+    out
+}
+
+/// Page and cues of a frame, as one reads: from the top left.
+fn frame_cues(show: &Show, frame: Uuid) -> Option<(usize, Vec<Uuid>)> {
+    let (i, p, f) = show.pages.iter().enumerate().flat_map(|(i, p)| p.frames.iter().map(move |f| (i, p, f))).find(|x| x.2.modifiers.id == frame)?;
+    let mut cues: Vec<(f64, f64, Uuid)> = f.cues.iter().map(|c| {
+        let r = p.buttons.iter().find(|b| b.cue == *c).map_or([0.0; 4], |b| b.rect);
+        (r[1], r[0], *c)
+    }).collect();
+    cues.sort_by(|a, b| (a.0, a.1).partial_cmp(&(b.0, b.1)).unwrap_or(std::cmp::Ordering::Equal));
+    Some((i, cues.into_iter().map(|c| c.2).collect()))
 }
 
 impl Midi {
@@ -175,7 +216,14 @@ impl Midi {
             Control::Cc { .. } => values.iter().any(|v| !matches!(v, 0 | 127)),
             _ => false,
         };
-        let r = Learned { input: input.clone(), control: first.control, fader };
+        // Large and small steps come together, 32 controls apart.
+        let sent = |c: Control| seen.iter().any(|(i, e, _)| i == input && e.control == c);
+        let (control, fine) = match first.control {
+            Control::Cc { channel, cc: cc @ 0..32, value } if fader && sent(Control::Cc { channel, cc: cc + 32, value }) => (first.control, true),
+            Control::Cc { channel, cc: cc @ 32..64, value } if fader && sent(Control::Cc { channel, cc: cc - 32, value }) => (Control::Cc { channel, cc: cc - 32, value }, true),
+            c => (c, false),
+        };
+        let r = Learned { input: input.clone(), control, fader, fine, shift: s.learning_shift };
         s.learning = None;
         Some(r)
     }
@@ -187,45 +235,94 @@ impl Midi {
         }
         let Some(e) = Event::read(bytes) else { return };
         let key = (input.to_string(), e.control);
+        let show = self.live.show();
+        if let Some(b) = show.midi.iter().find(|b| b.action == Action::Shift && b.from(input) && b.near(&e)) {
+            let mut s = crate::lock(&self.state);
+            s.last = Some((input.into(), e, now));
+            match (b.pressed(&e), b.latch) {
+                (Some(true), true) if s.shift.contains(input) => drop(s.shift.remove(input)),
+                (Some(true), _) => drop(s.shift.insert(input.into())),
+                (Some(false), false) => drop(s.shift.remove(input)),
+                _ => {}
+            }
+            return;
+        }
+        let shifted = self.shifted(&show, Some(input));
         {
             let mut s = crate::lock(&self.state);
             s.last = Some((input.into(), e, now));
             if let Some(l) = &mut s.learning {
                 // A release alone comes from the button used before.
                 if !l.is_empty() || e.raw > 0 || !matches!(e.control, Control::Note { .. }) {
-                    l.push((input.into(), e, now));
+                    if l.is_empty() {
+                        s.learning_shift = shifted;
+                    }
+                    s.learning.as_mut().into_iter().for_each(|l| l.push((input.into(), e, now)));
                 }
                 return;
             }
-        }
-        let show = self.live.show();
-        let page = self.live.page();
-        let hits: Vec<&Binding> = show.midi.iter()
-            .filter(|b| b.input.as_ref().is_none_or(|i| i == input) && b.control.hears(&e)).collect();
-        if hits.is_empty() {
-            return;
-        }
-        let mut pressed = e.control.pressed(&e);
-        if let (Control::Cc { .. }, Some(p)) = (e.control, pressed) {
-            // A moving fader on a button must not press it again and again.
-            if crate::lock(&self.state).down.insert(key.clone(), p) == Some(p) {
-                pressed = None;
+            if matches!(e.control, Control::Cc { cc: 0..32, .. }) {
+                s.coarse.insert(key.clone(), e.raw);
             }
         }
-        for b in hits {
+        let page = self.live.page();
+        let all: Vec<&Binding> = show.midi.iter().filter(|b| b.from(input) && b.near(&e)).collect();
+        if all.is_empty() {
+            return;
+        }
+        let shift = self.layer(&key, &all, &e, shifted);
+        // The end of a note ends the clip that began last.
+        let ended = match e.control {
+            Control::Note { note, .. } if all.iter().any(|b| matches!(b.control, Control::Clip { .. })) => {
+                let mut s = crate::lock(&self.state);
+                let on = s.clips.entry((input.into(), note)).or_default();
+                if e.raw > 0 {
+                    on.push(e.raw as u8);
+                    None
+                } else {
+                    on.pop()
+                }
+            }
+            _ => None,
+        };
+        let mut pressed = false;
+        let mut before: HashMap<Control, Option<bool>> = HashMap::new();
+        for b in all.iter().filter(|b| b.shift == shift) {
             let hidden = b.action.cue().is_some_and(|c| elsewhere(&show, c, page).is_some());
-            let press = if matches!(b.control, Control::Cc { value: Some(_), .. }) { Some(true) } else { pressed };
             let r = if b.action.is_level() {
                 if hidden { continue }
-                let level = self.level(b, &e);
+                let Some(level) = self.level(b, &key, &e) else { continue };
                 // The control is where it should be, so nothing to send back.
-                let sent = if b.steps { None } else { e.control.feedback(level) };
-                if let Some(m) = sent {
-                    crate::lock(&self.state).shown.insert(key.clone(), m);
+                if !b.steps {
+                    let m = b.show(level);
+                    let mut s = crate::lock(&self.state);
+                    s.shown.insert((input.into(), b.control), m.clone());
+                    s.shown.insert((b.input.clone().unwrap_or_default(), b.control), m);
                 }
                 self.set(&b.action, level)
             } else {
+                let mut press = b.pressed(&e);
+                if let (Control::Cc { .. }, Some(p)) = (e.control, press) {
+                    // A moving fader on a button must not press it again and again.
+                    let before = *before.entry(b.control).or_insert_with(|| crate::lock(&self.state).down.insert((input.into(), b.control), p));
+                    // One of several values can come again, and others mean nothing if it did not.
+                    let again = if matches!(b.control, Control::Cc { value: Some(_), .. }) { !p && before != Some(true) } else { before == Some(p) };
+                    press = press.filter(|_| !again);
+                }
+                if let (Control::Clip { velocity, .. }, Some(false)) = (b.control, press) {
+                    press = press.filter(|_| ended == Some(velocity));
+                }
+                // Such a button sends one message per press, on and off in turn.
+                if b.latch && !b.action.is_held() {
+                    press = press.map(|_| true);
+                }
+                pressed |= press.is_some();
                 match press {
+                    Some(true) if hidden && matches!(b.control, Control::Clip { .. }) => {
+                        // Clips bring their page with them.
+                        let of = b.action.cue().and_then(|c| elsewhere(&show, c, page)).unwrap_or_default();
+                        self.live.apply(Command::Page { page: of.into(), fade: None }).and_then(|_| self.press(&show, &b.action))
+                    }
                     Some(true) if !hidden => self.press(&show, &b.action),
                     Some(false) => self.let_go(&b.action),
                     _ => continue,
@@ -235,18 +332,53 @@ impl Midi {
                 eprintln!("MIDI {} {last}: {e}", describe(&b.control));
             }
         }
-        if !matches!(e.control, Control::Pitch { .. }) && pressed.is_some() && !show.midi.iter().any(|b| b.control == e.control && b.action.is_level()) {
+        if !matches!(e.control, Control::Pitch { .. }) && pressed && !all.iter().any(|b| b.action.is_level()) {
             // Some controllers switch their own light, so send ours again.
-            crate::lock(&self.state).shown.remove(&key);
+            let mut s = crate::lock(&self.state);
+            for b in &all {
+                s.shown.remove(&(b.input.clone().unwrap_or_default(), b.control));
+            }
         }
     }
 
-    fn level(&self, b: &Binding, e: &Event) -> f64 {
-        if !b.steps {
-            return e.level;
+    /// Is the Shift button held? On any input if none is named.
+    fn shifted(&self, show: &Show, input: Option<&str>) -> bool {
+        let s = crate::lock(&self.state);
+        s.shift.iter().filter(|i| input.is_none_or(|n| n == *i)).any(|i| show.midi.iter().any(|b| b.action == Action::Shift && b.from(i)))
+    }
+
+    /// Which jobs of a control count now, those with Shift or the others?
+    fn layer(&self, key: &(String, Control), all: &[&Binding], e: &Event, shifted: bool) -> bool {
+        // Without a second job a control keeps doing its first.
+        let now = shifted && all.iter().any(|b| b.shift);
+        if all.iter().any(|b| b.action.is_level()) {
+            return now;
         }
-        let turn = if e.raw < 64 { e.raw as f64 } else { e.raw as f64 - 128.0 };
-        (self.now(&b.action, usize::MAX) + turn / 100.0).clamp(0.0, 1.0)
+        let mut s = crate::lock(&self.state);
+        match e.control.pressed(e) {
+            Some(true) => *s.held.entry(key.clone()).or_insert(now),
+            // What went down with Shift is let go with it, also when Shift came up first.
+            Some(false) => s.held.remove(key).unwrap_or(now),
+            None => now,
+        }
+    }
+
+    /// Where a message puts what the binding controls, 0..1.
+    fn level(&self, b: &Binding, key: &(String, Control), e: &Event) -> Option<f64> {
+        if b.steps {
+            let turn = if e.raw < 64 { e.raw as f64 } else { e.raw as f64 - 128.0 };
+            let turn = turn * b.speed / 100.0 * if b.inverted { -1.0 } else { 1.0 };
+            return Some((self.now(&b.action, self.live.page()) + turn).clamp(0.0, 1.0));
+        }
+        if !b.fine {
+            return Some(b.turned(e.level));
+        }
+        let raw = if e.control == b.control {
+            e.raw << 7
+        } else {
+            crate::lock(&self.state).coarse.get(&(key.0.clone(), b.control))? << 7 | e.raw
+        };
+        Some(b.turned(raw as f64 / 16383.0))
     }
 
     fn set(&self, a: &Action, level: f64) -> Result<String, String> {
@@ -254,8 +386,38 @@ impl Midi {
             Action::CueLevel { cue } => Command::CueLevel { cue: cue.to_string(), level },
             Action::Modifier { of, modifier } => Command::Modify { of: *of, modifier: *modifier, value: Some(modifier.at(level)) },
             Action::Crossfade => Command::Crossfade { level, back: false, pick_up: true },
+            Action::Tempo { low, high } => Command::Tempo { bpm: ((low + (high - low) * level) * 10.0).round() / 10.0 },
+            Action::Everywhere { modifier } => return self.everywhere(*modifier, Some(modifier.at(level))),
+            Action::Property { property, lights } => return self.property(property, lights.as_deref(), level),
             _ => Command::Master { level },
         })
+    }
+
+    /// Moves a slider of every cue on the page on show that has it.
+    fn everywhere(&self, modifier: Modifier, value: Option<f64>) -> Result<String, String> {
+        for of in on_page(&self.live.show(), self.live.page(), modifier) {
+            self.live.apply(Command::Modify { of, modifier, value })?;
+        }
+        Ok(modifier.label().into())
+    }
+
+    /// Each light goes to the same place in what it can do.
+    fn property(&self, property: &str, lights: Option<&[Uuid]>, level: f64) -> Result<String, String> {
+        let show = self.live.show();
+        let lights = lights.map_or_else(|| self.live.selected(), <[Uuid]>::to_vec);
+        let mut same: Vec<(f64, Vec<String>)> = vec![];
+        for f in show.fixtures.iter().filter(|f| lights.contains(&f.id)) {
+            let Some((lo, hi)) = view::range(&view::controls(&show, f)[property]) else { continue };
+            let v = lo + (hi - lo) * level;
+            match same.iter_mut().find(|s| s.0 == v) {
+                Some(s) => s.1.push(f.id.to_string()),
+                None => same.push((v, vec![f.id.to_string()])),
+            }
+        }
+        for (v, fixtures) in same {
+            self.live.apply(Command::SetFixtures { fixtures, values: [(property.to_string(), v.into())].into(), leds: vec![] })?;
+        }
+        Ok(property.into())
     }
 
     /// Does what a key is for. Cues on a page that is not shown are left alone.
@@ -295,7 +457,72 @@ impl Midi {
             Action::Freeze => run(Command::Freeze { on: !self.live.read(|e| e.is_frozen()) }),
             Action::Blind => run(Command::Blind { on: !self.live.is_blind(), keep: true }),
             Action::Tap => run(Command::Tap),
-            Action::CueLevel { .. } | Action::Modifier { .. } | Action::Master | Action::Crossfade => Ok(String::new()),
+            Action::PageStep { back } => {
+                let n = show.pages.len();
+                let at = self.live.page() + if *back { n.max(1) - 1 } else { 1 };
+                let page = show.pages.get(at % n.max(1)).ok_or("there are no pages")?;
+                run(Command::Page { page: page.name.clone(), fade: None })
+            }
+            Action::Sync { downbeat } => run(Command::Sync { downbeat: *downbeat }),
+            Action::DoubleTempo => run(Command::Tempo { bpm: self.live.read(|e| e.bpm) * 2.0 }),
+            Action::HalfTempo => run(Command::Tempo { bpm: self.live.read(|e| e.bpm) / 2.0 }),
+            Action::Clear => run(Command::ClearFixtures { fixtures: vec![], leds: vec![] }),
+            Action::PresetsOff { sequences } => {
+                let on = self.live.read(|e| e.active_presets());
+                let of = |p: &Uuid| show.presets.get(p).is_some_and(|p| !*sequences || matches!(p.body, PresetBody::Sequence(_)));
+                on.into_iter().filter(of).try_for_each(|preset| run(Command::PresetOff { preset }).map(drop)).map(|_| "presets off".into())
+            }
+            Action::FrameOff { frame } => {
+                let (_, cues) = frame_cues(show, *frame).ok_or("the frame is gone")?;
+                let on = self.live.read(|e| e.active_cues());
+                for c in cues.iter().filter(|c| on.contains(c)) {
+                    run(Command::Deactivate { cue: c.to_string(), fade: None })?;
+                }
+                Ok("frame off".into())
+            }
+            Action::FrameStep { frame, back } => {
+                let (page, cues) = frame_cues(show, *frame).ok_or("the frame is gone")?;
+                if page != self.live.page() || cues.is_empty() {
+                    return Ok(String::new());
+                }
+                let on = self.live.read(|e| e.active_cues());
+                let n = cues.len();
+                let next = match (cues.iter().position(|c| on.contains(c)), back) {
+                    (Some(i), false) => (i + 1) % n,
+                    (Some(i), true) => (i + n - 1) % n,
+                    (None, false) => 0,
+                    (None, true) => n - 1,
+                };
+                let r = run(Command::Activate { cue: cues[next].to_string(), fade: None });
+                let on = self.live.read(|e| e.active_cues());
+                for c in cues.iter().filter(|c| **c != cues[next] && on.contains(c)) {
+                    run(Command::Deactivate { cue: c.to_string(), fade: None })?;
+                }
+                r
+            }
+            Action::ResetModifier { of, modifier, start } => {
+                let value = (!start).then(|| modifier.neutral());
+                match of {
+                    Some(of) => run(Command::Modify { of: *of, modifier: *modifier, value }),
+                    None => self.everywhere(*modifier, value),
+                }
+            }
+            Action::Select { what } => {
+                let all = show.lights_by_name();
+                let now = self.live.selected();
+                let (n, at) = (all.len(), all.iter().position(|l| now.contains(l)));
+                self.live.pick(match (what, at) {
+                    (Pick::All, _) => all,
+                    (Pick::None, _) => vec![],
+                    (Pick::These(l), _) => l.clone(),
+                    _ if n == 0 => vec![],
+                    (Pick::Next, at) => vec![all[at.map_or(0, |i| (i + 1) % n)]],
+                    (Pick::Back, at) => vec![all[at.map_or(n - 1, |i| (i + n - 1) % n)]],
+                });
+                Ok("lights selected".into())
+            }
+            // The rest needs a fader, and Shift is up to each controller.
+            _ => Ok(String::new()),
         }
     }
 
@@ -314,6 +541,17 @@ impl Midi {
         let on = |v: bool| if v { 1.0 } else { 0.0 };
         if *a == Action::Crossfade {
             return self.live.crossfader();
+        }
+        if let Action::Property { property, lights } = a {
+            let lights = lights.clone().unwrap_or_else(|| self.live.selected());
+            return self.live.read(|e| {
+                let f = e.show().fixtures.iter().find(|f| lights.contains(&f.id));
+                f.and_then(|f| {
+                    let (lo, hi) = view::range(&view::controls(e.show(), f)[property])?;
+                    let v = view::live_values(e, f)[property].as_f64()?;
+                    (hi > lo).then(|| ((v - lo) / (hi - lo)).clamp(0.0, 1.0))
+                }).unwrap_or(0.0)
+            });
         }
         if *a == Action::Blind {
             return on(self.live.is_blind());
@@ -334,6 +572,12 @@ impl Midi {
                 modifier.place(v.unwrap_or(modifier.neutral()))
             }
             Action::CueLevel { cue } => e.cue_level(*cue).unwrap_or(0.0),
+            Action::Tempo { low, high } if low != high => ((e.bpm - low) / (high - low)).clamp(0.0, 1.0),
+            Action::Everywhere { modifier } => {
+                let first = on_page(e.show(), page, *modifier).into_iter().next();
+                let v = first.and_then(|of| e.show().all_modifiers().find(|m| m.id == of)).map(|m| e.modifier(m, *modifier));
+                modifier.place(v.unwrap_or(modifier.neutral()))
+            }
             _ => 0.0,
         })
     }
@@ -341,23 +585,36 @@ impl Midi {
     /// Lights buttons and moves motor faders. Sends changes only.
     fn feedback(&self, mut send: impl FnMut(Option<&str>, &[u8])) {
         let (show, page) = (self.live.show(), self.live.page());
-        let mut want: BTreeMap<(Option<String>, String), (Control, f64)> = BTreeMap::new();
+        let mut want: BTreeMap<(Option<String>, String), (&Binding, f64)> = BTreeMap::new();
+        let any_shift = show.midi.iter().any(|b| b.shift);
         for b in show.midi.iter().filter(|b| b.feedback) {
+            let shifted = (any_shift || b.action == Action::Shift) && self.shifted(&show, b.input.as_deref());
+            // With Shift held, a control shows its second job if it has one.
+            let second = || show.midi.iter().any(|o| o.shift && o.control == b.control && (o.input == b.input || o.input.is_none() || b.input.is_none()));
+            if b.shift != (shifted && (b.shift || second())) {
+                continue;
+            }
             // One button can have a job on each page.
             let hidden = b.action.cue().is_some_and(|c| elsewhere(&show, c, page).is_some());
-            let level = if hidden { 0.0 } else { self.now(&b.action, page) };
-            let w = want.entry((b.input.clone(), describe(&b.control))).or_insert((b.control, 0.0));
-            w.1 = w.1.max(level);
+            let level = match b.action {
+                Action::Shift if shifted => 1.0,
+                _ if hidden => 0.0,
+                _ => self.now(&b.action, page),
+            };
+            let w = want.entry((b.input.clone(), describe(&b.control))).or_insert((b, 0.0));
+            if level > w.1 {
+                *w = (b, level);
+            }
         }
         let mut out = vec![];
         {
             let mut s = crate::lock(&self.state);
-            for ((input, _), (control, level)) in want {
-                let Some(m) = control.feedback(level) else { continue };
-                let key = (input.clone().unwrap_or_default(), control);
+            for ((input, _), (b, level)) in want {
+                let m = b.show(level);
+                let key = (input.clone().unwrap_or_default(), b.control);
                 if s.shown.get(&key) != Some(&m) {
                     s.shown.insert(key, m.clone());
-                    out.push((input, m));
+                    out.extend(m.into_iter().map(|m| (input.clone(), m)));
                 }
             }
         }
@@ -415,7 +672,7 @@ impl Midi {
     /// Everything lit goes dark, except faders, which stay where they are.
     fn dark(&self, mut send: impl FnMut(Option<&str>, &[u8])) {
         for b in self.live.show().midi.iter().filter(|b| b.feedback && !b.action.is_level()) {
-            if let Some(m) = b.control.feedback(0.0) {
+            for m in b.show(0.0) {
                 send(b.input.as_deref(), &m);
             }
         }

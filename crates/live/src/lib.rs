@@ -226,6 +226,8 @@ pub struct Live {
     blind: Mutex<Option<(Engine, Session)>>,
     /// Lights selected in the window.
     selected: Mutex<Vec<Uuid>>,
+    /// Selected by a controller, for the window to take over.
+    picked: Mutex<Option<Vec<Uuid>>>,
     library: Mutex<Library>,
     /// Locked after the engine.
     shared: Mutex<Shared>,
@@ -275,6 +277,7 @@ impl Live {
             session: Mutex::default(),
             blind: Mutex::default(),
             selected: Mutex::default(),
+            picked: Mutex::default(),
             library: Mutex::default(),
             shared: Mutex::default(),
             started: Instant::now(),
@@ -762,6 +765,16 @@ impl Live {
     /// Tells other programs which lights "selected" means.
     pub fn select(&self, lights: Vec<Uuid>) {
         *lock(&self.selected) = lights;
+    }
+
+    /// Selects lights from outside the window.
+    pub fn pick(&self, lights: Vec<Uuid>) {
+        self.select(lights.clone());
+        *lock(&self.picked) = Some(lights);
+    }
+
+    pub fn picked(&self) -> Option<Vec<Uuid>> {
+        lock(&self.picked).take()
     }
 
     pub fn selected(&self) -> Vec<Uuid> {

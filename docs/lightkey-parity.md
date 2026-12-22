@@ -18,7 +18,7 @@ real show first.
 - [ ] Unlocking with Touch ID or Apple Watch
 - [x] Full screen
 - [ ] Live page and preview in windows of their own
-- [ ] Importing Lightkey's own keyboard shortcuts (no project at hand has any)
+- [x] Importing Lightkey's own keyboard shortcuts
 
 ## Making looks
 
@@ -56,7 +56,8 @@ real show first.
 
 - [ ] Open DMX USB, Eurolite PRO MK2, ESP Net, OLA
 - [ ] DMX input; announcing OS2L on Windows and Linux (VirtualDJ needs the address there)
-- [ ] MIDI: shift button, new Live Triggers, imported bindings for faders and sliders
+- [x] MIDI: shift button, new Live Triggers, imported bindings for faders, wheels and sliders
+- [ ] MIDI: several configurations to switch between, faders for hue and wheels, feedback with chosen notes and colours, leaving a cue out of the Live Triggers
 - [x] OSC over TCP, `skip`, lamps, commands and custom properties
 - [ ] OSC: `pause` for lists on hidden pages
 

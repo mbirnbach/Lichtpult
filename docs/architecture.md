@@ -165,7 +165,9 @@ thread, so a slow window does not disturb the output.
   thread, for the page on show only.
 - **MIDI assignments are part of the show.** One control can have a cue on each page; only
   the page on show listens. The end of a held note always counts, so no light stays on
-  because the page changed.
+  because the page changed. What went down with Shift is let go with it, whichever comes up first.
+- **Clips for Ableton Live are notes on channel 16** whose velocity tells them apart once the 128
+  notes are used up (`clips.rs`). Which clip has which note is part of the show, so sets stay right.
 - **MIDI on macOS needs the main thread.** New devices are only reported to the thread that
   opened MIDI first, while its run loop runs. A window does that; `serve` uses `midi::idle`.
 - **AI connects over MCP**, at `http://127.0.0.1:21680/mcp`. It has no password, so it only

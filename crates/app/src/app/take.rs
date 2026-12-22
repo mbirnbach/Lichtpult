@@ -31,7 +31,7 @@ fn told(t: &Taken) -> String {
 }
 
 /// Opens a file with the program the system has for it.
-fn open_file(path: &Path) -> std::io::Result<()> {
+pub fn open_file(path: &Path) -> std::io::Result<()> {
     let with = if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer" } else { "xdg-open" };
     std::process::Command::new(with).arg(path).spawn().map(drop)
 }

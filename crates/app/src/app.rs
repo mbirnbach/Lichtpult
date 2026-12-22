@@ -22,6 +22,7 @@ mod guard;
 mod keys;
 mod last;
 mod leds;
+mod clips;
 mod midi;
 mod music;
 mod more;
@@ -105,6 +106,8 @@ pub struct App {
     /// A message being changed: its place, how it was, and how it is now.
     sending: Option<(usize, lichtwerk_core::midi::Sending, lichtwerk_core::midi::Sending)>,
     midi_open: bool,
+    /// Where clips were put.
+    clips_at: Option<std::path::PathBuf>,
     icon: TextureHandle,
     /// What the next MIDI control the user operates is for.
     learning: Option<Job>,
@@ -170,7 +173,7 @@ impl App {
             icon: ctx.load_texture("icon", pixels, smooth),
             file: None, saved: show.clone(), editor: Default::default(), patch: Default::default(), more: Default::default(), studio: Default::default(), step_from_hand: false, aimed: None, asking: None, quitting: false, naming: None, seek: Seek::default(), typed: (String::new(), None), menu: if remote { menu::Bar::install() } else { None },
             live, engine: Some(engine), show: show.clone(), colors: BTreeMap::new(), warnings: vec![], tab: Tab::Live,
-            selected: BTreeSet::new(), leds: None, drag: None, flashing: None, keys_down: vec![], last: Default::default(), copied: None, spread: None, lock: Default::default(), spot: None, spot_moved: false, spot_slider: None, typed_value: None, take: None, closed: BTreeSet::new(), midi, os2l, sending: None, midi_open: false, learning: None, picked: Hsva::new(0.0, 0.0, 1.0, 1.0),
+            selected: BTreeSet::new(), leds: None, drag: None, flashing: None, keys_down: vec![], last: Default::default(), copied: None, spread: None, lock: Default::default(), spot: None, spot_moved: false, spot_slider: None, typed_value: None, take: None, closed: BTreeSet::new(), midi, os2l, sending: None, midi_open: false, clips_at: None, learning: None, picked: Hsva::new(0.0, 0.0, 1.0, 1.0),
             palette_open: true, settings_open: false, notes_open: false, message: None, protocol: Protocol::ArtNet,
             address: String::new(), ports: vec![], port: String::new(), ai_allowed, remote: services,
         };
@@ -1612,6 +1615,9 @@ impl App {
                     Tab::Live => self.live_page(ui),
                 }
             });
+        if let Some(l) = self.live.picked() {
+            self.selected = l.into_iter().collect();
+        }
         let mut selected = std::mem::take(&mut self.selected);
         if self.only_used(&mut selected) {
             self.live.select(selected.iter().copied().collect());

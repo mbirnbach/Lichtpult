@@ -23,7 +23,7 @@ fn note(channel: u8, note: u8) -> Control {
 }
 
 fn bind(s: &mut Show, control: Control, action: Action) {
-    s.midi.push(Binding { input: None, control, steps: false, feedback: true, action });
+    s.midi.push(Binding::new(None, control, action));
 }
 
 fn wait(what: &str, secs: f64, mut ok: impl FnMut() -> bool) {
@@ -297,5 +297,199 @@ fn a_fader_to_crossfade() {
         to(v);
     }
     assert_eq!((live.crossfader(), live.read(|e| e.crossfading())), (0.0, None));
+    live.stop();
+}
+
+fn cc(cc: u8) -> Control {
+    Control::Cc { channel: 1, cc, value: None }
+}
+
+#[test]
+fn a_shift_button_gives_controls_a_second_job() {
+    let (mut s, id) = show();
+    bind(&mut s, cc(80), Action::Shift);
+    bind(&mut s, note(1, 1), Action::Cue { cue: id[0], how: How::Hold });
+    bind(&mut s, note(1, 1), Action::Cue { cue: id[1], how: How::Hold });
+    bind(&mut s, note(1, 2), Action::Blackout);
+    bind(&mut s, cc(7), Action::Master);
+    bind(&mut s, cc(7), Action::Tempo { low: 60.0, high: 180.0 });
+    s.midi[2].shift = true;
+    s.midi[5].shift = true;
+    let (live, _) = Live::start(Arc::new(s));
+    let m = Midi::new(live.clone());
+    let on = || live.read(|e| e.active_cues());
+    let shift = |v| m.receive("Pad", &[0xb0, 80, v]);
+    m.receive("Pad", &[0x90, 1, 100]);
+    assert_eq!(on(), [id[0]]);
+    // What went down without Shift comes up without it.
+    shift(127);
+    m.receive("Pad", &[0x80, 1, 0]);
+    assert!(on().is_empty());
+    m.receive("Pad", &[0x90, 1, 100]);
+    assert_eq!(on(), [id[1]]);
+    m.receive("Pad", &[0xb0, 7, 127]);
+    assert_eq!(live.read(|e| (e.master, e.bpm)), (1.0, 180.0));
+    // Another controller has a Shift button of its own.
+    m.receive("Other", &[0xb0, 7, 0]);
+    assert_eq!(live.read(|e| (e.master, e.bpm)), (0.0, 180.0));
+    // A button with one job does it either way.
+    m.receive("Pad", &[0x90, 2, 100]);
+    assert!(live.read(|e| e.blackout));
+    shift(0);
+    m.receive("Pad", &[0x80, 1, 0]);
+    assert!(on().is_empty());
+    m.receive("Pad", &[0xb0, 7, 127]);
+    assert_eq!(live.read(|e| e.master), 1.0);
+
+    // Learning notices Shift, and does not take its button for the answer.
+    m.learn(true);
+    shift(127);
+    assert!(m.learned().is_none());
+    m.receive("Pad", &[0x90, 9, 100]);
+    std::thread::sleep(Duration::from_millis(400));
+    let l = m.learned().unwrap();
+    assert!(l.shift && l.control == note(1, 9));
+    let b = midi::binding(&live.show(), Action::Tap, l.clone()).unwrap();
+    assert!(b.shift);
+    let program = midi::Learned { control: Control::Program { channel: 1, program: 1 }, ..l };
+    assert!(midi::binding(&live.show(), Action::Shift, program).is_err());
+    live.stop();
+}
+
+#[test]
+fn fine_inverted_and_latching_controls() {
+    let (mut s, id) = show();
+    bind(&mut s, cc(7), Action::Master);
+    bind(&mut s, cc(20), Action::Cue { cue: id[0], how: How::Toggle });
+    bind(&mut s, cc(21), Action::Tempo { low: 60.0, high: 160.0 });
+    bind(&mut s, Control::Cc { channel: 1, cc: 22, value: Some(5) }, Action::Cue { cue: id[1], how: How::Hold });
+    s.midi[0].fine = true;
+    s.midi[0].inverted = true;
+    s.midi[1].latch = true;
+    s.midi[2].steps = true;
+    s.midi[2].speed = 5.0;
+    let (live, _) = Live::start(Arc::new(s));
+    let m = Midi::new(live.clone());
+    let master = || live.read(|e| e.master);
+    // Small steps mean nothing before the large ones.
+    m.receive("X", &[0xb0, 39, 1]);
+    assert_eq!(master(), 1.0);
+    m.receive("X", &[0xb0, 7, 64]);
+    m.receive("X", &[0xb0, 39, 1]);
+    assert!((master() - (1.0 - 8193.0 / 16383.0)).abs() < 1e-9);
+    m.receive("X", &[0xb0, 7, 127]);
+    m.receive("X", &[0xb0, 39, 127]);
+    assert_eq!(master(), 0.0);
+    let on = || live.read(|e| e.active_cues());
+    m.receive("X", &[0xb0, 20, 127]);
+    assert_eq!(on(), [id[0]]);
+    m.receive("X", &[0xb0, 20, 0]);
+    assert!(on().is_empty(), "the second press sends the other message");
+    live.apply(Command::Tempo { bpm: 100.0 }).unwrap();
+    m.receive("X", &[0xb0, 21, 1]);
+    assert_eq!(live.read(|e| e.bpm), 105.0);
+    m.receive("X", &[0xb0, 21, 126]);
+    assert_eq!(live.read(|e| e.bpm), 95.0);
+    // One value of a control is a button, any other lets go.
+    m.receive("X", &[0xb0, 22, 5]);
+    assert_eq!(on(), [id[1]]);
+    m.receive("X", &[0xb0, 22, 0]);
+    assert!(on().is_empty());
+    live.stop();
+
+    let b = Binding { fine: true, ..Binding::new(None, cc(7), Action::Master) };
+    assert_eq!(b.show(1.0), [vec![0xb0, 7, 127], vec![0xb0, 39, 127]]);
+    assert_eq!(Binding { inverted: true, ..b }.show(1.0), [vec![0xb0, 7, 0], vec![0xb0, 39, 0]]);
+}
+
+#[test]
+fn learns_faders_with_small_steps() {
+    let (live, _) = Live::start(Arc::new(show().0));
+    let m = Midi::new(live.clone());
+    for messages in [[[0xb0u8, 7, 3], [0xb0, 39, 90], [0xb0, 7, 4]], [[0xb0, 39, 90], [0xb0, 7, 4], [0xb0, 39, 9]]] {
+        m.learn(true);
+        messages.iter().for_each(|b| m.receive("Pad", b));
+        std::thread::sleep(Duration::from_millis(400));
+        let l = m.learned().unwrap();
+        assert_eq!((l.control, l.fine, l.fader, l.shift), (cc(7), true, true, false));
+    }
+    live.stop();
+}
+
+#[test]
+fn buttons_for_frames_pages_tempo_and_selection() {
+    let (mut s, id) = show();
+    let frame = s.add_frame(0, "Colours", &id[..2]).unwrap();
+    let frame = s.pages[0].frames[frame].modifiers.id;
+    for c in [id[0], id[2]] {
+        s.cues.get_mut(&c).unwrap().modifiers.values.insert(Modifier::Dimmer, 0.5);
+    }
+    let of = s.cues[&id[0]].modifiers.id;
+    let start = |start| Action::ResetModifier { of: Some(of), modifier: Modifier::Dimmer, start };
+    let jobs = [
+        Action::FrameStep { frame, back: false }, Action::FrameStep { frame, back: true }, Action::FrameOff { frame },
+        Action::PageStep { back: false }, Action::DoubleTempo, Action::HalfTempo, start(false), start(true),
+        Action::ResetModifier { of: None, modifier: Modifier::Dimmer, start: false },
+    ];
+    for (i, j) in jobs.into_iter().enumerate() {
+        bind(&mut s, note(1, i as u8), j);
+    }
+    bind(&mut s, cc(1), Action::Everywhere { modifier: Modifier::Dimmer });
+    let (live, _) = Live::start(Arc::new(s));
+    let m = Midi::new(live.clone());
+    let hit = |n: u8| m.receive("X", &[0x90, n, 100]);
+    let on = || live.read(|e| e.active_cues());
+    for want in [0, 1, 0] {
+        hit(0);
+        assert_eq!(on(), [id[want]]);
+    }
+    hit(1);
+    assert_eq!(on(), [id[1]]);
+    hit(2);
+    assert!(on().is_empty());
+    live.apply(Command::Tempo { bpm: 100.0 }).unwrap();
+    hit(4);
+    assert_eq!(live.read(|e| e.bpm), 200.0);
+    hit(5);
+    assert_eq!(live.read(|e| e.bpm), 100.0);
+
+    let show = live.show();
+    let at = |c: usize| live.read(|e| e.modifier(&show.cues[&id[c]].modifiers, Modifier::Dimmer));
+    m.receive("X", &[0xb0, 1, 0]);
+    assert_eq!((at(0), at(2)), (0.0, 0.5), "only the page on show");
+    hit(7);
+    assert_eq!(at(0), 0.5);
+    hit(6);
+    assert_eq!(at(0), 1.0);
+    hit(3);
+    assert_eq!(live.page(), 1);
+    hit(8);
+    assert_eq!(at(2), 1.0);
+    hit(3);
+    assert_eq!(live.page(), 0);
+    live.stop();
+}
+
+#[test]
+fn clips_bring_their_page_and_end_only_themselves() {
+    let (mut s, id) = show();
+    let clip = |note, velocity| Control::Clip { channel: 16, note, velocity };
+    bind(&mut s, clip(5, 100), Action::Cue { cue: id[0], how: How::Hold });
+    bind(&mut s, clip(5, 99), Action::Cue { cue: id[1], how: How::Hold });
+    bind(&mut s, clip(6, 100), Action::Cue { cue: id[3], how: How::On });
+    let (live, _) = Live::start(Arc::new(s));
+    let m = Midi::new(live.clone());
+    let on = || live.read(|e| e.active_cues());
+    live.apply(Command::Activate { cue: "A".into(), fade: None }).unwrap();
+    m.receive("Live", &[0x9f, 5, 99]);
+    assert_eq!(on(), [id[0], id[1]]);
+    m.receive("Live", &[0x8f, 5, 0]);
+    assert_eq!(on(), [id[0]], "the other cue on this note was switched on by hand");
+    m.receive("Live", &[0x9f, 5, 50]);
+    m.receive("Live", &[0x8f, 5, 0]);
+    assert_eq!(on(), [id[0]]);
+    m.receive("Live", &[0x9f, 6, 100]);
+    m.receive("Live", &[0x8f, 6, 0]);
+    assert_eq!((live.page(), on()), (1, vec![id[3]]));
     live.stop();
 }

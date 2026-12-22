@@ -1,7 +1,8 @@
 //! MIDI in the app: assign a control to something, and the list of all assignments.
 
 use super::*;
-use lichtwerk_core::midi::{Action as Job, Binding, Control, How, LIVE_TRIGGERS};
+use egui::{containers::menu::{MenuButton, MenuConfig}, PopupCloseBehavior};
+use lichtwerk_core::{midi::{Action as Job, Binding, Control, How, Pick, LIVE_TRIGGERS}, modify::MODIFIERS};
 use lichtwerk_live::midi::{binding, describe, OWN_INPUT};
 
 /// How a button or key switches something.
@@ -17,6 +18,51 @@ pub fn how_box(ui: &mut Ui, id: (&str, usize), how: &mut How) {
             ui.selectable_value(how, h, name(h));
         }
     });
+}
+
+/// A slider that changes the value once it is let go, so that this is one step to undo.
+fn slide(ui: &mut Ui, value: &mut f64, slider: impl FnOnce(&mut f64) -> Slider<'_>) {
+    let id = ui.next_auto_id().with("sliding");
+    let mut v = ui.data(|d| d.get_temp(id)).unwrap_or(*value);
+    if ui.add(slider(&mut v)).dragged() {
+        ui.data_mut(|d| d.insert_temp(id, v));
+    } else {
+        ui.data_mut(|d| d.remove::<f64>(id));
+        *value = v;
+    }
+}
+
+/// What is special about a control. Most need none of it.
+fn options(ui: &mut Ui, b: &mut Binding) {
+    let stay = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+    let (r, _) = MenuButton::new("Options").config(stay).ui(ui, |ui| {
+        let level = b.action.is_level();
+        let note = matches!(b.control, Control::Note { .. });
+        if b.action != Job::Shift {
+            ui.checkbox(&mut b.shift, "Only with the Shift button held");
+        }
+        ui.checkbox(&mut b.feedback, if level { "Move the fader on the controller" } else { "Light the button on the controller" });
+        if level {
+            ui.checkbox(&mut b.inverted, "Upside down");
+            if matches!(b.control, Control::Cc { cc: 0..32, .. }) && !b.steps {
+                ui.checkbox(&mut b.fine, "Sends fine steps").on_hover_text("For faders that send two controls, the second one 32 further on (14 bit)");
+            }
+            if b.steps {
+                slide(ui, &mut b.speed, |v| Slider::new(v, 0.1..=25.0).logarithmic(true).max_decimals(1).text("Speed"));
+            }
+            if let Job::Tempo { low, high } = &mut b.action {
+                slide(ui, low, |v| Slider::new(v, 20.0..=400.0).max_decimals(0).text("bpm at the bottom"));
+                slide(ui, high, |v| Slider::new(v, 20.0..=400.0).max_decimals(0).text("bpm at the top"));
+            }
+        } else if note || matches!(b.control, Control::Cc { .. }) {
+            ui.checkbox(&mut b.latch, "Sends on and off in turn").on_hover_text("For buttons that send only one message each time they are pressed");
+        }
+        if let Job::ResetModifier { of: Some(_), start, .. } = &mut b.action {
+            ui.checkbox(start, "Back to its start value");
+        }
+    });
+    let name = format!("Options for {}", describe(&b.control));
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, name.clone()));
 }
 
 impl App {
@@ -40,8 +86,94 @@ impl App {
                 format!("{} of {owner}", modifier.label())
             }
             Job::Tap => "Tap the beat".into(),
+            Job::Shift => "Shift button".into(),
+            Job::PageStep { back } => if *back { "Previous page" } else { "Next page" }.into(),
+            Job::Sync { downbeat } => if *downbeat { "The bar begins now" } else { "The beat is now" }.into(),
+            Job::DoubleTempo => "Double tempo".into(),
+            Job::HalfTempo => "Half tempo".into(),
+            Job::Tempo { low, high } => format!("Tempo from {low:.0} to {high:.0} bpm"),
+            Job::Clear => "Give lights back to the cues".into(),
+            Job::PresetsOff { sequences } => if *sequences { "All sequences off" } else { "All presets off" }.into(),
+            Job::FrameOff { frame } => format!("{} off", self.frame_name(*frame)),
+            Job::FrameStep { frame, back } => format!("{} cue in {}", if *back { "Previous" } else { "Next" }, self.frame_name(*frame)),
+            Job::Everywhere { modifier } => format!("{} of all cues on the page", modifier.label()),
+            Job::ResetModifier { of: None, modifier, .. } => format!("Reset {} of all cues on the page", modifier.label()),
+            Job::ResetModifier { of: Some(of), modifier, .. } => format!("Reset {}", self.job_name(&Job::Modifier { of: *of, modifier: *modifier })),
+            Job::Property { property, .. } => format!("{} of the lights", view::SPREADS.iter().find(|s| s.0 == property).map_or(property.as_str(), |s| s.1)),
+            Job::Select { what } => match what {
+                Pick::All => "Select all lights".into(),
+                Pick::None => "Select no light".into(),
+                Pick::Next => "Select the next light".into(),
+                Pick::Back => "Select the previous light".into(),
+                Pick::These(l) => format!("Select {} light{}", l.len(), if l.len() == 1 { "" } else { "s" }),
+            },
             Job::Master => "Master".into(),
             Job::Crossfade => "Crossfade slider".into(),
+        }
+    }
+
+    fn frame_name(&self, id: Uuid) -> String {
+        self.show.pages.iter().flat_map(|p| &p.frames).find(|f| f.modifiers.id == id).map_or("a frame that is gone".into(), |f| f.name.clone())
+    }
+
+    /// Jobs that have no button of their own in the window.
+    fn more_jobs(&mut self, ui: &mut Ui) {
+        let mut pick = None;
+        let mut item = |ui: &mut Ui, j: Job| {
+            if ui.button(self.job_name(&j)).clicked() {
+                pick = Some(j);
+            }
+        };
+        if !self.show.midi.iter().any(|b| b.action == Job::Shift) {
+            item(ui, Job::Shift);
+        }
+        ui.menu_button("Pages and presets", |ui| {
+            for j in [Job::PageStep { back: false }, Job::PageStep { back: true }, Job::CuesOff, Job::PresetsOff { sequences: false }, Job::PresetsOff { sequences: true }] {
+                item(ui, j);
+            }
+        });
+        let page = self.show.pages.get(self.live.page());
+        let frames: Vec<(String, Uuid)> = page.into_iter().flat_map(|p| &p.frames).map(|f| (f.name.clone(), f.modifiers.id)).collect();
+        if !frames.is_empty() {
+            ui.menu_button("Frames", |ui| for (name, frame) in frames {
+                ui.menu_button(name, |ui| for j in [Job::FrameStep { frame, back: false }, Job::FrameStep { frame, back: true }, Job::FrameOff { frame }] {
+                    item(ui, j);
+                });
+            });
+        }
+        ui.menu_button("Tempo", |ui| {
+            for j in [Job::Tap, Job::Sync { downbeat: false }, Job::Sync { downbeat: true }, Job::DoubleTempo, Job::HalfTempo, Job::Tempo { low: 60.0, high: 180.0 }] {
+                item(ui, j);
+            }
+        });
+        ui.menu_button("Choosing lights", |ui| {
+            for what in [Pick::All, Pick::None, Pick::Next, Pick::Back] {
+                item(ui, Job::Select { what });
+            }
+            if !self.selected.is_empty() {
+                item(ui, Job::Select { what: Pick::These(self.selected.iter().copied().collect()) });
+            }
+            item(ui, Job::Clear);
+            ui.menu_button("Fader for the selected lights", |ui| for (key, ..) in view::SPREADS.iter().filter(|s| s.0 != "color") {
+                item(ui, Job::Property { property: key.to_string(), lights: None });
+            });
+        });
+        ui.menu_button("Sliders of all cues on the page", |ui| for (modifier, ..) in MODIFIERS {
+            item(ui, Job::Everywhere { modifier });
+        });
+        ui.menu_button("Reset sliders", |ui| {
+            for s in view::sliders(&self.show, self.live.page()) {
+                for m in s.of.values.keys() {
+                    item(ui, Job::ResetModifier { of: Some(s.of.id), modifier: *m, start: false });
+                }
+            }
+            for (modifier, ..) in MODIFIERS {
+                item(ui, Job::ResetModifier { of: None, modifier, start: false });
+            }
+        });
+        if let Some(j) = pick {
+            self.midi.learn(true);
+            self.learning = Some(j);
         }
     }
 
@@ -170,8 +302,12 @@ impl App {
                 self.key_list(ui);
             }
             ui.separator();
-            ui.strong("Controls");
-            let (clips, own): (Vec<_>, Vec<_>) = show.midi.iter().enumerate().partition(|(_, b)| b.control.channel() == LIVE_TRIGGERS);
+            ui.horizontal(|ui| {
+                ui.strong("Controls");
+                ui.menu_button("Add", |ui| self.more_jobs(ui));
+            });
+            let ours = show.midi.iter().filter(|b| matches!(b.control, Control::Clip { .. })).count();
+            let (clips, own): (Vec<_>, Vec<_>) = show.midi.iter().enumerate().filter(|(_, b)| !matches!(b.control, Control::Clip { .. })).partition(|(_, b)| b.control.channel() == LIVE_TRIGGERS);
             if own.is_empty() {
                 ui.label(RichText::new("Right-click a cue, preset, page, the master or a button like Blackout to assign a MIDI control or a key.").color(DIM));
             }
@@ -185,16 +321,18 @@ impl App {
                 }
             });
             ui.separator();
+            self.clips(ui, ours);
+            ui.separator();
             self.sendings(ui);
         });
         self.midi_open = open;
     }
 
     fn assignments(&mut self, ui: &mut Ui, id: &str, list: &[(usize, &Binding)]) {
-        Grid::new(id).num_columns(4).spacing([14.0, 5.0]).show(ui, |ui| {
+        Grid::new(id).num_columns(5).spacing([14.0, 5.0]).show(ui, |ui| {
             for (i, b) in list {
                 let mut new = (*b).clone();
-                let what = ui.label(describe(&b.control));
+                let what = ui.label(format!("{}{}", if b.shift { "Shift + " } else { "" }, describe(&b.control)));
                 if let Some(input) = &b.input {
                     what.on_hover_text(input);
                 }
@@ -212,6 +350,7 @@ impl App {
                         ui.label("");
                     }
                 }
+                options(ui, &mut new);
                 let x = ui.small_button("Remove");
                 x.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Remove {}", describe(&b.control))));
                 if x.clicked() {

@@ -3,6 +3,7 @@
 //! No I/O and no clock in here. Callers pass the time in, which keeps the
 //! engine deterministic and testable.
 
+pub mod clips;
 pub mod edit;
 pub mod effect;
 pub mod engine;

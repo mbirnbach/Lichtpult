@@ -16,6 +16,8 @@ pub enum Control {
     Cc { channel: u8, cc: u8, #[serde(default, skip_serializing_if = "Option::is_none")] value: Option<u8> },
     Program { channel: u8, program: u8 },
     Pitch { channel: u8 },
+    /// A note that also tells by its velocity which clip it comes from.
+    Clip { channel: u8, note: u8, velocity: u8 },
 }
 
 /// A message and what it says about its control.
@@ -53,13 +55,15 @@ impl Event {
 impl Control {
     pub fn channel(&self) -> u8 {
         match *self {
-            Control::Note { channel, .. } | Control::Cc { channel, .. } | Control::Program { channel, .. } | Control::Pitch { channel } => channel,
+            Control::Note { channel, .. } | Control::Cc { channel, .. } | Control::Program { channel, .. } | Control::Pitch { channel } | Control::Clip { channel, .. } => channel,
         }
     }
 
     pub fn hears(&self, e: &Event) -> bool {
         match (*self, e.control) {
             (Control::Cc { channel: a, cc: b, value: Some(v) }, Control::Cc { channel: c, cc: d, .. }) => (a, b, v as u16) == (c, d, e.raw),
+            // The end of a note does not say which one it was.
+            (Control::Clip { channel: a, note: b, velocity }, Control::Note { channel: c, note: d }) => (a, b) == (c, d) && (e.raw == 0 || e.raw == velocity as u16),
             (a, b) => a == b,
         }
     }
@@ -68,7 +72,7 @@ impl Control {
     /// changes, have no "up".
     pub fn pressed(&self, e: &Event) -> Option<bool> {
         match self {
-            Control::Note { .. } => Some(e.raw > 0),
+            Control::Note { .. } | Control::Clip { .. } => Some(e.raw > 0),
             Control::Cc { value: Some(_), .. } | Control::Program { .. } => Some(true),
             Control::Cc { .. } => Some(e.raw >= 64),
             Control::Pitch { .. } => None,
@@ -117,13 +121,49 @@ pub enum Action {
     /// Try things out without sending them.
     Blind,
     Tap,
+    /// While it is held, controls do their second job.
+    Shift,
+    PageStep { back: bool },
+    /// The beat, or the bar, begins now.
+    Sync { downbeat: bool },
+    /// Twice the tempo, or half of it.
+    DoubleTempo,
+    HalfTempo,
+    /// Gives all lights back to the cues.
+    Clear,
+    /// All presets that play on their own, or only the sequences among them.
+    PresetsOff { sequences: bool },
+    /// `frame` is the id of its [`Modifiers`](crate::Modifiers).
+    FrameOff { frame: Uuid },
+    FrameStep { frame: Uuid, back: bool },
+    /// To where it does nothing, or with `start` to its start value. Without
+    /// `of` for everything on the page on show.
+    ResetModifier { of: Option<Uuid>, modifier: Modifier, #[serde(default)] start: bool },
+    Select { what: Pick },
     /// Fader or knob from here on.
     CueLevel { cue: Uuid },
     /// `of` is the id of the [`Modifiers`].
     Modifier { of: Uuid, modifier: Modifier },
+    /// For everything on the page on show that has this slider.
+    Everywhere { modifier: Modifier },
+    /// `property` as assistants call it, such as "zoom". Without `lights` for those selected.
+    Property { property: String, #[serde(default)] lights: Option<Vec<Uuid>> },
+    /// Beats per minute at both ends.
+    Tempo { low: f64, high: f64 },
     Master,
     /// The slider that fades to the next cue of the list.
     Crossfade,
+}
+
+/// Lights a button selects.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pick {
+    All,
+    None,
+    Next,
+    Back,
+    These(Vec<Uuid>),
 }
 
 /// A key on the computer's keyboard.
@@ -136,7 +176,12 @@ pub struct Shortcut {
 
 impl Action {
     pub fn is_level(&self) -> bool {
-        matches!(self, Action::CueLevel { .. } | Action::Modifier { .. } | Action::Master | Action::Crossfade)
+        matches!(self, Action::CueLevel { .. } | Action::Modifier { .. } | Action::Everywhere { .. } | Action::Property { .. } | Action::Tempo { .. } | Action::Master | Action::Crossfade)
+    }
+
+    /// Does letting go of the button matter?
+    pub fn is_held(&self) -> bool {
+        matches!(self, Action::Cue { how: How::Hold, .. } | Action::Preset { how: How::Hold, .. } | Action::Shift)
     }
 
     pub fn cue(&self) -> Option<Uuid> {
@@ -158,7 +203,83 @@ pub struct Binding {
     /// Light the button or move the fader to match.
     #[serde(default)]
     pub feedback: bool,
+    /// Only while the Shift button of the controller is held.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub shift: bool,
+    /// The other end is zero.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub inverted: bool,
+    /// A fader with two controls, the second one, 32 further on, for small steps.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fine: bool,
+    /// A button that remembers its state and sends one message per press.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub latch: bool,
+    /// How much an endless knob does per step, in hundredths.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub speed: f64,
     pub action: Action,
+}
+
+fn is_false(v: &bool) -> bool {
+    !v
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+fn is_one(v: &f64) -> bool {
+    *v == 1.0
+}
+
+impl Binding {
+    pub fn new(input: Option<String>, control: Control, action: Action) -> Binding {
+        Binding { input, control, steps: false, feedback: true, shift: false, inverted: false, fine: false, latch: false, speed: 1.0, action }
+    }
+
+    pub fn from(&self, input: &str) -> bool {
+        self.input.as_ref().is_none_or(|i| i == input)
+    }
+
+    /// Does the message come from this control? Also when it lets go, and for
+    /// the small steps of a fine fader.
+    pub fn near(&self, e: &Event) -> bool {
+        match (self.control, e.control) {
+            (Control::Cc { channel, cc, value: None }, Control::Cc { channel: c, cc: small, .. }) if self.fine && (channel, cc + 32) == (c, small) => true,
+            (Control::Cc { channel, cc, value: Some(_) }, Control::Cc { channel: c, cc: n, .. }) => (channel, cc) == (c, n),
+            (c, _) => c.hears(e),
+        }
+    }
+
+    /// Down or up, for a button.
+    pub fn pressed(&self, e: &Event) -> Option<bool> {
+        match self.control {
+            Control::Cc { value: Some(v), .. } => match e.raw == v as u16 {
+                true => Some(true),
+                false => (self.action.is_held() || self.latch).then_some(false),
+            },
+            c => c.pressed(e),
+        }
+    }
+
+    /// Where the thing should go when the control stands at `level`, and back.
+    pub fn turned(&self, level: f64) -> f64 {
+        if self.inverted { 1.0 - level } else { level }
+    }
+
+    /// What lights the button or moves the fader. Two messages for a fine one.
+    pub fn show(&self, level: f64) -> Vec<Vec<u8>> {
+        let level = self.turned(level.clamp(0.0, 1.0));
+        match self.control {
+            Control::Cc { channel, cc: cc @ 0..32, value: None } if self.fine => {
+                let v = (level * 16383.0).round() as u16;
+                let first = 0xb0 | (channel - 1) & 0x0f;
+                vec![vec![first, cc, (v >> 7) as u8], vec![first, cc + 32, (v & 0x7f) as u8]]
+            }
+            c => c.feedback(level).into_iter().collect(),
+        }
+    }
 }
 
 /// What to send. Channels count from 1.
@@ -241,7 +362,7 @@ impl Show {
     /// are for cues on different pages and so never meet.
     pub fn bind(&mut self, new: Binding) {
         let keep: Vec<bool> = self.midi.iter().map(|b| {
-            b.control != new.control || b.input != new.input || self.never_meet(&b.action, &new.action)
+            b.control != new.control || b.shift != new.shift || b.input != new.input || self.never_meet(&b.action, &new.action)
         }).collect();
         let mut keep = keep.into_iter();
         self.midi.retain(|_| keep.next().unwrap_or(true));
@@ -264,11 +385,13 @@ impl Show {
     /// Bindings whose target is gone go too.
     pub(crate) fn check_bindings(&mut self) {
         let sliders: Vec<(Uuid, Modifier)> = self.all_modifiers().flat_map(|m| m.values.keys().map(|k| (m.id, *k))).collect();
+        let frames: Vec<Uuid> = self.pages.iter().flat_map(|p| &p.frames).map(|f| f.modifiers.id).collect();
         let Show { midi, midi_out, keys, cues, presets, pages, .. } = self;
         let there = |a: &Action| match a {
             Action::Cue { cue, .. } | Action::CueLevel { cue } => cues.contains_key(cue),
             Action::Preset { preset, .. } => presets.contains_key(preset),
-            Action::Modifier { of, modifier } => sliders.contains(&(*of, *modifier)),
+            Action::FrameOff { frame } | Action::FrameStep { frame, .. } => frames.contains(frame),
+            Action::Modifier { of, modifier } | Action::ResetModifier { of: Some(of), modifier, .. } => sliders.contains(&(*of, *modifier)),
             Action::Page { page } => pages.iter().any(|p| p.name == *page),
             _ => true,
         };
@@ -312,7 +435,7 @@ mod tests {
         s.add_page("B");
         let [a, b] = [0, 1].map(|p| s.add_button(p, "x", vec![], None).unwrap());
         let control = Control::Note { channel: 1, note: 1 };
-        let make = |action| Binding { input: None, control, steps: false, feedback: true, action };
+        let make = |action| Binding::new(None, control, action);
         s.bind(make(Action::Cue { cue: a, how: How::Toggle }));
         s.bind(make(Action::Cue { cue: b, how: How::Toggle }));
         assert_eq!(s.midi.len(), 2);

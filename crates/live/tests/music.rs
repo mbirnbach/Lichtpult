@@ -51,7 +51,8 @@ fn virtualdj_over_a_real_connection() {
     let at = live.read(|e| e.beat(live.now())).rem_euclid(4.0);
     assert!((1.9..2.6).contains(&at), "beat 42 is the third of its bar, not {at}");
     assert_eq!(os2l.status().bpm, Some(126.5));
-    assert_eq!(os2l.status().clients, 1);
+    // Counted at the end of the turn that read the messages.
+    wait("one client", || os2l.status().clients == 1);
     dj.write_all(br#"tn","name":"Blue","state":"off"}"#).unwrap();
     wait("Blue off", || !on(&live, id[1]));
     // What happens elsewhere lights the pads.

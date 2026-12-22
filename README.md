@@ -116,7 +116,13 @@ you add an output under Connections.
 Right-click a cue, preset, page, the master or a button like Blackout, choose "Assign MIDI
 control" and press a button or move a fader on your controller. Lit buttons and motor
 faders follow the show. File > MIDI lists all assignments, and can take the tempo from
-MIDI clock.
+MIDI clock. "Add" there has jobs without a button in the window: next page, next cue in a frame,
+half or double tempo, choosing lights, a fader for the zoom of the chosen lights and more.
+
+**A Shift button:** choose Add > "Shift button" and press the one on your controller. Hold it while
+you assign a control, and that control gets a second job. "Options" next to each assignment is for
+faders that are upside down or send fine steps (14 bit), endless knobs, and buttons that send
+on and off in turn.
 
 **Ableton Link:** tick "Follow Ableton Link" under Connections, and effects and sequences on the
 beat follow Ableton Live and other programs with Link in the same network. In Live, click Link at
@@ -134,8 +140,11 @@ controls, program changes and system messages go to a MIDI device, or to other p
 port "Lichtwerk Output".
 
 **Ableton Live:** Lichtwerk appears as the MIDI port "Lichtwerk Input" (macOS and Linux;
-on Windows you need a virtual MIDI cable). Live Triggers in a Lightkey project are
-imported, so an existing set should work once its MIDI track goes to that port, channel 16.
+on Windows you need a virtual MIDI cable). Click "Make clips" in File > MIDI, and Live's User
+Library gets a clip for every cue, page and cuelist action. Drag them into your set and send their
+track to that port, channel 16. A button's cue stays on as long as its clip plays. After adding
+cues, click "Update clips"; clips already in your set stay right. Live Triggers in a Lightkey
+project are imported, so an existing set should work the same way.
 
 ## Programs and lamps
 
@@ -190,10 +199,10 @@ target/debug/lichtwerk serve show.lightkeyproj --artnet 10.0.0.5     # no window
 | Stage plan: trusses, risers, instruments, people, labels, pictures, imported from Lightkey and MVR files too | JPEG 2000 pictures and the original colours of Lightkey drawings |
 | Patching: light types from GDTF files and the Open Fixture Library, generic ones and your own with wheels, gobos and several heads, addresses, places on the stage, changing the type of lights in a finished show | Updating a show from a newer MVR file, writing MVR files, effect channels of imported types |
 | Cuelists by hand, by hold time or with a crossfade slider, pause, repeat, groups of cues | |
-| Keys of the computer for cues, presets, pages and more | Keyboard shortcuts from Lightkey projects |
+| Keys of the computer for cues, presets, pages and more, also from Lightkey projects | |
 | Going on where a show was left after a restart, cues for the start and the end of a show | |
 | Locking with a password, full screen, playing from the keyboard | Live view and preview in windows of their own |
-| MIDI controllers with feedback, sending MIDI, MIDI clock, Ableton Link, VirtualDJ (OS2L), Lightkey's Live Triggers | Making new Live Triggers, MIDI time code |
+| MIDI controllers with feedback and a Shift button, sending MIDI, MIDI clock, Ableton Link, VirtualDJ (OS2L), clips for Ableton Live, Lightkey's Live Triggers | MIDI time code, several sets of assignments |
 | OSC for cues, sliders, presets, single lights, output and beat, over UDP and TCP; AI over MCP | |
 
 The full list of what Lightkey does and Lichtwerk does not is in
