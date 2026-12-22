@@ -35,6 +35,7 @@ mod own;
 mod extra;
 mod several;
 mod take;
+mod windows;
 
 pub use patch::STEP;
 pub use several::Ask;
@@ -83,9 +84,10 @@ pub struct App {
     leds: Option<leds::Picked>,
     drag: Option<Pos2>,
     /// Cue held down by a flash button.
-    flashing: Option<Uuid>,
-    /// Keys held down and what they switched on.
-    keys_down: Vec<(Key, Job)>,
+    flashing: Option<(Uuid, ViewportId)>,
+    /// Keys held down, in which window, and what they switched on.
+    keys_down: Vec<(Key, ViewportId, Job)>,
+    windows: windows::Windows,
     last: last::Last,
     /// Values of a light, and how many LEDs it has.
     copied: Option<(FixtureLook, u16, lichtwerk_core::reuse::Copied)>,
@@ -173,7 +175,7 @@ impl App {
             icon: ctx.load_texture("icon", pixels, smooth),
             file: None, saved: show.clone(), editor: Default::default(), patch: Default::default(), more: Default::default(), studio: Default::default(), step_from_hand: false, aimed: None, asking: None, quitting: false, naming: None, seek: Seek::default(), typed: (String::new(), None), menu: if remote { menu::Bar::install() } else { None },
             live, engine: Some(engine), show: show.clone(), colors: BTreeMap::new(), warnings: vec![], tab: Tab::Live,
-            selected: BTreeSet::new(), leds: None, drag: None, flashing: None, keys_down: vec![], last: Default::default(), copied: None, spread: None, lock: Default::default(), spot: None, spot_moved: false, spot_slider: None, typed_value: None, take: None, closed: BTreeSet::new(), midi, os2l, sending: None, midi_open: false, clips_at: None, learning: None, picked: Hsva::new(0.0, 0.0, 1.0, 1.0),
+            selected: BTreeSet::new(), leds: None, drag: None, flashing: None, keys_down: vec![], windows: Default::default(), last: Default::default(), copied: None, spread: None, lock: Default::default(), spot: None, spot_moved: false, spot_slider: None, typed_value: None, take: None, closed: BTreeSet::new(), midi, os2l, sending: None, midi_open: false, clips_at: None, learning: None, picked: Hsva::new(0.0, 0.0, 1.0, 1.0),
             palette_open: true, settings_open: false, notes_open: false, message: None, protocol: Protocol::ArtNet,
             address: String::new(), ports: vec![], port: String::new(), ai_allowed, remote: services,
         };
@@ -198,6 +200,7 @@ impl App {
         self.take(show);
         self.warnings = warnings;
         self.selected.clear();
+        self.forget_windows();
         self.flashing = None;
         self.keys_down.clear();
     }
@@ -261,7 +264,7 @@ impl App {
             Next::Open(f) => self.open(&f),
             Next::Quit => {
                 self.quitting = true;
-                ctx.send_viewport_cmd(ViewportCommand::Close);
+                ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
             }
         }
     }
@@ -305,9 +308,13 @@ impl App {
             Action::Lock => self.toggle_lock(),
             Action::RemoveLock => self.remove_lock(),
             Action::FullScreen => {
-                let on = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
-                ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!on));
+                let front = self.front(ctx);
+                let on = ctx.input_for(front, |i| i.viewport().fullscreen.unwrap_or(false));
+                ctx.send_viewport_cmd_to(front, ViewportCommand::Fullscreen(!on));
             }
+            Action::LiveWindow => self.new_live_window(),
+            Action::PreviewWindow => self.toggle_preview_window(),
+            Action::CloseWindow => self.close_front(ctx),
             Action::MoreLights => self.more_lights(),
             Action::LampsOn | Action::LampsOff => self.switch_lamps(a == Action::LampsOn),
             Action::TakePresets => self.choose_source(),
@@ -619,19 +626,27 @@ impl App {
 
     fn live_page(&mut self, ui: &mut Ui) {
         let show = self.show.clone();
-        let Some(page) = show.pages.get(self.live.page()) else {
+        if self.live.page() >= show.pages.len() {
             ui.label("This show has no page for buttons yet.");
             if ui.button("Add a page").clicked() {
                 let ctx = ui.ctx().clone();
                 self.act(&ctx, Action::NewPage);
             }
             return;
-        };
+        }
         if self.editor.on {
             self.edit_page(ui);
             return;
         }
-        self.sliders(ui, &show);
+        self.play_page(ui, self.live.page(), true);
+    }
+
+    /// The buttons and the cuelist of a page. What keys and dragged presets
+    /// do belongs to the main window.
+    fn play_page(&mut self, ui: &mut Ui, at: usize, main: bool) {
+        let show = self.show.clone();
+        let Some(page) = show.pages.get(at) else { return };
+        self.sliders(ui, &show, at);
         let active: BTreeSet<Uuid> = self.live.read(|e| e.active_cues()).into_iter().collect();
         ScrollArea::both().id_salt("page").auto_shrink(false).show(ui, |ui| {
             let origin = ui.min_rect().min;
@@ -640,6 +655,9 @@ impl App {
             let whole = Rect::from_min_size(origin, ui.available_size());
             ui.interact(whole, ui.scope_id().with("ground"), Sense::click()).context_menu(|ui| {
                 if ui.button("Edit page").clicked() {
+                    if at != self.live.page() {
+                        self.run(Command::Page { page: page.name.clone(), fade: None });
+                    }
                     self.set_editing(true);
                 }
             });
@@ -667,37 +685,39 @@ impl App {
                 } else {
                     self.cue_key(ui, r, cue, active.contains(&b.cue));
                 }
-                if self.spot == Some(page::Spot::Cue(b.cue)) {
+                if main && self.spot == Some(page::Spot::Cue(b.cue)) {
                     self.mark_spot(ui, r);
                 }
             }
             if !page.cuelist.is_empty() {
                 let left = area.right() + if area.width() > 0.0 { 14.0 } else { 0.0 };
                 let mut list = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(pos2(left, origin.y + 3.0), vec2(420.0, 9999.0))));
-                self.cuelist(&mut list, page, &active);
+                self.cuelist(&mut list, at, page, &active);
                 let whole = list.min_rect();
                 area = area.union(whole.expand(4.0));
-                if self.spot == Some(page::Spot::List) {
+                if main && self.spot == Some(page::Spot::List) {
                     self.mark_spot(ui, whole);
                 }
             }
-            self.drop_preset(ui, origin, whole.union(area), &places, None);
+            if main {
+                self.drop_preset(ui, origin, whole.union(area), &places, None);
+            }
             ui.allocate_rect(area, Sense::hover());
         });
     }
 
-    /// Sliders for the modifiers of the page, below its buttons.
-    /// The sliders of the page on show: whose, their values, and which.
-    fn page_sliders<'a>(&self, show: &'a Show) -> Vec<(String, &'a lichtwerk_core::Modifiers, Modifier)> {
-        view::sliders(show, self.live.page()).into_iter().flat_map(|s| {
+    /// The sliders of a page: whose, their values, and which.
+    fn page_sliders<'a>(&self, show: &'a Show, page: usize) -> Vec<(String, &'a lichtwerk_core::Modifiers, Modifier)> {
+        view::sliders(show, page).into_iter().flat_map(|s| {
             // Other programs can move some that have no slider of their own.
             self.live.read(|e| MODIFIERS.iter().map(|m| m.0).filter(|m| s.of.values.contains_key(m) || e.modifier(s.of, *m) != m.neutral())
                 .map(|m| (s.name.to_string(), s.of, m)).collect::<Vec<_>>())
         }).collect()
     }
 
-    fn sliders(&mut self, ui: &mut Ui, show: &Show) {
-        let all = self.page_sliders(show);
+    /// Sliders for the modifiers of the page, below its buttons.
+    fn sliders(&mut self, ui: &mut Ui, show: &Show, page: usize) {
+        let all = self.page_sliders(show, page);
         if all.is_empty() {
             return;
         }
@@ -776,7 +796,7 @@ impl App {
                 self.run(Command::Toggle { cue: id, fade: None });
             }
         } else if k.is_pointer_button_down_on() && self.flashing.is_none() {
-            self.flashing = Some(cue.id);
+            self.flashing = Some((cue.id, ui.ctx().viewport_id()));
             self.run(Command::Activate { cue: id, fade: None });
         }
     }
@@ -796,8 +816,10 @@ impl App {
         command
     }
 
-    fn cuelist(&mut self, ui: &mut Ui, page: &Page, active: &BTreeSet<Uuid>) {
-        let state = self.live.cuelist();
+    fn cuelist(&mut self, ui: &mut Ui, at: usize, page: &Page, active: &BTreeSet<Uuid>) {
+        let state = self.live.cuelist_of(at);
+        let main = at == self.live.page();
+        let of = || Some(page.name.clone()).filter(|_| !main);
         ui.horizontal(|ui| {
             let mut k = |ui: &mut Ui, name: &str, c: Command, job: Job| {
                 let r = ui.add(egui::Button::new(name).min_size(vec2(78.0, 32.0)));
@@ -810,14 +832,17 @@ impl App {
             k(ui, "Back", go(true), Job::CuelistBack);
             k(ui, "Go", go(false), Job::CuelistNext);
             let paused = state.is_some_and(|s| s.paused);
-            k(ui, if paused { "Resume" } else { "Pause" }, Command::PauseCuelist { on: None }, Job::CuelistPause);
-            k(ui, if state.is_some() { "Stop" } else { "Start" }, Command::RunCuelist { on: None }, Job::CuelistStartStop);
+            k(ui, if paused { "Resume" } else { "Pause" }, Command::PauseCuelist { page: of(), on: None }, Job::CuelistPause);
+            k(ui, if state.is_some() { "Stop" } else { "Start" }, Command::RunCuelist { page: of(), on: None }, Job::CuelistStartStop);
         });
-        let (r, _) = ui.allocate_exact_size(vec2(410.0, 26.0), Sense::hover());
-        let (moved, k) = crossfader(ui, r, self.live.crossfader(), state.is_some());
-        k.context_menu(|ui| self.midi_menu(ui, Job::Crossfade));
-        if let Some(level) = moved {
-            self.run(Command::Crossfade { level, back: ui.input(|i| i.modifiers.shift), pick_up: false });
+        // Only the page of the main window can be faded by hand.
+        if main {
+            let (r, _) = ui.allocate_exact_size(vec2(410.0, 26.0), Sense::hover());
+            let (moved, k) = crossfader(ui, r, self.live.crossfader(), state.is_some());
+            k.context_menu(|ui| self.midi_menu(ui, Job::Crossfade));
+            if let Some(level) = moved {
+                self.run(Command::Crossfade { level, back: ui.input(|i| i.modifiers.shift), pick_up: false });
+            }
         }
         let show = self.show.clone();
         let closed = self.closed.clone();
@@ -1424,7 +1449,7 @@ impl App {
         self.notes_open = open;
     }
 
-    fn keys(&mut self, ctx: &Context) {
+    fn menu_keys(&mut self, ctx: &Context) {
         let typing = ctx.egui_wants_keyboard_input();
         let mut items: Vec<_> = menu::MENU.iter().flat_map(|m| m.1).filter_map(|(a, _, k)| Some((*a, (*k)?))).collect();
         // Cmd+S would also catch Cmd+Shift+S.
@@ -1435,9 +1460,19 @@ impl App {
                 self.act(ctx, a);
             }
         }
-        if ctx.text_edit_focused() || self.more.open || self.describing() || self.learning.is_some() || self.asking.is_some() || self.naming.is_some() || self.asks_password() || self.take.is_some() {
+    }
+
+    /// Something waits for an answer or for text, so keys are not for the lights.
+    fn asks_something(&self, ctx: &Context) -> bool {
+        ctx.text_edit_focused() || self.more.open || self.describing() || self.learning.is_some() || self.asking.is_some() || self.naming.is_some() || self.asks_password() || self.take.is_some()
+    }
+
+    fn keys(&mut self, ctx: &Context) {
+        self.menu_keys(ctx);
+        if self.asks_something(ctx) {
             return;
         }
+        let typing = ctx.egui_wants_keyboard_input();
         // Keys of the show come before our own.
         let used = self.shortcuts(ctx);
         if typing {
@@ -1555,7 +1590,7 @@ impl App {
         self.keys(&ctx);
         self.keep_last(false);
         // Flash cues end wherever the pointer is let go.
-        if let Some(id) = self.flashing.filter(|_| !ctx.input(|i| i.pointer.any_down())) {
+        if let Some((id, _)) = self.flashing.filter(|f| !ctx.input_for(f.1, |i| i.pointer.any_down())) {
             self.flashing = None;
             self.run(Command::Deactivate { cue: id.to_string(), fade: None });
         }
@@ -1647,51 +1682,10 @@ impl App {
                 std::mem::swap(&mut self.selected, &mut selected);
                 return;
             }
-            let area = ui.max_rect();
-            let things = self.scenery();
-            let mut picked = self.patch.picked;
-            let done = stage::show(ui, &lamps, &things, &self.show.groups, &mut selected, &mut picked, &mut self.drag, self.tab == Tab::Patch);
-            if picked != self.patch.picked || selected != before {
-                self.flush();
-                self.patch.picked = picked;
-            }
-            asked = done.ask;
-            if !done.moved.is_empty() {
-                self.move_lights(&done.moved);
-            }
-            if let Some(o) = done.changed {
-                self.change_object(o);
-            }
-            if let Some((kind, at)) = done.add {
-                self.add_object(kind, Some(at));
-                selected.clear();
-            }
-            if done.copy {
-                self.copy_object();
-            }
-            if done.remove {
-                self.remove_object();
-            }
-            if lamps.is_empty() && things.is_empty() {
-                self.start_view(ui, area);
-            }
+            asked = self.stage_view(ui, &lamps, &mut selected, &before);
         });
-        if self.live_only() {
-            selected.clear();
-            asked = None;
-        }
-        self.only_used(&mut selected);
-        // Picking lights means the user wants to change them.
-        if selected != before && !selected.is_empty() && !matches!(self.tab, Tab::Patch | Tab::Preset) {
-            self.tab = Tab::Design;
-        }
-        self.selected = selected;
-        if self.selected != before {
-            self.live.select(self.selected.iter().copied().collect());
-        }
-        if let Some(a) = asked {
-            self.ask(a);
-        }
+        self.picked_on_stage(selected, &before, asked);
+        self.draw_windows(&ctx, &lamps);
         self.connections(&ctx);
         self.midi_window(&ctx);
         self.learn_window(&ctx);
@@ -1707,6 +1701,58 @@ impl App {
             paint.galley(r.min + vec2(8.0, 5.0), g, TEXT);
         }
         ctx.request_repaint_after(Duration::from_millis(25));
+    }
+
+    /// The plan with its lights. `before` is what was selected.
+    fn stage_view(&mut self, ui: &mut Ui, lamps: &[stage::Lamp], selected: &mut BTreeSet<Uuid>, before: &BTreeSet<Uuid>) -> Option<Ask> {
+        let area = ui.max_rect();
+        let things = self.scenery();
+        let mut picked = self.patch.picked;
+        let done = stage::show(ui, lamps, &things, &self.show.groups, selected, &mut picked, &mut self.drag, self.tab == Tab::Patch);
+        if picked != self.patch.picked || selected != before {
+            self.flush();
+            self.patch.picked = picked;
+        }
+        if !done.moved.is_empty() {
+            self.move_lights(&done.moved);
+        }
+        if let Some(o) = done.changed {
+            self.change_object(o);
+        }
+        if let Some((kind, at)) = done.add {
+            self.add_object(kind, Some(at));
+            selected.clear();
+        }
+        if done.copy {
+            self.copy_object();
+        }
+        if done.remove {
+            self.remove_object();
+        }
+        if lamps.is_empty() && things.is_empty() {
+            self.start_view(ui, area);
+        }
+        done.ask
+    }
+
+    /// Goes on with what was selected on the plan.
+    fn picked_on_stage(&mut self, mut selected: BTreeSet<Uuid>, before: &BTreeSet<Uuid>, asked: Option<Ask>) {
+        let live_only = self.live_only();
+        if live_only {
+            selected.clear();
+        }
+        self.only_used(&mut selected);
+        // Picking lights means the user wants to change them.
+        if selected != *before && !selected.is_empty() && !matches!(self.tab, Tab::Patch | Tab::Preset) {
+            self.tab = Tab::Design;
+        }
+        self.selected = selected;
+        if self.selected != *before {
+            self.live.select(self.selected.iter().copied().collect());
+        }
+        if let Some(a) = asked.filter(|_| !live_only) {
+            self.ask(a);
+        }
     }
 
     /// Lights out of use can only be picked where that can be changed.
@@ -1811,7 +1857,13 @@ fn for_text(a: Action) -> bool {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        if let Some(w) = frame.winit_window() {
+            self.know_screens(w.available_monitors().map(|m| {
+                let (at, size, scale) = (m.position(), m.size(), m.scale_factor() as f32);
+                Rect::from_min_size(pos2(at.x as f32, at.y as f32) / scale, vec2(size.width as f32, size.height as f32) / scale)
+            }).collect());
+        }
         self.draw(ui);
     }
 }

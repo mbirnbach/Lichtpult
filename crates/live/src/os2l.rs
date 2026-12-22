@@ -77,13 +77,13 @@ fn messages(buffer: &mut Vec<u8>) -> Result<Vec<Json>, ()> {
 }
 
 /// The cues a button means. Several of one name all count.
-fn cues(show: &Show, name: &str, page: &str, here: usize) -> Vec<Uuid> {
+fn cues(show: &Show, name: &str, page: &str, here: &[usize]) -> Vec<Uuid> {
     let same = |a: &str, b: &str| a.trim().to_lowercase() == b.trim().to_lowercase();
     let mut out = vec![];
     for (i, p) in show.pages.iter().enumerate() {
         let meant = match page.trim() {
             "" | "*" => true,
-            "-" => i == here,
+            "-" => here.contains(&i),
             n => same(&p.name, n),
         };
         for c in p.cues.iter().chain(&p.cuelist).filter(|_| meant) {
@@ -186,13 +186,13 @@ impl Os2l {
     /// Tells which cues are on, so that pads light up. Changes only.
     fn tell(&self, c: &mut Client) -> bool {
         let (show, active) = self.live.read(|e| (e.show_arc(), e.active_cues()));
-        let here = self.live.page();
+        let here = self.live.pages();
         let mut now: BTreeMap<(String, Option<String>), bool> = BTreeMap::new();
         for cue in show.cues.values() {
             *now.entry((cue.name.clone(), None)).or_default() |= active.contains(&cue.id);
         }
         for (name, page) in &c.asked {
-            let on = cues(&show, name, page, here).iter().any(|c| active.contains(c));
+            let on = cues(&show, name, page, &here).iter().any(|c| active.contains(c));
             now.insert((name.clone(), Some(page.clone())), on);
         }
         let mut out = String::new();
@@ -230,7 +230,7 @@ impl Os2l {
 
     fn button(&self, name: &str, page: &str, state: Option<&str>) -> Result<String, String> {
         let show = self.live.show();
-        let all = cues(&show, name, page, self.live.page());
+        let all = cues(&show, name, page, &self.live.pages());
         if all.is_empty() {
             return Err(match page {
                 "" | "*" | "-" => format!("there is no cue \"{name}\""),

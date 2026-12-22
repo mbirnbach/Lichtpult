@@ -15,6 +15,9 @@ struct Book {
     always: bool,
     #[serde(default)]
     shows: Vec<(PathBuf, Snapshot)>,
+    /// The windows each of them had.
+    #[serde(default)]
+    windows: Vec<(PathBuf, Vec<windows::Kept>)>,
 }
 
 fn read(file: &Path) -> Book {
@@ -43,6 +46,7 @@ pub struct Last {
     /// The show that is open.
     show: Option<PathBuf>,
     written: Option<Snapshot>,
+    windows: Option<Vec<windows::Kept>>,
     looked: Option<Instant>,
     offer: Option<Offer>,
     /// Open last time, for the start screen.
@@ -59,14 +63,17 @@ impl App {
     /// The show now belongs to this file, or to none.
     pub fn belongs_to(&mut self, file: Option<&Path>) {
         self.last.show = file.map(|f| f.canonicalize().unwrap_or(f.to_path_buf()));
-        (self.last.written, self.last.looked, self.last.offer) = (None, None, None);
+        (self.last.written, self.last.looked, self.last.offer, self.last.windows) = (None, None, None, None);
     }
 
     /// A show was opened: what about the state it was left in?
     pub fn opened(&mut self, file: &Path) {
         self.belongs_to(Some(file));
         let Some(book) = &self.last.book else { return self.live.startup() };
-        let Book { always, shows } = read(book);
+        let Book { always, shows, windows } = read(book);
+        if let Some((_, w)) = windows.into_iter().find(|s| Some(&s.0) == self.last.show.as_ref()) {
+            self.bring_windows(&w);
+        }
         let state = shows.into_iter().find(|s| Some(&s.0) == self.last.show.as_ref()).map(|s| s.1).filter(|s| !s.is_empty());
         match state {
             Some(s) if always => self.live.restore(&s),
@@ -84,6 +91,7 @@ impl App {
             return;
         }
         self.last.looked = Some(Instant::now());
+        self.keep_windows();
         let state = self.live.snapshot();
         if let Some(o) = &mut self.last.offer {
             if o.moved_on.is_none() && state != o.before {
@@ -105,6 +113,23 @@ impl App {
         b.shows.truncate(SHOWS);
         write(book, &b);
         self.last.written = Some(state);
+    }
+
+    fn keep_windows(&mut self) {
+        let now = self.kept_windows();
+        let (Some(book), Some(show)) = (&self.last.book, &self.last.show) else { return };
+        // No windows at the start is nothing to write down.
+        if self.last.windows.as_ref() == Some(&now) || self.last.windows.is_none() && now.is_empty() && !read(book).windows.iter().any(|w| w.0 == *show) {
+            return;
+        }
+        let mut b = read(book);
+        b.windows.retain(|w| w.0 != *show);
+        if !now.is_empty() {
+            b.windows.insert(0, (show.clone(), now.clone()));
+        }
+        b.windows.truncate(SHOWS);
+        write(book, &b);
+        self.last.windows = Some(now);
     }
 
     fn set_always(&mut self, on: bool) {

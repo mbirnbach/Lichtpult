@@ -887,9 +887,10 @@ pub fn sliders(show: &Show, page: usize) -> Vec<Sliders<'_>> {
     frames.chain(list).chain(cues).collect()
 }
 
-/// Where the modifiers of a page stand: those with a slider and those moved.
-pub fn modifiers(e: &Engine, page: usize) -> Json {
-    sliders(e.show(), page).iter().flat_map(|s| MODIFIERS.iter().filter_map(|(m, key, _)| {
+/// Where the modifiers of these pages stand: those with a slider and those moved.
+pub fn modifiers(e: &Engine, pages: &[usize]) -> Json {
+    let once: std::collections::BTreeSet<usize> = pages.iter().copied().collect();
+    once.into_iter().flat_map(|p| sliders(e.show(), p)).collect::<Vec<_>>().iter().flat_map(|s| MODIFIERS.iter().filter_map(|(m, key, _)| {
         let v = e.modifier(s.of, *m);
         (s.of.values.contains_key(m) || v != m.neutral()).then(|| {
             let mut j = json!({ "modifier": key, "value": short(v) });

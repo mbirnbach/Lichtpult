@@ -113,6 +113,9 @@ thread, so a slow window does not disturb the output.
   editor use the same rule, `edit::attached`.
 - **Precedence follows Lightkey.** Manual values, then palette presets by activation, then
   cues. Cues of a page that is not shown give no light and return with their page.
+  Several pages can be on show: `Session.page` is that of the main window, `Session.also` holds
+  those of the others, and each runs its own cuelist. "Next page", crossfading by hand and
+  messages that name no page mean the main window.
 - **OSC takes Lightkey's documented addresses** on its default port 21600, so existing
   QLab, TouchOSC and Ableton setups work,
   over UDP and TCP. A TCP connection may mark its packets either way: with a length before

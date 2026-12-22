@@ -155,15 +155,15 @@ fn cuelist_moves_on() {
     s.cues.get_mut(&list[1]).unwrap().skip = true;
     let (live, _) = Live::start(Arc::new(s));
     let on = || live.read(|e| e.active_cues());
-    assert!(live.apply(Command::RunCuelist { on: None }).is_err());
+    assert!(live.apply(Command::RunCuelist { page: None, on: None }).is_err());
     live.apply(Command::Page { page: "Two".into(), fade: None }).unwrap();
-    live.apply(Command::RunCuelist { on: Some(true) }).unwrap();
+    live.apply(Command::RunCuelist { page: None, on: Some(true) }).unwrap();
     assert_eq!(on(), [list[0]]);
     wait("the list to run", 1.0, || live.cuelist().is_some());
-    live.apply(Command::PauseCuelist { on: None }).unwrap();
+    live.apply(Command::PauseCuelist { page: None, on: None }).unwrap();
     std::thread::sleep(Duration::from_millis(350));
     assert_eq!(on(), [list[0]], "paused");
-    live.apply(Command::PauseCuelist { on: None }).unwrap();
+    live.apply(Command::PauseCuelist { page: None, on: None }).unwrap();
     wait("the third cue, past the skipped one", 1.0, || on() == [list[2]]);
     // No hold time: it stays. Behind the last cue the list ends.
     std::thread::sleep(Duration::from_millis(100));
@@ -184,7 +184,7 @@ fn leaving_a_cue_takes_its_own_fade_time() {
     s.cues.get_mut(&id[3]).unwrap().fade_out = 5.0;
     let (live, _) = Live::start(Arc::new(s));
     live.apply(Command::Page { page: "Two".into(), fade: None }).unwrap();
-    live.apply(Command::RunCuelist { on: None }).unwrap();
+    live.apply(Command::RunCuelist { page: None, on: None }).unwrap();
     live.apply(Command::Go { page: None, back: false, fade: None }).unwrap();
     let left = live.read(|e| e.fade_end(id[4]).unwrap()) - live.now();
     assert!((4.5..=5.0).contains(&left), "{left}");
@@ -205,7 +205,7 @@ fn a_cue_ends_with_its_sequence() {
     let (live, _) = Live::start(Arc::new(s));
     live.apply(Command::Page { page: "Two".into(), fade: None }).unwrap();
     let start = Instant::now();
-    live.apply(Command::RunCuelist { on: None }).unwrap();
+    live.apply(Command::RunCuelist { page: None, on: None }).unwrap();
     wait("the next cue", 2.0, || live.read(|e| e.active_cues()) == [id[4]]);
     assert!((0.38..0.6).contains(&start.elapsed().as_secs_f64()), "{:?}", start.elapsed());
     live.stop();
@@ -491,5 +491,51 @@ fn clips_bring_their_page_and_end_only_themselves() {
     m.receive("Live", &[0x9f, 6, 100]);
     m.receive("Live", &[0x8f, 6, 0]);
     assert_eq!((live.page(), on()), (1, vec![id[3]]));
+    live.stop();
+}
+
+/// Two pages at once, as with a second window.
+#[test]
+fn pages_side_by_side() {
+    let (mut s, id) = show();
+    bind(&mut s, note(1, 5), Action::Cue { cue: id[2], how: How::Toggle });
+    let two = s.pages.iter().position(|p| p.name == "Two").unwrap();
+    let (live, _) = Live::start(Arc::new(s));
+    let m = Midi::new(live.clone());
+    let on = || live.read(|e| e.active_cues().into_iter().collect::<std::collections::BTreeSet<_>>());
+    let cue = |i: usize| id[i].to_string();
+    let run = |page: &str, on| live.apply(Command::RunCuelist { page: Some(page.into()), on });
+    live.apply(Command::Activate { cue: cue(0), fade: None }).unwrap();
+    live.apply(Command::Activate { cue: cue(2), fade: None }).unwrap();
+    assert_eq!(on(), [id[0]].into(), "page Two is not on show");
+    assert!(run("Two", None).unwrap_err().contains("first"));
+    live.show_also(vec![two], None);
+    assert_eq!((live.page(), live.pages(), on()), (0, vec![0, two], [id[0], id[2]].into()));
+    m.receive("Any", &[0x90, 5, 100]);
+    assert_eq!(on(), [id[0]].into(), "controllers reach the second page");
+    // Its list runs without the main window going there.
+    run("two", Some(true)).unwrap();
+    wait("the list to run", 1.0, || live.cuelist_of(two).is_some());
+    assert!(live.cuelist().is_none());
+    live.apply(Command::PauseCuelist { page: Some("Two".into()), on: None }).unwrap();
+    assert!(live.cuelist_of(two).unwrap().paused);
+    std::thread::sleep(Duration::from_millis(80));
+    assert!(live.cuelist_of(two).unwrap().paused, "it stays so");
+    let state = live.state_json();
+    assert_eq!((&state["page"], &state["pages_in_other_windows"]), (&serde_json::json!("One"), &serde_json::json!(["Two"])));
+    // The window shows the page still, also when the main one comes and goes.
+    let before = on();
+    live.apply(Command::Page { page: "Two".into(), fade: None }).unwrap();
+    assert!(!on().contains(&id[0]));
+    live.apply(Command::Page { page: "One".into(), fade: None }).unwrap();
+    assert_eq!(on(), before);
+    // It follows its page when another is removed, and undo leads back.
+    live.edit("Delete page", |s| s.remove_page(0)).unwrap();
+    assert_eq!(live.pages(), [two - 1, two - 1]);
+    live.undo(false).unwrap();
+    assert_eq!(live.pages()[1], two);
+    live.show_also(vec![], None);
+    assert_eq!(live.pages().len(), 1);
+    assert!(live.cuelist_of(two).is_none() || live.page() == two);
     live.stop();
 }

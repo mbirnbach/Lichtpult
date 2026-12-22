@@ -130,7 +130,8 @@ pub fn handle(live: &Live, addr: &str, args: &[OscType]) -> Result<usize, String
     }
     let commands = {
         let (show, active) = live.read(|e| (e.show_arc(), e.active_cues().into_iter().collect()));
-        let here = Here { show: &show, page: live.page(), active: &active, args };
+        let pages = live.pages();
+        let here = Here { show: &show, pages: &pages, active: &active, args };
         match addr.split('/').nth(1) {
             Some("output" | "beat") => vec![global(live, addr, here.number())?],
             Some("fixture") => fixtures(live, &here, addr)?,
@@ -146,7 +147,8 @@ pub fn handle(live: &Live, addr: &str, args: &[OscType]) -> Result<usize, String
 /// Lets the cuelist pass over cues, or not any more.
 fn skip(live: &Live, cues: &str, on: bool) -> Result<usize, String> {
     let (show, active) = live.read(|e| (e.show_arc(), e.active_cues().into_iter().collect()));
-    let here = Here { show: &show, page: live.page(), active: &active, args: &[] };
+    let pages = live.pages();
+    let here = Here { show: &show, pages: &pages, active: &active, args: &[] };
     // The same cues that could be switched on by this address.
     let hits: Vec<Uuid> = plan(&here, &format!("{cues}/activate"))?.iter()
         .filter_map(|c| if let Command::Activate { cue, .. } = c { cue.parse().ok() } else { None }).collect();
@@ -178,7 +180,8 @@ fn number(a: &OscType) -> Option<f64> {
 /// What a message meets.
 struct Here<'a> {
     show: &'a Show,
-    page: usize,
+    /// Those on show, that of the main window first.
+    pages: &'a [usize],
     active: &'a BTreeSet<Uuid>,
     args: &'a [OscType],
 }
@@ -389,7 +392,7 @@ fn cleared(key: &str) -> Option<Vec<Prop>> {
 }
 
 fn plan(here: &Here, addr: &str) -> Result<Vec<Command>, String> {
-    let (show, page, active, value) = (here.show, here.page, here.active, here.number());
+    let (show, page, active, value) = (here.show, here.pages[0], here.active, here.number());
     let unknown = || "address not supported".to_string();
     let parts: Vec<&str> = addr.strip_prefix('/').ok_or_else(unknown)?.split('/').collect();
     let nothing = |v: Vec<Command>| if v.is_empty() { Err("nothing has that name".to_string()) } else { Ok(v) };
@@ -404,7 +407,7 @@ fn plan(here: &Here, addr: &str) -> Result<Vec<Command>, String> {
                 _ => return Err(unknown()),
             })).collect::<Result<_, _>>().and_then(nothing)
         }
-        ["live", action] => cuelist(show, page, true, active, action, value),
+        ["live", action] => cuelist(here, page, action, value),
         ["live", name, ref rest @ ..] => {
             let pages = show.pages.iter().enumerate()
                 .filter(|(i, p)| if name == "selected" { *i == page } else { matches(name, &p.name) });
@@ -419,7 +422,7 @@ fn plan(here: &Here, addr: &str) -> Result<Vec<Command>, String> {
                         }
                     }
                     ["select"] => out.push(Command::Page { page: p.name.clone(), fade: value }),
-                    ["cuelist", action] => out.extend(cuelist(show, i, i == page, active, action, value)?),
+                    ["cuelist", action] => out.extend(cuelist(here, i, action, value)?),
                     ["frame", frame, action @ ("nextCue" | "previousCue")] => {
                         let cues = framed(frame);
                         out.extend(neighbour(&cues, active, action == "previousCue").map(|cue| Command::Activate { cue: cue.to_string(), fade: value }));
@@ -464,20 +467,23 @@ fn cue_commands(
     Ok(())
 }
 
-fn cuelist(show: &Show, page: usize, shown: bool, active: &BTreeSet<Uuid>, action: &str, fade: Option<f64>) -> Result<Vec<Command>, String> {
-    let list = show.pages.get(page).map(|p| &p.cuelist).filter(|l| !l.is_empty()).ok_or("this page has no cuelist")?;
+fn cuelist(here: &Here, at: usize, action: &str, fade: Option<f64>) -> Result<Vec<Command>, String> {
+    let (show, active, main) = (here.show, here.active, at == here.pages[0]);
+    let list = show.pages.get(at).map(|p| &p.cuelist).filter(|l| !l.is_empty()).ok_or("this page has no cuelist")?;
     let on = |cue: Uuid| Command::Activate { cue: cue.to_string(), fade };
     let current = list.iter().find(|c| active.contains(c)).copied();
-    // The page on show has the full transport, others only what can wait.
-    if shown {
+    // Pages on show have the full transport, others only what can wait.
+    if here.pages.contains(&at) {
+        let page = (!main).then(|| show.pages[at].name.clone());
         return Ok(vec![match action {
-            "nextCue" | "previousCue" => Command::Go { page: None, back: action == "previousCue", fade },
-            "start" => Command::RunCuelist { on: Some(true) },
-            "stop" => Command::RunCuelist { on: Some(false) },
-            "toggle" => Command::RunCuelist { on: None },
-            "pause" => Command::PauseCuelist { on: Some(true) },
-            "resume" => Command::PauseCuelist { on: Some(false) },
-            "togglePaused" => Command::PauseCuelist { on: None },
+            "nextCue" | "previousCue" => Command::Go { page, back: action == "previousCue", fade },
+            "start" => Command::RunCuelist { page, on: Some(true) },
+            "stop" => Command::RunCuelist { page, on: Some(false) },
+            "toggle" => Command::RunCuelist { page, on: None },
+            "pause" => Command::PauseCuelist { page, on: Some(true) },
+            "resume" => Command::PauseCuelist { page, on: Some(false) },
+            "togglePaused" => Command::PauseCuelist { page, on: None },
+            "xfade" if !main => return Err("only the cuelist in the main window can be faded by hand".into()),
             "xfade" => Command::Crossfade { level: fade.ok_or("xfade needs a value")?, back: false, pick_up: false },
             _ => return Err(format!("\"{action}\" is not supported yet")),
         }]);

@@ -187,6 +187,11 @@ impl App {
     }
 
     pub fn select_cue(&mut self, id: Uuid) {
+        // It can be on a page in another window.
+        let page = self.show.pages.iter().position(|p| p.cues.contains(&id) || p.cuelist.contains(&id));
+        if let Some(i) = page.filter(|i| *i != self.live.page() && !self.is_locked()) {
+            self.run(Command::Page { page: self.show.pages[i].name.clone(), fade: None });
+        }
         self.set_editing(true);
         if self.editor.on {
             self.editor.cues = [id].into();

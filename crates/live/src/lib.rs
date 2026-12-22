@@ -36,9 +36,10 @@ pub enum Command {
     /// Next or previous cue of a page's cuelist.
     Go { page: Option<String>, #[serde(default)] back: bool, fade: Option<f64> },
     /// Starts or stops the cuelist on show; switches if `on` is left out.
-    RunCuelist { on: Option<bool> },
+    /// Without a page, that of the main window.
+    RunCuelist { page: Option<String>, on: Option<bool> },
     /// Holds the time until the next cue.
-    PauseCuelist { on: Option<bool> },
+    PauseCuelist { page: Option<String>, on: Option<bool> },
     /// Fades to the next cue of the list by hand, or with `back` to the one
     /// before. The slider goes from one end to the other, then back again for
     /// the cue after. A control that can be elsewhere sets `pick_up`: it must
@@ -102,11 +103,21 @@ struct Session {
     undo: Vec<Step>,
     redo: Vec<Step>,
     page: usize,
-    run: Option<Run>,
+    /// Pages shown besides, in windows of their own.
+    also: Vec<usize>,
+    /// One for each cuelist that runs.
+    runs: Vec<Run>,
     /// Cues that are on but belong to a page that is not shown.
     waiting: BTreeSet<Uuid>,
     /// The end where the crossfade slider rests or came from, 0 or 1.
     end: f64,
+}
+
+impl Session {
+    /// The pages that give light, the one of the main window first.
+    fn pages(&self) -> Vec<usize> {
+        std::iter::once(self.page).chain(self.also.iter().copied()).collect()
+    }
 }
 
 /// What is on, to be brought back another time.
@@ -319,7 +330,7 @@ impl Live {
                 drop(outs);
                 if let Some(on) = music {
                     // A page without a cuelist has nothing to start.
-                    let _ = l.apply(Command::RunCuelist { on: Some(on) });
+                    let _ = l.apply(Command::RunCuelist { page: None, on: Some(on) });
                 }
                 next = (next + period).max(Instant::now());
                 std::thread::sleep(next.saturating_duration_since(Instant::now()));
@@ -671,7 +682,7 @@ impl Live {
         let page = show.pages.iter().position(|p| p.name == of.page).unwrap_or(s.page);
         show_page(&mut e, &mut s, &show, page, 0.0, now);
         for (c, level) in of.cues.iter().filter(|c| show.cues.contains_key(&c.0)) {
-            if elsewhere(&show, *c, page).is_some() {
+            if elsewhere(&show, *c, &s.pages()).is_some() {
                 s.waiting.insert(*c);
             } else {
                 e.activate(*c, now, Some(0.0));
@@ -785,6 +796,21 @@ impl Live {
         lock(&self.session).page
     }
 
+    /// All pages on show, that of the main window first. Only their cues give light.
+    pub fn pages(&self) -> Vec<usize> {
+        lock(&self.session).pages()
+    }
+
+    /// Shows pages besides that of the main window. Every one brings its cues.
+    pub fn show_also(&self, pages: Vec<usize>, fade: Option<f64>) {
+        let mut e = lock(&self.engine);
+        let mut s = lock(&self.session);
+        let show = e.show_arc();
+        let new = pages.iter().find(|p| !s.pages().contains(p)).and_then(|p| show.pages.get(*p));
+        s.also = pages;
+        settle(&mut e, &mut s, &show, fade.or(new.map(|p| p.fade)).unwrap_or(0.0), self.now());
+    }
+
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
     }
@@ -838,10 +864,15 @@ impl Live {
         })
     }
 
-    /// The cuelist of the page on show, if it runs.
+    /// The cuelist of the page in the main window, if it runs.
     pub fn cuelist(&self) -> Option<CuelistState> {
+        self.cuelist_of(self.page())
+    }
+
+    pub fn cuelist_of(&self, page: usize) -> Option<CuelistState> {
         let e = lock(&self.engine);
-        let r = lock(&self.session).run?;
+        let list = &e.show().pages.get(page)?.cuelist;
+        let r = lock(&self.session).runs.iter().find(|r| list.contains(&r.cue)).copied()?;
         let hold = e.show().cues.get(&r.cue)?.hold;
         let now = r.paused.unwrap_or_else(|| self.now());
         Some(CuelistState { cue: r.cue, hold: hold.map(|h| ((now - r.from).clamp(0.0, h), h)), paused: r.paused.is_some() })
@@ -855,12 +886,13 @@ impl Live {
         let outputs = self.outputs();
         let e = lock(&self.engine);
         let show = e.show();
-        let page = lock(&self.session).page;
+        let pages = lock(&self.session).pages();
         let mut manual: Vec<_> = show.fixtures.iter().filter(|f| e.overrides.contains_key(&f.id)).map(|f| &f.name).collect();
         manual.sort();
         json!({
             "show": show.name,
-            "page": show.pages.get(page).map(|p| &p.name),
+            "page": show.pages.get(pages[0]).map(|p| &p.name),
+            "pages_in_other_windows": pages[1..].iter().filter_map(|p| show.pages.get(*p)).map(|p| &p.name).collect::<Vec<_>>(),
             "cues_on": e.active_cues().iter().filter_map(|c| show.cues.get(c)).map(|c| json!({ "id": c.id, "name": c.name })).collect::<Vec<_>>(),
             "presets_on": e.active_presets().iter().filter_map(|p| show.presets.get(p)).map(|p| &p.name).collect::<Vec<_>>(),
             "fixtures_set_by_hand": manual,
@@ -869,7 +901,7 @@ impl Live {
             "frozen": e.is_frozen(),
             "blind": lock(&self.blind).is_some(),
             "selected_in_window": show.fixtures.iter().filter(|f| lock(&self.selected).contains(&f.id)).map(|f| &f.name).collect::<Vec<_>>(),
-            "modifiers": view::modifiers(&e, page),
+            "modifiers": view::modifiers(&e, &pages),
             "bpm": (e.bpm * 100.0).round() / 100.0,
             "virtualdj": show.os2l,
             "midi_sent": show.midi_out,
@@ -921,7 +953,7 @@ impl Live {
         Ok(match c {
             Command::Activate { cue, fade } => {
                 let (id, fade) = (find_cue(&show, &cue)?, secs(fade)?);
-                if let Some(page) = elsewhere(&show, id, s.page) {
+                if let Some(page) = elsewhere(&show, id, &s.pages()) {
                     s.waiting.insert(id);
                     return Ok(format!("{} will come on when page \"{page}\" is shown", name(id)));
                 }
@@ -939,7 +971,7 @@ impl Live {
             }
             Command::Toggle { cue, fade } => {
                 let (id, fade) = (find_cue(&show, &cue)?, secs(fade)?);
-                if let Some(page) = elsewhere(&show, id, s.page) {
+                if let Some(page) = elsewhere(&show, id, &s.pages()) {
                     if s.waiting.remove(&id) {
                         return Ok(format!("{} off", name(id)));
                     }
@@ -957,7 +989,7 @@ impl Live {
                 let id = find_cue(&show, &cue)?;
                 let level = unit(level, "level")?;
                 // A fader switches its cue on as soon as it leaves zero.
-                if elsewhere(&show, id, s.page).is_none() && is_fader(&show, id) {
+                if elsewhere(&show, id, &s.pages()).is_none() && is_fader(&show, id) {
                     if level == 0.0 {
                         e.release(id, now, 0.0);
                     } else {
@@ -982,7 +1014,7 @@ impl Live {
                     None => show.pages.get(s.page).filter(|p| !p.cuelist.is_empty())
                         .ok_or("the page on show has no cuelist")?,
                 };
-                if show.pages.get(s.page).is_none_or(|p| p.cuelist != list.cuelist) {
+                if !s.pages().iter().any(|i| show.pages.get(*i).is_some_and(|p| p.cuelist == list.cuelist)) {
                     return Err(format!("show page \"{}\" first", list.name));
                 }
                 if back && !e.active_cues().iter().any(|c| list.cuelist.contains(c)) {
@@ -993,8 +1025,8 @@ impl Live {
                     None => "the cuelist has ended".into(),
                 }
             }
-            Command::RunCuelist { on } => {
-                let page = show.pages.get(s.page).filter(|p| !p.cuelist.is_empty()).ok_or("the page on show has no cuelist")?;
+            Command::RunCuelist { page, on } => {
+                let page = shown_list(&show, &s, page.as_deref())?;
                 let active: Vec<Uuid> = e.active_cues().into_iter().filter(|c| page.cuelist.contains(c)).collect();
                 match (on.unwrap_or(active.is_empty()), active.is_empty()) {
                     (true, true) => step_cuelist(&mut e, &mut s, page, false, None, now).map(|c| format!("{} on", name(c))).ok_or("every cue in the list is skipped")?,
@@ -1005,8 +1037,9 @@ impl Live {
                     }
                 }
             }
-            Command::PauseCuelist { on } => {
-                let r = s.run.as_mut().ok_or("the cuelist is not running")?;
+            Command::PauseCuelist { page, on } => {
+                let list = &shown_list(&show, &s, page.as_deref())?.cuelist;
+                let r = s.runs.iter_mut().find(|r| list.contains(&r.cue)).ok_or("the cuelist is not running")?;
                 match (on.unwrap_or(r.paused.is_none()), r.paused) {
                     (true, None) => r.paused = Some(now),
                     (false, Some(since)) => {
@@ -1073,12 +1106,12 @@ impl Live {
                 let mut blind = lock(&self.blind);
                 match (on, blind.is_some()) {
                     (true, false) => {
-                        let session = Session { page: s.page, run: s.run, waiting: s.waiting.clone(), end: s.end, ..Session::default() };
+                        let session = Session { page: s.page, also: s.also.clone(), runs: s.runs.clone(), waiting: s.waiting.clone(), end: s.end, ..Session::default() };
                         *blind = Some((e.clone(), session));
                     }
                     (false, true) => if let Some((mut out, session)) = blind.take().filter(|_| !keep) {
                         // Changes to the show itself stay; undo is for them.
-                        (s.run, s.waiting, s.end) = (session.run, session.waiting, session.end);
+                        (s.runs, s.waiting, s.end) = (session.runs, session.waiting, session.end);
                         let page = show.pages.get(session.page).map_or(s.page, |_| session.page);
                         out.set_show(show.clone());
                         out.keep_time(&e);
@@ -1328,35 +1361,52 @@ pub enum Place {
     List(Option<Uuid>),
 }
 
+/// The page with the cuelist that is meant, if it is on show.
+fn shown_list<'a>(show: &'a Show, s: &Session, name: Option<&str>) -> Result<&'a Page, String> {
+    let page = match name {
+        Some(n) => {
+            let i = show.pages.iter().position(|p| p.name.eq_ignore_ascii_case(n.trim())).ok_or_else(|| format!("no page named \"{n}\""))?;
+            if !s.pages().contains(&i) {
+                return Err(format!("show page \"{}\" first", show.pages[i].name));
+            }
+            i
+        }
+        None => s.page,
+    };
+    show.pages.get(page).filter(|p| !p.cuelist.is_empty()).ok_or_else(|| "the page on show has no cuelist".into())
+}
+
 /// Moves on when a cue's hold time is over, or its sequences have ended.
+/// Every page on show can have a list that runs.
 fn follow_cuelist(e: &mut Engine, s: &mut Session, now: f64) {
     let show = e.show_arc();
-    let Some(page) = show.pages.get(s.page).filter(|p| !p.cuelist.is_empty()) else {
-        s.run = None;
-        return;
-    };
     let active = e.active_cues();
-    let Some(cue) = page.cuelist.iter().copied().find(|c| active.contains(c)) else {
-        s.run = None;
-        return;
-    };
-    if e.crossfading().is_some() {
-        // Its time begins when the hand is done.
-        s.run = Some(Run { cue, from: now, paused: None });
-        return;
-    }
-    let run = *s.run.insert(match s.run {
-        Some(r) if r.cue == cue => r,
-        // The hold time begins once the cue is fully in.
-        _ => Run { cue, from: e.fade_end(cue).unwrap_or(now), paused: None },
-    });
-    if run.paused.is_some() {
-        return;
-    }
-    let held = show.cues[&cue].hold.map(|h| run.from + h);
-    let ended = e.sequences_end(cue);
-    if held.into_iter().chain(ended).any(|t| now >= t) {
-        step_cuelist(e, s, page, false, None, now);
+    let lists: BTreeMap<usize, Uuid> = s.pages().into_iter()
+        .filter_map(|i| Some((i, show.pages.get(i)?.cuelist.iter().copied().find(|c| active.contains(c))?)))
+        .collect();
+    s.runs.retain(|r| lists.values().any(|c| *c == r.cue));
+    for (i, cue) in lists {
+        let known = s.runs.iter().position(|r| r.cue == cue);
+        // The slider for fading by hand belongs to the main window.
+        let by_hand = i == s.page && e.crossfading().is_some();
+        let run = match known {
+            Some(n) if !by_hand => s.runs[n],
+            _ => {
+                // The hold time begins once the cue is fully in, or when the hand is done.
+                let run = Run { cue, from: if by_hand { now } else { e.fade_end(cue).unwrap_or(now) }, paused: None };
+                s.runs.retain(|r| r.cue != cue);
+                s.runs.push(run);
+                run
+            }
+        };
+        if by_hand || run.paused.is_some() {
+            continue;
+        }
+        let held = show.cues[&cue].hold.map(|h| run.from + h);
+        let ended = e.sequences_end(cue);
+        if held.into_iter().chain(ended).any(|t| now >= t) {
+            step_cuelist(e, s, &show.pages[i], false, None, now);
+        }
     }
 }
 
@@ -1374,7 +1424,7 @@ fn step_cuelist(e: &mut Engine, s: &mut Session, page: &Page, back: bool, fade: 
             e.release(c, now, 0.0);
             e.tick(now);
             e.activate(c, now, Some(0.0));
-            s.run = None;
+            s.runs.retain(|r| r.cue != c);
             Some(n)
         }
         (_, Some(n)) => {
@@ -1471,21 +1521,28 @@ fn swap(e: &mut Engine, s: &mut Session, show: Arc<Show>, now: f64) {
     let old = e.show_arc();
     e.set_show(show.clone());
     let same = old.pages.get(s.page).and_then(|p| show.pages.iter().position(|n| n.name == p.name));
-    let page = same.unwrap_or(s.page).min(show.pages.len().saturating_sub(1));
+    let last = show.pages.len().saturating_sub(1);
+    let page = same.unwrap_or(s.page).min(last);
+    s.also = s.also.iter().map(|i| old.pages.get(*i).and_then(|p| show.pages.iter().position(|n| n.name == p.name)).unwrap_or(*i).min(last)).collect();
     s.waiting.retain(|c| show.cues.contains_key(c));
     show_page(e, s, &show, page, 0.0, now);
 }
 
-/// Cues of other pages go out and wait; those of this page return.
 fn show_page(e: &mut Engine, s: &mut Session, show: &Show, page: usize, fade: f64, now: f64) {
+    s.page = page;
+    settle(e, s, show, fade, now);
+}
+
+/// Cues of pages not shown go out and wait; those of the others return.
+fn settle(e: &mut Engine, s: &mut Session, show: &Show, fade: f64, now: f64) {
+    let pages = s.pages();
     for id in e.active_cues() {
-        if elsewhere(show, id, page).is_some() {
+        if elsewhere(show, id, &pages).is_some() {
             e.release(id, now, fade);
             s.waiting.insert(id);
         }
     }
-    s.page = page;
-    let back: Vec<Uuid> = s.waiting.iter().copied().filter(|id| elsewhere(show, *id, page).is_none()).collect();
+    let back: Vec<Uuid> = s.waiting.iter().copied().filter(|id| elsewhere(show, *id, &pages).is_none()).collect();
     for id in back {
         s.waiting.remove(&id);
         e.activate(id, now, Some(fade));
@@ -1498,10 +1555,10 @@ impl Out {
     }
 }
 
-/// The page a cue is on, if that is not the one shown.
-fn elsewhere(show: &Show, cue: Uuid, page: usize) -> Option<&str> {
+/// The page a cue is on, if that is not one of those shown.
+fn elsewhere<'a>(show: &'a Show, cue: Uuid, pages: &[usize]) -> Option<&'a str> {
     let i = show.pages.iter().position(|p| p.cues.contains(&cue) || p.cuelist.contains(&cue))?;
-    (i != page).then(|| show.pages[i].name.as_str())
+    (!pages.contains(&i)).then(|| show.pages[i].name.as_str())
 }
 
 fn is_fader(show: &Show, cue: Uuid) -> bool {

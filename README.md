@@ -84,6 +84,11 @@ and Esc lets go of it. On a fader, type a value: `5` is 50 %, `55` is 55 %, `05`
 through the sliders of the button you picked, up and down move one, and you can type its value too.
 Cmd+F (Ctrl+F) or F11 fills the screen.
 
+**With a second screen:** View > "New window with a Live page" (Cmd+Shift+L) opens another page, and
+"Preview in a window of its own" shows the stage there. Every open window plays its page, so the
+cues of all of them give light together. Pages in no window rest until you show them again. The
+windows open again in the same place with the show.
+
 **Locking:** "Lock" at the top keeps a show safe from slips and other people's hands, with or without
 a password. Cues still play. It can also hide everything but the Live view. If you forget the
 password, delete `lock.json` beside the settings of Lichtwerk: the lock is no protection against
@@ -201,7 +206,7 @@ target/debug/lichtwerk serve show.lightkeyproj --artnet 10.0.0.5     # no window
 | Cuelists by hand, by hold time or with a crossfade slider, pause, repeat, groups of cues | |
 | Keys of the computer for cues, presets, pages and more, also from Lightkey projects | |
 | Going on where a show was left after a restart, cues for the start and the end of a show | |
-| Locking with a password, full screen, playing from the keyboard | Live view and preview in windows of their own |
+| Locking with a password, full screen, playing from the keyboard, Live pages and preview in windows of their own | |
 | MIDI controllers with feedback and a Shift button, sending MIDI, MIDI clock, Ableton Link, VirtualDJ (OS2L), clips for Ableton Live, Lightkey's Live Triggers | MIDI time code, several sets of assignments |
 | OSC for cues, sliders, presets, single lights, output and beat, over UDP and TCP; AI over MCP | |
 

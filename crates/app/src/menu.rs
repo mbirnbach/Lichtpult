@@ -8,7 +8,7 @@ pub enum Action {
     SelectAll, SelectNone, SameType, Copy, Paste, Group, Ungroup, SavePreset, Clear,
     Design, Live, Patch, MoreLights, Palette, Connections,
     Blackout, Freeze, Blind, DropBlind, Always,
-    Lock, RemoveLock, FullScreen,
+    Lock, RemoveLock, FullScreen, LiveWindow, PreviewWindow, CloseWindow,
     TakePresets, PrintLights, LampsOn, LampsOff,
     Midi, Undo, Redo, NewCue, Duplicate, Delete, EditPage, NewPage,
 }
@@ -64,6 +64,9 @@ pub const MENU: &[(&str, &[Item])] = &[
         (Action::Live, "Live", Some((false, Key::L))),
         (Action::Patch, "Patch", Some((false, Key::T))),
         (Action::Palette, "Show or hide palette", None),
+        (Action::LiveWindow, "New window with a Live page", Some((true, Key::L))),
+        (Action::PreviewWindow, "Preview in a window of its own", None),
+        (Action::CloseWindow, "Close this window", Some((false, Key::W))),
         (Action::FullScreen, "Full screen on or off", Some((false, Key::F))),
         (Action::Always, "Always bring back what was on, yes or no", None),
     ]),
@@ -99,7 +102,7 @@ impl Bar {
         let code = |k: Key| Some(match k {
             Key::O => Code::KeyO, Key::S => Code::KeyS, Key::Q => Code::KeyQ, Key::A => Code::KeyA, Key::P => Code::KeyP,
             Key::Z => Code::KeyZ, Key::M => Code::KeyM, Key::T => Code::KeyT, Key::E => Code::KeyE, Key::N => Code::KeyN,
-            Key::D => Code::KeyD, Key::B => Code::KeyB, Key::G => Code::KeyG, Key::F => Code::KeyF, Key::L => Code::KeyL, Key::Comma => Code::Comma, Key::Backspace => Code::Backspace,
+            Key::D => Code::KeyD, Key::B => Code::KeyB, Key::G => Code::KeyG, Key::F => Code::KeyF, Key::L => Code::KeyL, Key::W => Code::KeyW, Key::Comma => Code::Comma, Key::Backspace => Code::Backspace,
             _ => return None,
         });
         let item = |(a, label, key): &Item| {

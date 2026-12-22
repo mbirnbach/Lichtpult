@@ -135,8 +135,9 @@ pub fn shortcut(show: &Show, action: Action, key: String) -> Result<Shortcut, St
 }
 
 /// The sliders of all cues on a page that have this one.
-fn on_page(show: &Show, page: usize, m: Modifier) -> Vec<Uuid> {
-    let cues = show.pages.get(page).into_iter().flat_map(|p| p.cues.iter().chain(&p.cuelist));
+fn on_pages(show: &Show, pages: &[usize], m: Modifier) -> Vec<Uuid> {
+    let shown = pages.iter().enumerate().filter(|(i, p)| !pages[..*i].contains(p)).filter_map(|(_, p)| show.pages.get(*p));
+    let cues = shown.flat_map(|p| p.cues.iter().chain(&p.cuelist));
     let mut out: Vec<Uuid> = cues.filter_map(|c| show.cues.get(c)).filter(|c| c.modifiers.values.contains_key(&m)).map(|c| c.modifiers.id).collect();
     out.dedup();
     out
@@ -265,7 +266,7 @@ impl Midi {
                 s.coarse.insert(key.clone(), e.raw);
             }
         }
-        let page = self.live.page();
+        let pages = self.live.pages();
         let all: Vec<&Binding> = show.midi.iter().filter(|b| b.from(input) && b.near(&e)).collect();
         if all.is_empty() {
             return;
@@ -288,7 +289,7 @@ impl Midi {
         let mut pressed = false;
         let mut before: HashMap<Control, Option<bool>> = HashMap::new();
         for b in all.iter().filter(|b| b.shift == shift) {
-            let hidden = b.action.cue().is_some_and(|c| elsewhere(&show, c, page).is_some());
+            let hidden = b.action.cue().is_some_and(|c| elsewhere(&show, c, &pages).is_some());
             let r = if b.action.is_level() {
                 if hidden { continue }
                 let Some(level) = self.level(b, &key, &e) else { continue };
@@ -320,7 +321,7 @@ impl Midi {
                 match press {
                     Some(true) if hidden && matches!(b.control, Control::Clip { .. }) => {
                         // Clips bring their page with them.
-                        let of = b.action.cue().and_then(|c| elsewhere(&show, c, page)).unwrap_or_default();
+                        let of = b.action.cue().and_then(|c| elsewhere(&show, c, &pages)).unwrap_or_default();
                         self.live.apply(Command::Page { page: of.into(), fade: None }).and_then(|_| self.press(&show, &b.action))
                     }
                     Some(true) if !hidden => self.press(&show, &b.action),
@@ -368,7 +369,7 @@ impl Midi {
         if b.steps {
             let turn = if e.raw < 64 { e.raw as f64 } else { e.raw as f64 - 128.0 };
             let turn = turn * b.speed / 100.0 * if b.inverted { -1.0 } else { 1.0 };
-            return Some((self.now(&b.action, self.live.page()) + turn).clamp(0.0, 1.0));
+            return Some((self.now(&b.action, &self.live.pages()) + turn).clamp(0.0, 1.0));
         }
         if !b.fine {
             return Some(b.turned(e.level));
@@ -393,9 +394,9 @@ impl Midi {
         })
     }
 
-    /// Moves a slider of every cue on the page on show that has it.
+    /// Moves a slider of every cue on the pages on show that has it.
     fn everywhere(&self, modifier: Modifier, value: Option<f64>) -> Result<String, String> {
-        for of in on_page(&self.live.show(), self.live.page(), modifier) {
+        for of in on_pages(&self.live.show(), &self.live.pages(), modifier) {
             self.live.apply(Command::Modify { of, modifier, value })?;
         }
         Ok(modifier.label().into())
@@ -423,7 +424,7 @@ impl Midi {
     /// Does what a key is for. Cues on a page that is not shown are left alone.
     pub fn key(&self, a: &Action, down: bool) -> Result<String, String> {
         let show = self.live.show();
-        match a.cue().and_then(|c| elsewhere(&show, c, self.live.page())) {
+        match a.cue().and_then(|c| elsewhere(&show, c, &self.live.pages())) {
             _ if !down => self.let_go(a),
             Some(_) => Ok(String::new()),
             None => self.press(&show, a),
@@ -450,8 +451,8 @@ impl Midi {
             Action::Page { .. } => Err("the page is gone".into()),
             Action::CuelistNext => run(Command::Go { page: None, back: false, fade: None }),
             Action::CuelistBack => run(Command::Go { page: None, back: true, fade: None }),
-            Action::CuelistStartStop => run(Command::RunCuelist { on: None }),
-            Action::CuelistPause => run(Command::PauseCuelist { on: None }),
+            Action::CuelistStartStop => run(Command::RunCuelist { page: None, on: None }),
+            Action::CuelistPause => run(Command::PauseCuelist { page: None, on: None }),
             Action::CuesOff => run(Command::DeactivateAll { fade: None }),
             Action::Blackout => run(Command::Blackout { on: !self.live.read(|e| e.blackout) }),
             Action::Freeze => run(Command::Freeze { on: !self.live.read(|e| e.is_frozen()) }),
@@ -482,7 +483,7 @@ impl Midi {
             }
             Action::FrameStep { frame, back } => {
                 let (page, cues) = frame_cues(show, *frame).ok_or("the frame is gone")?;
-                if page != self.live.page() || cues.is_empty() {
+                if !self.live.pages().contains(&page) || cues.is_empty() {
                     return Ok(String::new());
                 }
                 let on = self.live.read(|e| e.active_cues());
@@ -537,7 +538,7 @@ impl Midi {
     }
 
     /// Where the thing a binding controls stands, 0..1.
-    fn now(&self, a: &Action, page: usize) -> f64 {
+    fn now(&self, a: &Action, pages: &[usize]) -> f64 {
         let on = |v: bool| if v { 1.0 } else { 0.0 };
         if *a == Action::Crossfade {
             return self.live.crossfader();
@@ -559,10 +560,10 @@ impl Midi {
         self.live.read(|e| match a {
             Action::Cue { cue, .. } => on(e.active_cues().contains(cue)),
             Action::Preset { preset, .. } => on(e.active_presets().contains(preset)),
-            Action::Page { page: name } => on(e.show().pages.get(page).is_some_and(|p| p.name == *name)),
+            Action::Page { page: name } => on(e.show().pages.get(pages[0]).is_some_and(|p| p.name == *name)),
             Action::CuelistStartStop => {
                 let active = e.active_cues();
-                on(e.show().pages.get(page).is_some_and(|p| p.cuelist.iter().any(|c| active.contains(c))))
+                on(e.show().pages.get(pages[0]).is_some_and(|p| p.cuelist.iter().any(|c| active.contains(c))))
             }
             Action::Blackout => on(e.blackout),
             Action::Freeze => on(e.is_frozen()),
@@ -574,7 +575,7 @@ impl Midi {
             Action::CueLevel { cue } => e.cue_level(*cue).unwrap_or(0.0),
             Action::Tempo { low, high } if low != high => ((e.bpm - low) / (high - low)).clamp(0.0, 1.0),
             Action::Everywhere { modifier } => {
-                let first = on_page(e.show(), page, *modifier).into_iter().next();
+                let first = on_pages(e.show(), pages, *modifier).into_iter().next();
                 let v = first.and_then(|of| e.show().all_modifiers().find(|m| m.id == of)).map(|m| e.modifier(m, *modifier));
                 modifier.place(v.unwrap_or(modifier.neutral()))
             }
@@ -584,7 +585,7 @@ impl Midi {
 
     /// Lights buttons and moves motor faders. Sends changes only.
     fn feedback(&self, mut send: impl FnMut(Option<&str>, &[u8])) {
-        let (show, page) = (self.live.show(), self.live.page());
+        let (show, pages) = (self.live.show(), self.live.pages());
         let mut want: BTreeMap<(Option<String>, String), (&Binding, f64)> = BTreeMap::new();
         let any_shift = show.midi.iter().any(|b| b.shift);
         for b in show.midi.iter().filter(|b| b.feedback) {
@@ -595,11 +596,11 @@ impl Midi {
                 continue;
             }
             // One button can have a job on each page.
-            let hidden = b.action.cue().is_some_and(|c| elsewhere(&show, c, page).is_some());
+            let hidden = b.action.cue().is_some_and(|c| elsewhere(&show, c, &pages).is_some());
             let level = match b.action {
                 Action::Shift if shifted => 1.0,
                 _ if hidden => 0.0,
-                _ => self.now(&b.action, page),
+                _ => self.now(&b.action, &pages),
             };
             let w = want.entry((b.input.clone(), describe(&b.control))).or_insert((b, 0.0));
             if level > w.1 {
@@ -626,11 +627,11 @@ impl Midi {
     /// Sends what the show wants others to know, when something goes on or
     /// off. How things are when a show opens is no news.
     pub fn announce(&self, mut send: impl FnMut(&str, &[u8])) {
-        let (show, page) = (self.live.show(), self.live.page());
+        let (show, pages) = (self.live.show(), self.live.pages());
         let mut states: Vec<(Action, bool)> = vec![];
         for o in &show.midi_out {
             if !states.iter().any(|s| s.0 == o.action) {
-                states.push((o.action.clone(), self.now(&o.action, page) > 0.0));
+                states.push((o.action.clone(), self.now(&o.action, &pages) > 0.0));
             }
         }
         let (before, mut out) = {

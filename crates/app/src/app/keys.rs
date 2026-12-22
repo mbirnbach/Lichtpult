@@ -23,10 +23,10 @@ fn downs(ctx: &Context) -> Vec<(Key, Modifiers)> {
 impl App {
     /// Lets go of keys that came up, also when another window takes them.
     pub fn keys_up(&mut self, ctx: &Context) {
-        let gone: Vec<Key> = ctx.input(|i| self.keys_down.iter().map(|k| k.0).filter(|k| !i.focused || !i.key_down(*k)).collect());
-        let (up, down) = std::mem::take(&mut self.keys_down).into_iter().partition(|k| gone.contains(&k.0));
+        let (up, down): (Vec<_>, Vec<_>) = std::mem::take(&mut self.keys_down).into_iter()
+            .partition(|k| ctx.input_for(k.1, |i| !i.focused || !i.key_down(k.0)));
         self.keys_down = down;
-        for (_, job) in up {
+        for (_, _, job) in up {
             let _ = self.midi.key(&job, false);
         }
     }
@@ -45,7 +45,7 @@ impl App {
                 if let Err(e) = self.midi.key(&k.action, true) {
                     self.tell(e, true);
                 }
-                self.keys_down.push((key, k.action.clone()));
+                self.keys_down.push((key, ctx.viewport_id(), k.action.clone()));
                 used.push(n.clone());
             }
         }

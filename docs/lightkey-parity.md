@@ -17,7 +17,9 @@ real show first.
 - [x] Locking with a password, also down to the Live page only; buttons that need unlocking
 - [ ] Unlocking with Touch ID or Apple Watch
 - [x] Full screen
-- [ ] Live page and preview in windows of their own
+- [x] Live pages and the preview in windows of their own, several pages playing at once; the
+  windows come back with the show
+- [ ] Several Live pages side by side in one window
 - [x] Importing Lightkey's own keyboard shortcuts
 
 ## Making looks

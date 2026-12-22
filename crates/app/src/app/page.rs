@@ -51,7 +51,7 @@ impl App {
         }).collect());
         let now = ctx.input(|i| i.time);
         // The page was turned, or the slider is gone.
-        if self.spot_slider.is_some_and(|k| !self.page_sliders(&self.show).iter().any(|s| (s.1.id, s.2) == k)) {
+        if self.spot_slider.is_some_and(|k| !self.page_sliders(&self.show, self.live.page()).iter().any(|s| (s.1.id, s.2) == k)) {
             (self.spot_slider, self.typed_value) = (None, None);
         }
         for (key, repeat, m) in events {
@@ -108,7 +108,7 @@ impl App {
             Some(Spot::List) => show.pages.get(self.live.page()).map(|p| p.modifiers.id),
             None => None,
         };
-        let mut all: Vec<(Uuid, Modifier)> = self.page_sliders(&show).iter().map(|s| (s.1.id, s.2)).collect();
+        let mut all: Vec<(Uuid, Modifier)> = self.page_sliders(&show, self.live.page()).iter().map(|s| (s.1.id, s.2)).collect();
         if all.is_empty() {
             return self.tell("There are no sliders on this page".into(), false);
         }
@@ -125,7 +125,7 @@ impl App {
     fn push_slider(&mut self, by: f64) {
         let Some((of, m)) = self.spot_slider else { return };
         let show = self.show.clone();
-        let Some(v) = self.page_sliders(&show).iter().find(|s| (s.1.id, s.2) == (of, m)).map(|s| self.live.read(|e| e.modifier(s.1, m))) else {
+        let Some(v) = self.page_sliders(&show, self.live.page()).iter().find(|s| (s.1.id, s.2) == (of, m)).map(|s| self.live.read(|e| e.modifier(s.1, m))) else {
             self.spot_slider = None;
             return;
         };
@@ -224,7 +224,7 @@ impl App {
                     if let Err(e) = self.midi.key(&job, true) {
                         self.tell(e, true);
                     }
-                    self.keys_down.push((Key::Space, job));
+                    self.keys_down.push((Key::Space, ViewportId::ROOT, job));
                 } else {
                     self.run(Command::Toggle { cue: c.to_string(), fade: None });
                 }

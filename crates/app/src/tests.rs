@@ -2325,3 +2325,106 @@ fn second_jobs_and_clips() {
     live.undo(false).unwrap();
     assert_eq!(live.show().midi.len(), 4);
 }
+
+/// The small show with a second page: a button, one that flashes, and a list.
+fn two_pages() -> Show {
+    let mut s = small();
+    let preset = Uuid::from_u128(21);
+    let page = s.add_page("Band");
+    s.add_button(page, "Warm", vec![preset], None).unwrap();
+    let hit = s.add_button(page, "Hit", vec![preset], None).unwrap();
+    for name in ["Song 1", "Song 2"] {
+        s.add_to_cuelist(page, None, name, vec![preset]).unwrap();
+    }
+    for c in s.cues.values_mut() {
+        (c.fade_in, c.fade_out) = (0.0, 0.0);
+    }
+    s.cues.get_mut(&hit).unwrap().flash = true;
+    s
+}
+
+#[test]
+fn a_second_live_window() {
+    let (mut h, live) = harness(two_pages());
+    let on = || live.read(|e| {
+        let mut v: Vec<String> = e.active_cues().iter().map(|c| e.show().cues[c].name.clone()).collect();
+        v.sort();
+        v
+    });
+    click(&mut h, "Half");
+    assert!(h.query_by_label("Warm").is_none());
+    h.state_mut().as_mut().unwrap().new_live_window();
+    h.run_steps(4);
+    // It shows the page that was not on show yet; the main window stays.
+    assert_eq!(live.pages(), [0, 1]);
+    shot(&mut h, "second_live");
+    click(&mut h, "Warm");
+    assert_eq!(on(), ["Half", "Warm"]);
+    // Held down there, it lasts as long as the finger does.
+    let hit = h.get_by_label("Hit").rect().center();
+    h.hover_at(hit);
+    h.drag_at(hit);
+    h.run_steps(3);
+    assert_eq!(on(), ["Half", "Hit", "Warm"]);
+    h.drop_at(hit);
+    h.run_steps(3);
+    assert_eq!(on(), ["Half", "Warm"]);
+    // Its cuelist runs by itself.
+    click(&mut h, "Start");
+    assert_eq!(on(), ["Half", "Song 1", "Warm"]);
+    assert_eq!(live.page(), 0);
+    // Another page there takes the light of the first with it.
+    click(&mut h, "Main in window 2");
+    assert_eq!((live.pages(), on()), (vec![0, 0], vec!["Half".to_string()]));
+    click(&mut h, "Band in window 2");
+    assert_eq!(on(), ["Half", "Song 1", "Warm"]);
+    // Closed, it is as if one left the page.
+    let ctx = h.ctx.clone();
+    let app = h.state_mut().as_mut().unwrap();
+    app.close_front(&ctx);
+    assert_eq!(live.pages(), [0, 1], "the main window is in front here and stays");
+    app.close_window(0);
+    h.run_steps(3);
+    assert_eq!((live.pages(), on()), (vec![0], vec!["Half".to_string()]));
+    assert!(h.query_by_label("Warm").is_none());
+}
+
+#[test]
+fn windows_come_back_with_their_show() {
+    let dir = std::env::temp_dir().join(format!("lichtwerk-test-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (file, other, book) = (dir.join("club.json"), dir.join("other.json"), dir.join("last.json"));
+    std::fs::write(&file, serde_json::to_vec(&two_pages()).unwrap()).unwrap();
+    std::fs::write(&other, serde_json::to_vec(&small()).unwrap()).unwrap();
+    let (mut h, _) = harness(Show::default());
+    let app = h.state_mut().as_mut().unwrap();
+    app.remember(Some(book.clone()));
+    app.open(&file);
+    app.new_live_window();
+    app.toggle_preview_window();
+    h.run_steps(4);
+    shot(&mut h, "preview_window");
+    assert_eq!(h.state().as_ref().unwrap().kept_windows().len(), 2);
+    h.state_mut().as_mut().unwrap().quit();
+
+    let (mut h, live) = harness(Show::default());
+    let app = h.state_mut().as_mut().unwrap();
+    app.remember(Some(book.clone()));
+    app.open(&other);
+    assert!(app.kept_windows().is_empty(), "they belong to the other show");
+    app.open(&file);
+    assert_eq!((app.kept_windows().len(), live.pages()), (2, vec![0, 1]));
+    h.run_steps(3);
+    // The preview alone goes; its place says nothing about pages.
+    let app = h.state_mut().as_mut().unwrap();
+    app.toggle_preview_window();
+    assert_eq!((app.kept_windows().len(), live.pages()), (1, vec![0, 1]));
+    app.close_window(0);
+    app.quit();
+    let (mut h, live) = harness(Show::default());
+    let app = h.state_mut().as_mut().unwrap();
+    app.remember(Some(book));
+    app.open(&file);
+    assert!(app.kept_windows().is_empty() && live.pages().len() == 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
