@@ -2732,3 +2732,102 @@ fn hue_lights_from_link_to_light() {
     assert!(live.bridges().is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn watch_the_dmx() {
+    let (mut h, live) = harness(small());
+    live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec!["L10".into()], values: [("dimmer".to_string(), 0.5.into())].into(), leds: vec![] }).unwrap();
+    wait("the values", || live.dmx_now().get(&1).is_some_and(|d| d[0] > 100));
+    h.state_mut().as_mut().unwrap().look.monitor = true;
+    h.run_steps(3);
+    // The first channel; the table says whose it is.
+    let at = h.get_by_label("DMX values").rect().min + Vec2::new(45.0, 8.0);
+    h.hover_at(at);
+    std::thread::sleep(Duration::from_millis(600));
+    h.run_steps(5);
+    assert!(h.query_by_label_contains("L10: Brightness").is_some(), "tells whose channel it is");
+    shot(&mut h, "dmx_monitor");
+    // What a desk sends can be watched as well.
+    h.state_mut().as_mut().unwrap().midi().dmx(3, &[7; 24]);
+    h.run_steps(3);
+    click(&mut h, "Universe to watch");
+    click(&mut h, "Universe 3, coming in");
+    assert!(h.query_by_label("Universe to watch").is_some());
+    shot(&mut h, "dmx_monitor_in");
+    click(&mut h, "Universe to watch");
+    click(&mut h, "Universe 1");
+    click(&mut h, "Only the selected lights");
+    assert!(h.query_by_label_contains("Select lights in the preview").is_some());
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(3);
+    assert!(h.query_by_label("L11, universe 1").is_some());
+    shot(&mut h, "dmx_monitor_lights");
+}
+
+#[test]
+fn the_control_log() {
+    let (mut h, live) = harness(small());
+    let midi = h.state().as_ref().unwrap().midi();
+    live.edit("t", |s| {
+        s.midi.push(lichtwerk_core::midi::Binding::new(None, lichtwerk_core::midi::Control::Note { channel: 1, note: 36 }, lichtwerk_core::midi::Action::Cue { cue: Uuid::from_u128(30), how: lichtwerk_core::midi::How::Toggle }));
+        Ok(())
+    }).unwrap();
+    h.state_mut().as_mut().unwrap().toggle_log();
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("Nothing yet").is_some());
+    midi.receive("Launchpad", &[0x90, 36, 100]);
+    midi.receive("Launchpad", &[0x90, 40, 100]);
+    h.run_steps(3);
+    assert!(h.query_by_label("Half on").is_some());
+    click(&mut h, "Set a mark");
+    midi.dmx(1, &[0]);
+    midi.dmx(1, &[9]);
+    h.run_steps(3);
+    shot(&mut h, "control_log");
+    h.get_all_by_label("OSC").next().unwrap().click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Half on").is_none() && h.query_by_label("Mark").is_some());
+    click(&mut h, "Everything");
+    h.get_by_label("Find in the log").click();
+    h.run_steps(2);
+    h.get_by_label("Find in the log").type_text("half");
+    h.run_steps(3);
+    assert!(h.query_by_label("Half on").is_some() && h.query_by_label("nothing is assigned to this").is_none());
+    click(&mut h, "Pause");
+    let n = live.log.since(0).unwrap().1.len();
+    midi.receive("Launchpad", &[0x90, 36, 100]);
+    assert_eq!(live.log.since(0).unwrap().1.len(), n);
+    click(&mut h, "Go on");
+    click(&mut h, "Clear the log");
+    assert!(h.query_by_label_contains("Nothing yet").is_some());
+    h.state_mut().as_mut().unwrap().toggle_log();
+    assert!(!live.log.is_on());
+}
+
+#[test]
+fn controls_as_a_file() {
+    let file = std::env::temp_dir().join(format!("lichtwerk-test-{}.json", Uuid::new_v4()));
+    let (mut h, live) = harness(small());
+    live.edit("t", |s| {
+        s.midi.push(lichtwerk_core::midi::Binding::new(None, lichtwerk_core::midi::Control::Note { channel: 1, note: 36 }, lichtwerk_core::midi::Action::Cue { cue: Uuid::from_u128(30), how: lichtwerk_core::midi::How::Toggle }));
+        Ok(())
+    }).unwrap();
+    h.run_steps(3);
+    h.state_mut().as_mut().unwrap().write_controls(&file);
+    let mut other = small();
+    other.cues.clear();
+    other.pages.clear();
+    let (mut h2, live2) = harness(other);
+    h2.state_mut().as_mut().unwrap().read_controls(&file);
+    assert_eq!((live2.show().midi.len(), live2.show().midi_sets.len()), (0, 2));
+    h.state_mut().as_mut().unwrap().read_controls(&file);
+    assert_eq!(live.show().midi.iter().map(|b| b.set.as_str()).collect::<Vec<_>>(), ["Standard", "Controls"]);
+    h.state_mut().as_mut().unwrap().midi_open = true;
+    h.run_steps(3);
+    shot(&mut h, "controls_file");
+    std::fs::write(&file, "x").unwrap();
+    h.state_mut().as_mut().unwrap().read_controls(&file);
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("no file with controls").is_some());
+    std::fs::remove_file(&file).unwrap();
+}

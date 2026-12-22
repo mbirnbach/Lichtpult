@@ -3,7 +3,7 @@
 //! Bonjour. Messages are JSON objects, one after the other without a mark
 //! between them; see os2l.org.
 
-use crate::{Command, Live};
+use crate::{log::{Came, Kind}, Command, Live};
 use lichtwerk_core::{Os2lFrom, Show};
 use serde_json::{json, Value as Json};
 use std::{
@@ -212,19 +212,26 @@ impl Os2l {
     }
 
     pub fn receive(&self, m: &Json) {
+        let came = self.act(m);
+        self.live.log.add(Kind::Os2l, || (String::new(), m.to_string(), came));
+    }
+
+    fn act(&self, m: &Json) -> Came {
         match m["evt"].as_str() {
             Some("beat") => {
-                let Some(bpm) = m["bpm"].as_f64().filter(|b| (20.0..=400.0).contains(b)) else { return };
+                let Some(bpm) = m["bpm"].as_f64().filter(|b| (20.0..=400.0).contains(b)) else { return Came::Failed("a beat needs a tempo from 20 to 400".into()) };
                 self.live.bar_at(bpm, m["pos"].as_f64().filter(|p| p.abs() < 1e9));
                 let mut s = crate::lock(&self.state);
                 (s.status.bpm, s.beat) = (Some(bpm), self.live.now());
+                Came::Done(format!("beat at {bpm:.0} bpm"))
             }
             Some("btn") => {
                 let r = self.button(m["name"].as_str().unwrap_or(""), m["page"].as_str().unwrap_or(""), m["state"].as_str());
-                crate::lock(&self.state).status.last = Some(r);
+                crate::lock(&self.state).status.last = Some(r.clone());
+                r.map_or_else(Came::Failed, Came::Done)
             }
             // "cmd" has numbers that each lighting program gives its own meaning.
-            _ => {}
+            _ => Came::Nothing("Lichtwerk does not use this message"),
         }
     }
 

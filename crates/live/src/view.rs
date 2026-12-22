@@ -778,6 +778,55 @@ pub fn light_types(show: &Show, library: &[Arc<Profile>]) -> Vec<Arc<Profile>> {
     all
 }
 
+/// What the channel at `offset` of a light does, in words.
+pub fn channel_name(show: &Show, f: &Fixture, offset: u16) -> String {
+    use Function::*;
+    let Some((p, m)) = show.mode(f) else { return "unknown".into() };
+    let foot = m.footprint.max(1);
+    let (led, at) = if p.per_pixel { (Some(offset / foot + 1), offset % foot) } else { (None, offset) };
+    let nth = |what: &str, n: u8| if n == 0 { what.to_string() } else { format!("{what} {}", n + 1) };
+    let Some(c) = m.channels.iter().find(|c| c.offset == at) else { return "not used".into() };
+    let name = match &c.function {
+        Dimmer => "Brightness".into(),
+        DimmerFine => "Brightness, fine".into(),
+        Color(c) => c.chars().enumerate().flat_map(|(i, c)| (i > 0 && c.is_uppercase()).then_some(' ').into_iter().chain([if i > 0 { c.to_ascii_lowercase() } else { c }])).collect(),
+        ColorTemperature => "Color temperature".into(),
+        GreenSaturation => "Green".into(),
+        XfadeToColor => "White to color".into(),
+        Pan => "Pan".into(),
+        PanFine => "Pan, fine".into(),
+        Tilt => "Tilt".into(),
+        TiltFine => "Tilt, fine".into(),
+        Zoom => "Zoom".into(),
+        ZoomFine => "Zoom, fine".into(),
+        Focus => "Focus".into(),
+        FocusFine => "Focus, fine".into(),
+        Iris => "Iris".into(),
+        IrisFine => "Iris, fine".into(),
+        Frost => "Frost".into(),
+        Fog => "Fog".into(),
+        Shutter => "Shutter".into(),
+        ColorWheel(n) => nth("Color wheel", *n),
+        Gobo(n) => nth("Gobo wheel", *n),
+        GoboRotation(n) => nth("Gobo rotation", *n),
+        GoboAngle(n) => nth("Gobo angle", *n),
+        GoboShake(n) => nth("Gobo shake", *n),
+        Prism(n) => nth("Prism", *n),
+        PrismRotation(n) => nth("Prism rotation", *n),
+        PrismAngle(n) => nth("Prism angle", *n),
+        InfinitePan => "Endless pan".into(),
+        InfiniteTilt => "Endless tilt".into(),
+        MoveSpeed => "Movement speed".into(),
+        Command => "Lamp and reset".into(),
+        Extra(s) | Unsupported(s) => s.clone(),
+    };
+    let beam = match c.beams[..] {
+        [b] if show.beam_count(f) > 1 && !p.per_pixel => Some(b + 1),
+        _ => led,
+    };
+    beam.map_or(name.clone(), |b| format!("{name}, LED {b}"))
+}
+
 pub fn type_name(p: &Profile) -> String {
     format!("{} {}", p.manufacturer, p.name).trim().to_string()
 }

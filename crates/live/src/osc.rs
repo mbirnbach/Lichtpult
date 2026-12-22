@@ -1,7 +1,7 @@
 //! OSC over UDP and TCP, with the addresses Lightkey documents in its user guide, so
 //! existing QLab, TouchOSC and Ableton setups keep working.
 
-use crate::{view, Command, Live};
+use crate::{log::{Came, Kind}, view, Command, Live};
 use lichtwerk_core::*;
 use rosc::{OscPacket, OscType};
 use std::{collections::BTreeSet, io::{self, Read}, net::{SocketAddr, TcpListener, TcpStream, UdpSocket}, sync::Arc};
@@ -23,10 +23,8 @@ pub fn serve(live: Arc<Live>, addr: SocketAddr) -> io::Result<SocketAddr> {
         let mut buf = [0; 65536];
         loop {
             // Errors here are about single packets, not the socket.
-            let Ok((n, _)) = socket.recv_from(&mut buf) else { continue };
-            if let Ok((_, p)) = rosc::decoder::decode_udp(&buf[..n]) {
-                packet(&live, p, 0);
-            }
+            let Ok((n, from)) = socket.recv_from(&mut buf) else { continue };
+            read(&live, &buf[..n], from);
         }
     });
     Ok(bound)
@@ -45,7 +43,8 @@ fn listen(live: Arc<Live>, l: TcpListener) {
             if Arc::strong_count(&here) <= MOST_CLIENTS {
                 let (live, here) = (live.clone(), here.clone());
                 std::thread::spawn(move || {
-                    stream(&live, s);
+                    let from = s.peer_addr().unwrap_or(SocketAddr::from(([0, 0, 0, 0], 0)));
+                    stream(&live, s, from);
                     drop(here);
                 });
             }
@@ -53,7 +52,7 @@ fn listen(live: Arc<Live>, l: TcpListener) {
     });
 }
 
-fn stream(live: &Live, mut s: TcpStream) {
+fn stream(live: &Live, mut s: TcpStream, from: SocketAddr) {
     let (mut buf, mut some, mut slip) = (vec![], [0; 4096], None);
     loop {
         match s.read(&mut some) {
@@ -63,12 +62,24 @@ fn stream(live: &Live, mut s: TcpStream) {
             Err(_) => return,
         }
         let Some(all) = unpack(&mut buf, &mut slip) else { return };
-        for p in all {
-            if let Ok((_, p)) = rosc::decoder::decode_udp(&p) {
-                packet(live, p, 0);
-            }
-        }
+        all.iter().for_each(|p| read(live, p, from));
     }
+}
+
+fn read(live: &Live, bytes: &[u8], from: SocketAddr) {
+    match rosc::decoder::decode_udp(bytes) {
+        Ok((_, p)) => packet(live, p, from, 0),
+        Err(_) => live.log.add(Kind::Osc, || (from.to_string(), format!("{} bytes", bytes.len()), Came::Failed("this is not OSC".into()))),
+    }
+}
+
+/// As people write it: address, then the values.
+fn written(addr: &str, args: &[OscType]) -> String {
+    args.iter().fold(addr.to_string(), |s, a| s + " " + &match a {
+        OscType::String(s) => format!("\"{s}\""),
+        OscType::Bool(b) => b.to_string(),
+        a => number(a).map_or("?".into(), |n| ((n * 1e4).round() / 1e4).to_string()),
+    })
 }
 
 /// Takes whole packets off the front. OSC 1.1 ends each with a mark (SLIP),
@@ -111,20 +122,31 @@ fn unpack(buf: &mut Vec<u8>, slip: &mut Option<bool>) -> Option<Vec<Vec<u8>>> {
     (buf.len() <= LONGEST + 4).then_some(out)
 }
 
-fn packet(live: &Live, p: OscPacket, depth: usize) {
+fn packet(live: &Live, p: OscPacket, from: SocketAddr, depth: usize) {
     match p {
         OscPacket::Message(m) => {
-            if let Err(e) = handle(live, &m.addr, &m.args) {
+            let r = run(live, &m.addr, &m.args);
+            if let Err(e) = &r {
                 eprintln!("OSC {}: {e}", m.addr);
             }
+            live.log.add(Kind::Osc, || (from.to_string(), written(&m.addr, &m.args), match r {
+                Ok(done) if done.is_empty() => Came::Nothing("nothing here to change"),
+                Ok(done) => Came::Done(done.join(", ")),
+                Err(e) => Came::Failed(e),
+            }));
         }
-        OscPacket::Bundle(b) if depth < 8 => b.content.into_iter().for_each(|p| packet(live, p, depth + 1)),
+        OscPacket::Bundle(b) if depth < 8 => b.content.into_iter().for_each(|p| packet(live, p, from, depth + 1)),
         OscPacket::Bundle(_) => {}
     }
 }
 
 /// Runs one message. Returns how many cues, presets or pages it reached.
 pub fn handle(live: &Live, addr: &str, args: &[OscType]) -> Result<usize, String> {
+    run(live, addr, args).map(|done| done.len())
+}
+
+/// Tells what was done.
+fn run(live: &Live, addr: &str, args: &[OscType]) -> Result<Vec<String>, String> {
     if let Some((cues, what @ ("skip" | "unskip"))) = addr.rsplit_once('/') {
         return skip(live, cues, what == "skip");
     }
@@ -138,14 +160,17 @@ pub fn handle(live: &Live, addr: &str, args: &[OscType]) -> Result<usize, String
             _ => plan(&here, addr)?,
         }
     };
-    let n = commands.len();
     // One cue that refuses must not keep the others from running.
-    let errors: Vec<String> = commands.into_iter().filter_map(|c| live.apply(c).err()).collect();
-    if errors.is_empty() { Ok(n) } else { Err(errors.join("; ")) }
+    let (mut done, mut errors) = (vec![], vec![]);
+    commands.into_iter().for_each(|c| match live.apply(c) {
+        Ok(s) => done.push(s),
+        Err(e) => errors.push(e),
+    });
+    if errors.is_empty() { Ok(done) } else { Err(errors.join("; ")) }
 }
 
 /// Lets the cuelist pass over cues, or not any more.
-fn skip(live: &Live, cues: &str, on: bool) -> Result<usize, String> {
+fn skip(live: &Live, cues: &str, on: bool) -> Result<Vec<String>, String> {
     let (show, active) = live.read(|e| (e.show_arc(), e.active_cues().into_iter().collect()));
     let pages = live.pages();
     let here = Here { show: &show, pages: &pages, active: &active, args: &[] };
@@ -162,7 +187,7 @@ fn skip(live: &Live, cues: &str, on: bool) -> Result<usize, String> {
             Ok(())
         })?;
     }
-    Ok(hits.len())
+    Ok(hits.iter().filter_map(|c| show.cues.get(c)).map(|c| format!("{} {}", c.name, if on { "is skipped" } else { "is not skipped" })).collect())
 }
 
 fn number(a: &OscType) -> Option<f64> {

@@ -206,6 +206,10 @@ thread, so a slow window does not disturb the output.
 - **Faders for hue and saturation remember the colour they made** (`State::colors`), because white
   has no hue. It counts as long as the light still has that colour. Endless knobs on a wheel remember
   where they aim between two slots (`State::aimed`).
+- **A control set in a file carries names** (`Show::write_controls`), as ids differ from show to show.
+  Reading looks for the same id first, then the same name, for a cue also on another page.
+- **The control log costs nothing while closed** (`live/log.rs`): the text is only made when someone
+  looks. It keeps the last 1000 messages. Ticks of a MIDI clock stay out; they would bury all else.
 - **Clips for Ableton Live are notes on channel 16** whose velocity tells them apart once the 128
   notes are used up (`clips.rs`). Which clip has which note is part of the show, so sets stay right.
 - **MIDI on macOS needs the main thread.** New devices are only reported to the thread that

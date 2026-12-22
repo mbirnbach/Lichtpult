@@ -2,7 +2,7 @@
 //! input, and to a port of its own that other programs can send to. Lighting
 //! desks come in here as well, see [`Midi::dmx`].
 
-use crate::{elsewhere, view, Command, Live};
+use crate::{elsewhere, log::{Came, Kind}, view, Command, Live};
 use lichtwerk_core::{midi::*, modify::hsb, pattern::ColorModel, Modifier, PresetBody, Show};
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 use std::{
@@ -117,6 +117,20 @@ pub fn describe(c: &Control) -> String {
     format!("{what}, channel {}", c.channel())
 }
 
+/// A message in words, or its bytes if it is an unusual one.
+fn written(bytes: &[u8]) -> String {
+    match (Event::read(bytes), bytes) {
+        (Some(e), _) => format!("{}: {}", describe(&e.control), e.raw),
+        (_, [0xfa]) => "Clock starts".into(),
+        (_, [0xfb]) => "Clock goes on".into(),
+        (_, [0xfc]) => "Clock stops".into(),
+        _ => {
+            let more = if bytes.len() > 16 { " …" } else { "" };
+            bytes.iter().take(16).map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ") + more
+        }
+    }
+}
+
 /// Fits what was operated to what it should control.
 pub fn binding(show: &Show, action: Action, with: Learned) -> Result<Binding, String> {
     let action = match (action, with.fader) {
@@ -194,8 +208,14 @@ impl Midi {
                     ports.scan(&m);
                 }
                 turn = turn.wrapping_add(1);
-                m.feedback(|port, bytes| ports.send(port, bytes));
-                m.announce(|port, bytes| ports.send(Some(port), bytes));
+                m.feedback(|port, bytes| {
+                    m.told(port, bytes);
+                    ports.send(port, bytes);
+                });
+                m.announce(|port, bytes| {
+                    m.told(Some(port), bytes);
+                    ports.send(Some(port), bytes);
+                });
                 std::thread::sleep(Duration::from_millis(25));
             }
             m.dark(|port, bytes| ports.send(port, bytes));
@@ -276,11 +296,17 @@ impl Midi {
 
     pub fn receive(&self, input: &str, bytes: &[u8]) {
         let now = self.live.now();
+        let odd = |came| self.live.log.add(Kind::Midi, || (input.into(), written(bytes), came));
         if let [b @ 0xf8..=0xff] = bytes {
+            // The clock ticks 24 times a beat, which would bury all else.
+            if !matches!(b, 0xf8 | 0xfe) {
+                odd(Came::Nothing(if self.live.show().midi_clock { "part of the clock" } else { "the show does not follow MIDI clock" }));
+            }
             return self.clock(input, *b, now);
         }
-        if let Some(e) = Event::read(bytes) {
-            self.event(input, e, now);
+        match Event::read(bytes) {
+            Some(e) => self.event(input, e, now),
+            None => odd(Came::Nothing("Lichtwerk does not use this message")),
         }
     }
 
@@ -302,7 +328,23 @@ impl Midi {
         changed.into_iter().for_each(|e| self.event(DMX_INPUT, e, now));
     }
 
+    /// What was sent back or to others.
+    fn told(&self, to: Option<&str>, bytes: &[u8]) {
+        self.live.log.add(Kind::Midi, || (to.unwrap_or("all controllers").into(), written(bytes), Came::Sent));
+    }
+
+    /// The values that came in last, by universe.
+    pub fn dmx_now(&self) -> BTreeMap<u16, Vec<u8>> {
+        crate::lock(&self.state).dmx.iter().map(|(u, v)| (*u, v.clone())).collect()
+    }
+
     fn event(&self, input: &str, e: Event, now: f64) {
+        let came = self.act(input, e, now);
+        let kind = if input == DMX_INPUT { Kind::Dmx } else { Kind::Midi };
+        self.live.log.add(kind, || (if kind == Kind::Dmx { String::new() } else { input.into() }, format!("{}: {}", describe(&e.control), e.raw), came));
+    }
+
+    fn act(&self, input: &str, e: Event, now: f64) -> Came {
         let key = (input.to_string(), e.control);
         let show = self.live.show();
         let set = self.set_of(&show);
@@ -317,7 +359,7 @@ impl Midi {
                 (Some(false), false) => drop(s.shift.remove(input)),
                 _ => {}
             }
-            return;
+            return Came::Done(if s.shift.contains(input) { "Shift held" } else { "Shift let go" }.into());
         }
         let shifted = self.shifted(&show, Some(input));
         {
@@ -331,7 +373,7 @@ impl Midi {
                     }
                     s.learning.as_mut().into_iter().for_each(|l| l.push((input.into(), e, now)));
                 }
-                return;
+                return Came::Nothing("being assigned");
             }
             if matches!(e.control, Control::Cc { cc: 0..32, .. }) {
                 s.coarse.insert(key.clone(), e.raw);
@@ -341,7 +383,7 @@ impl Midi {
         let set = self.set_for(&show, set, &key, &e);
         let all: Vec<&Binding> = show.midi.iter().filter(|b| b.counts_in(&set) && b.from(input) && b.near(&e)).collect();
         if all.is_empty() {
-            return;
+            return Came::Nothing("nothing is assigned to this");
         }
         let shift = self.layer(&key, &all, &e, shifted);
         // The end of a note ends the clip that began last.
@@ -358,10 +400,12 @@ impl Midi {
             }
             _ => None,
         };
-        let mut pressed = false;
+        let (mut pressed, mut out_of_sight) = (false, false);
+        let (mut done, mut problems) = (vec![], vec![]);
         let mut before: HashMap<Control, Option<bool>> = HashMap::new();
         for b in all.iter().filter(|b| b.shift == shift) {
             let hidden = b.action.cue().is_some_and(|c| elsewhere(&show, c, &pages).is_some());
+            out_of_sight |= hidden;
             let r = if b.action.is_level() {
                 if hidden { continue }
                 let Some(level) = self.level(b, &key, &e) else { continue };
@@ -401,8 +445,12 @@ impl Midi {
                     _ => continue,
                 }
             };
-            if let Err(problem) = r {
-                eprintln!("{} {}: {problem}", describe(&b.control), e.raw);
+            match r {
+                Ok(s) => done.push(s),
+                Err(problem) => {
+                    eprintln!("{} {}: {problem}", describe(&b.control), e.raw);
+                    problems.push(problem);
+                }
             }
         }
         if !matches!(e.control, Control::Pitch { .. }) && pressed && !all.iter().any(|b| b.action.is_level()) {
@@ -411,6 +459,16 @@ impl Midi {
             for b in &all {
                 s.shown.remove(&(b.input.clone().unwrap_or_default(), b.control));
             }
+        }
+        done.retain(|d| !d.is_empty());
+        if !problems.is_empty() {
+            Came::Failed(problems.join(", "))
+        } else if !done.is_empty() {
+            Came::Done(done.join(", "))
+        } else if out_of_sight {
+            Came::Nothing("its cue is on another page")
+        } else {
+            Came::Nothing("no change")
         }
     }
 

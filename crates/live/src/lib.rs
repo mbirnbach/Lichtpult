@@ -2,6 +2,7 @@
 
 pub mod download;
 pub mod library;
+pub mod log;
 pub mod mcp;
 pub mod midi;
 pub mod os2l;
@@ -247,6 +248,9 @@ pub struct Live {
     outputs: Mutex<Vec<Out>>,
     /// Hue Bridges. Locked after the outputs.
     bridges: Mutex<Vec<(Link, Sender)>>,
+    /// What DMX outputs got last.
+    sent: Mutex<engine::DmxFrame>,
+    pub log: log::Log,
     stop: AtomicBool,
     guard: Mutex<Guard>,
 }
@@ -297,6 +301,8 @@ impl Live {
             started: Instant::now(),
             outputs: Mutex::default(),
             bridges: Mutex::default(),
+            sent: Mutex::default(),
+            log: log::Log::default(),
             stop: AtomicBool::new(false),
             guard: Mutex::default(),
         });
@@ -365,11 +371,17 @@ impl Live {
     fn emit(&self, outs: &mut [Out], mut frame: engine::DmxFrame) {
         let smart = frame.split_off(&(LAST_UNIVERSE + 1));
         outs.iter_mut().for_each(|o| o.send(&frame));
+        *lock(&self.sent) = frame;
         if !smart.is_empty() {
             for (_, b) in lock(&self.bridges).iter_mut() {
                 smart.iter().for_each(|(u, d)| { let _ = b.send(*u, d); });
             }
         }
+    }
+
+    /// The DMX that goes out right now, also if nothing is connected.
+    pub fn dmx_now(&self) -> engine::DmxFrame {
+        lock(&self.sent).clone()
     }
 
     /// The Hue Bridges and how each is doing.

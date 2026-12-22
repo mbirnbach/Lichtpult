@@ -3,6 +3,7 @@
 
 use crate::{model::*, Modifier};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 /// Channel 16 carries Lightkey's Live Triggers, the clips it makes for Ableton Live.
@@ -540,6 +541,68 @@ impl Show {
         Ok(())
     }
 
+    /// A control set for other shows, as a file. Those have other ids, so the
+    /// names of all it needs go with it. Without sets it is all there is.
+    pub fn write_controls(&self, set: &str) -> Vec<u8> {
+        let midi: Vec<&Binding> = self.midi.iter().filter(|b| b.counts_in(set) && b.control.channel() != LIVE_TRIGGERS).collect();
+        let text = serde_json::to_string(&midi).unwrap_or_default();
+        let names: BTreeMap<Uuid, String> = self.names().into_iter().filter(|(id, _)| text.contains(&id.to_string())).collect();
+        let name = if set.is_empty() { "Controls" } else { set };
+        serde_json::to_vec_pretty(&Controls { lichtwerk_controls: 1, name: name.into(), midi: serde_json::to_value(&midi).unwrap_or_default(), names }).unwrap_or_default()
+    }
+
+    /// Adds the control set of such a file. Tells its name, and how many of
+    /// its controls are for something this show does not have.
+    pub fn read_controls(&mut self, file: &[u8]) -> Result<(String, usize), String> {
+        let c: Controls = serde_json::from_slice(file).map_err(|_| "this is no file with controls from Lichtwerk")?;
+        if c.lichtwerk_controls > 1 {
+            return Err("this file is from a newer version of Lichtwerk".into());
+        }
+        let ours = self.names();
+        let by_name: BTreeMap<&str, Uuid> = ours.iter().rev().map(|(id, n)| (n.as_str(), *id)).collect();
+        let known: BTreeSet<Uuid> = ours.iter().map(|o| o.0).collect();
+        // The same show knows them by their ids, others by their names.
+        let find = |id: Uuid| if known.contains(&id) { Some(id) } else {
+            let name = c.names.get(&id)?.as_str();
+            // Better the same cue on another page than none.
+            let page = name.rfind(" on ").map_or(name.len(), |i| i + 4);
+            by_name.get(name).copied().or_else(|| ours.iter().find(|o| page < name.len() && o.1.starts_with(&name[..page])).map(|o| o.0))
+        };
+        let list = c.midi.as_array().ok_or("this file is damaged")?;
+        let new: Vec<Binding> = list.iter().filter_map(|b| serde_json::from_value(translated(b, &find)?).ok()).collect();
+        let base = if c.name.trim().is_empty() { "Controls" } else { c.name.trim() };
+        let name = std::iter::once(base.to_string()).chain((2..).map(|n| format!("{base} {n}")))
+            .find(|n| self.set_name(n, None).is_ok()).ok_or("a control set needs a name")?;
+        self.add_control_set(&name, None)?;
+        let before = self.midi.len();
+        let mut same = 0;
+        for b in new {
+            let b = Binding { set: if b.set.is_empty() && b.action.is_for_all_sets() { String::new() } else { name.clone() }, ..b };
+            if self.midi.contains(&b) { same += 1 } else { self.midi.push(b) }
+        }
+        self.check_bindings();
+        let added = self.midi.len().saturating_sub(before) + same;
+        Ok((name, list.len().saturating_sub(added)))
+    }
+
+    /// Everything a control can be for, in words that mean the same in another
+    /// show. The first of several with one name counts.
+    fn names(&self) -> Vec<(Uuid, String)> {
+        let mut out: Vec<(Uuid, String)> = vec![];
+        for p in &self.pages {
+            out.push((p.modifiers.id, format!("sliders of page {}", p.name)));
+            out.extend(p.frames.iter().map(|f| (f.modifiers.id, format!("frame {}", f.name))));
+            for c in p.cues.iter().chain(&p.cuelist).filter_map(|c| self.cues.get(c)) {
+                // On which page it is tells apart cues of one name.
+                out.push((c.id, format!("cue {} on {}", c.name, p.name)));
+                out.push((c.modifiers.id, format!("sliders of cue {} on {}", c.name, p.name)));
+            }
+        }
+        out.extend(self.presets.iter().map(|(id, p)| (*id, format!("preset {}", p.name))));
+        out.extend(self.fixtures.iter().map(|f| (f.id, format!("light {}", f.name))));
+        out
+    }
+
     fn set_name(&self, name: &str, old: Option<&str>) -> Result<String, String> {
         let name = name.trim();
         if name.is_empty() {
@@ -570,6 +633,38 @@ impl Show {
         keys.retain(|k| there(&k.action));
         midi_out.retain(|o| there(&o.action));
     }
+}
+
+/// A control set as a file.
+#[derive(Serialize, Deserialize)]
+struct Controls {
+    /// The version, which also tells it from other files.
+    lichtwerk_controls: u32,
+    name: String,
+    midi: serde_json::Value,
+    #[serde(default)]
+    names: BTreeMap<Uuid, String>,
+}
+
+/// With the ids of this show. None if something is missing; of a list the rest
+/// is enough.
+fn translated(v: &serde_json::Value, find: &impl Fn(Uuid) -> Option<Uuid>) -> Option<serde_json::Value> {
+    use serde_json::Value as J;
+    Some(match v {
+        J::String(s) => match Uuid::parse_str(s) {
+            Ok(id) => find(id)?.to_string().into(),
+            Err(_) => v.clone(),
+        },
+        J::Array(a) => {
+            let some: Vec<J> = a.iter().filter_map(|x| translated(x, find)).collect();
+            if some.is_empty() && !a.is_empty() {
+                return None;
+            }
+            J::Array(some)
+        }
+        J::Object(o) => J::Object(o.iter().map(|(k, x)| Some((k.clone(), translated(x, find)?))).collect::<Option<_>>()?),
+        _ => v.clone(),
+    })
 }
 
 #[cfg(test)]
@@ -618,6 +713,40 @@ mod tests {
         assert_eq!(s.midi[0].action, Action::Page { page: "C".into() });
         s.remove_page(1).unwrap();
         assert!(s.midi.is_empty());
+    }
+
+    #[test]
+    fn controls_for_another_show() {
+        let show = |cues: &[&str]| {
+            let mut s = Show::default();
+            s.add_page("Main");
+            for c in cues {
+                s.add_to_cuelist(0, None, c, vec![]).unwrap();
+            }
+            s
+        };
+        let id = |s: &Show, n: &str| *s.cues.iter().find(|c| c.1.name == n).unwrap().0;
+        let mut a = show(&["Red", "Blue", "Only here"]);
+        for (note, c) in [(1, "Red"), (2, "Blue"), (3, "Only here")] {
+            a.midi.push(Binding::new(None, Control::Note { channel: 1, note }, Action::Cue { cue: id(&a, c), how: How::Toggle }));
+        }
+        a.midi.push(Binding::new(None, Control::Note { channel: 1, note: 9 }, Action::Shift));
+        a.midi.push(Binding::new(None, Control::Note { channel: LIVE_TRIGGERS, note: 9 }, Action::Tap));
+        let file = a.write_controls("");
+
+        let mut b = show(&["Blue", "Red"]);
+        assert_eq!(b.read_controls(&file), Ok(("Controls".into(), 1)));
+        let ours: Vec<&Binding> = b.midi.iter().filter(|b| b.set == "Controls").collect();
+        assert_eq!(ours.iter().map(|b| b.action.cue().unwrap()).collect::<Vec<_>>(), [id(&b, "Red"), id(&b, "Blue")]);
+        assert_eq!(b.midi.len(), 3, "and Shift, but no clips");
+        // Again is a set of its own, but Shift is there once.
+        assert_eq!(b.read_controls(&file), Ok(("Controls 2".into(), 1)));
+        assert_eq!((b.midi.len(), b.midi_sets.len()), (5, 3));
+        // Back into its own show, all find what they are for.
+        assert_eq!(a.read_controls(&file).unwrap().1, 0);
+        for bad in [&b"{}"[..], b"junk", br#"{"lichtwerk_controls":2,"name":"x","midi":[]}"#, br#"{"lichtwerk_controls":1,"name":"x","midi":7}"#] {
+            assert!(b.read_controls(bad).is_err());
+        }
     }
 
     #[test]

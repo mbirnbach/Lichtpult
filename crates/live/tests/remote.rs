@@ -1143,3 +1143,48 @@ fn assistant_reuses_effects() {
     assert_eq!(p0["in_cues"], json!(["Front Lights"]));
     live.stop();
 }
+
+#[test]
+fn the_log_tells_what_came_of_each_message() {
+    use lichtwerk_live::{log::{Came, Kind}, midi::Midi, os2l::Os2l};
+    use lichtwerk_core::midi::{Action, Binding, Control};
+    let mut s = Show::default();
+    s.midi.push(Binding::new(None, Control::Cc { channel: 1, cc: 7, value: None }, Action::Master));
+    let (live, _) = Live::start(Arc::new(s));
+    let (m, o) = (Midi::new(live.clone()), Os2l::new(live.clone()));
+    m.receive("Pad", &[0xb0, 7, 127]);
+    assert_eq!(live.log.since(0), None, "nobody looks");
+    live.log.set_on(true);
+    m.receive("Pad", &[0xb0, 7, 64]);
+    m.receive("Pad", &[0x90, 5, 100]);
+    m.receive("Pad", &[0xf8]);
+    m.receive("Pad", &[0xf0, 1, 2, 0xf7]);
+    m.dmx(2, &[0, 0]);
+    m.dmx(2, &[0, 9]);
+    o.receive(&serde_json::json!({ "evt": "beat", "bpm": 120.0, "pos": 0 }));
+    o.receive(&serde_json::json!({ "evt": "btn", "name": "Nope" }));
+    // Over the network, only on this computer.
+    let to = osc::serve(live.clone(), "127.0.0.1:0".parse().unwrap()).unwrap();
+    let us = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let say = |addr: &str, args| us.send_to(&rosc::encoder::encode(&rosc::OscPacket::Message(rosc::OscMessage { addr: addr.into(), args })).unwrap(), to).unwrap();
+    say("/output/master", vec![rosc::OscType::Float(0.5)]);
+    say("/output/nonsense", vec![]);
+    us.send_to(b"hello", to).unwrap();
+    let start = std::time::Instant::now();
+    let all = loop {
+        let all = live.log.since(0).unwrap().1;
+        if all.len() == 9 { break all }
+        assert!(start.elapsed().as_secs() < 5, "{all:#?}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    let told: Vec<(Kind, &str)> = all.iter().map(|e| (e.kind.unwrap(), e.what.as_str())).collect();
+    assert_eq!(told[..4], [(Kind::Midi, "Control 7, channel 1: 64"), (Kind::Midi, "Note 5, channel 1: 100"), (Kind::Midi, "f0 01 02 f7"), (Kind::Dmx, "DMX channel 2, universe 2: 9")]);
+    assert_eq!((told[6], told[7].1, told[8].1), ((Kind::Osc, "/output/master 0.5"), "/output/nonsense", "5 bytes"));
+    let good: Vec<bool> = all.iter().map(|e| matches!(e.came, Came::Done(_))).collect();
+    assert_eq!(good, [true, false, false, false, true, false, true, false, false]);
+    assert_eq!(all[1].came, Came::Nothing("nothing is assigned to this"));
+    for i in [5, 7, 8] {
+        assert!(matches!(all[i].came, Came::Failed(_)), "{:?}", all[i]);
+    }
+    live.stop();
+}

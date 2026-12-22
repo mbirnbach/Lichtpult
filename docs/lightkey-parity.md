@@ -66,7 +66,10 @@ real show first.
 - [ ] Announcing OS2L on Windows and Linux (VirtualDJ needs the address there)
 - [x] MIDI: shift button, new Live Triggers, imported bindings for faders, wheels and sliders
 - [x] MIDI: several sets of controls to switch between, faders and buttons for hue, colour wheels and gobos, feedback with chosen notes and colours, leaving a cue out of the clips
-- [ ] MIDI: saving a set of controls as a file for other shows
+- [x] MIDI: saving a set of controls as a file for other shows
+- [x] Control log: all MIDI, OSC, OS2L and DMX input with what came of it (no click through to the
+  binding yet)
+- [x] DMX monitor: a universe that goes out or comes in, or the selected lights by name
 - [x] OSC over TCP, `skip`, lamps, commands and custom properties
 - [ ] OSC: `pause` for lists on hidden pages
 
@@ -74,4 +77,4 @@ real show first.
 
 In Lichtwerk only: Linux and Windows as targets (not yet tested there), AI assistants that know
 where each light is, GDTF and MVR files (read, written and updated), the Open Fixture Library, MIDI clock and sliders for
-modifiers in one row.
+modifiers in one row. RDM would belong here too: Lightkey's guide does not mention it.

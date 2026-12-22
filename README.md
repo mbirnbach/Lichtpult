@@ -138,6 +138,13 @@ something else for another song or another person. Choose the set in the list, o
 job "Next control set". A Shift button and buttons that change the set work in all of them, and so
 does everything with "In every control set" ticked under "Options".
 
+"Control sets > Save as a file…" keeps the set in use for another show. There, cues, presets and lights
+are found by their names; what the other show does not have is left out.
+
+**When something does not react:** View > Control log shows each message from MIDI, OSC, VirtualDJ and a
+lighting desk, and what it did or why nothing happened. View > DMX monitor shows what goes out to the
+lights, channel by channel; point at a channel to see which light it belongs to.
+
 **A Shift button:** choose Add > "Shift button" and press the one on your controller. Hold it while
 you assign a control, and that control gets a second job. "Options" next to each assignment is for
 faders that are upside down or send fine steps (14 bit), endless knobs, and buttons that send
@@ -224,7 +231,8 @@ target/debug/lichtwerk serve show.lightkeyproj --artnet 10.0.0.5     # no window
 | Keys of the computer for cues, presets, pages and more, also from Lightkey projects | |
 | Going on where a show was left after a restart, cues for the start and the end of a show | |
 | Locking with a password, full screen, playing from the keyboard, Live pages and preview in windows of their own | |
-| MIDI controllers with feedback and a Shift button, several sets of controls, sending MIDI, MIDI clock, Ableton Link, VirtualDJ (OS2L), clips for Ableton Live, Lightkey's Live Triggers | MIDI time code |
+| MIDI controllers with feedback and a Shift button, several sets of controls, also as files for other shows, sending MIDI, MIDI clock, Ableton Link, VirtualDJ (OS2L), clips for Ableton Live, Lightkey's Live Triggers | MIDI time code |
+| DMX monitor and a log of everything controllers and other programs send, with what it did | |
 | OSC for cues, sliders, presets, single lights, output and beat, over UDP and TCP; AI over MCP | |
 
 The full list of what Lightkey does and Lichtwerk does not is in

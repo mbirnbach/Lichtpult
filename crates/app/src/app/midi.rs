@@ -403,10 +403,15 @@ impl App {
                     }
                 });
             }
-            ui.label(RichText::new(match &s.last {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(match &s.last {
                 Some((input, what, ago)) if *ago < 5.0 => if input == DMX_INPUT { format!("Received: {what}") } else { format!("Received: {what} from {input}") },
                 _ => "Nothing received just now.".into(),
-            }).color(DIM));
+                }).color(DIM));
+                if ui.button("Control log").on_hover_text("Shows all that comes in, and what it does").clicked() && !self.look.log {
+                    self.toggle_log();
+                }
+            });
             let mut on = self.show.midi_clock;
             ui.horizontal(|ui| {
                 if ui.checkbox(&mut on, "Take the tempo from MIDI clock").changed() {
@@ -475,6 +480,17 @@ impl App {
             if ui.button("New control set").on_hover_text("The same buttons and faders can do something else in each set").clicked() {
                 self.naming = Some(new(None));
             }
+            if !self.show.midi.is_empty() && ui.button("Save as a file…").on_hover_text("For another show, or to share").clicked() {
+                let name = if now.is_empty() { "Controls" } else { &now };
+                if let Some(f) = rfd::FileDialog::new().add_filter("Lichtwerk controls", &["json"]).set_file_name(format!("{name}.controls.json")).save_file() {
+                    self.write_controls(&f);
+                }
+            }
+            if ui.button("Open from a file…").clicked() && !self.refuse() {
+                if let Some(f) = rfd::FileDialog::new().add_filter("Lichtwerk controls", &["json"]).pick_file() {
+                    self.read_controls(&f);
+                }
+            }
             if all.is_empty() {
                 return;
             }
@@ -497,6 +513,28 @@ impl App {
         if remove {
             let r = self.live.edit("Delete control set", |s| s.remove_control_set(&now));
             self.edited(r, "Control set deleted. Undo brings it back");
+        }
+    }
+
+    pub fn write_controls(&mut self, file: &Path) {
+        self.flush();
+        match std::fs::write(file, self.show.write_controls(&self.midi.control_set())) {
+            Ok(()) => self.tell("Controls saved".into(), false),
+            Err(e) => self.tell(format!("Not saved: {e}"), true),
+        }
+    }
+
+    pub fn read_controls(&mut self, file: &Path) {
+        self.flush();
+        let r = std::fs::read(file).map_err(|e| format!("cannot read it: {e}"))
+            .and_then(|b| self.live.edit("Add controls from a file", |s| s.read_controls(&b)));
+        let said = match &r {
+            Ok((name, 0)) => format!("Added \"{name}\""),
+            Ok((name, n)) => format!("Added \"{name}\". Left out {n} for things this show does not have"),
+            Err(_) => String::new(),
+        };
+        if let Some((name, _)) = self.edited(r, &said) {
+            self.midi.choose_set(Some(&name));
         }
     }
 

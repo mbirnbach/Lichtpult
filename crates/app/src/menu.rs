@@ -6,7 +6,7 @@ use eframe::egui::{self, Key, Ui};
 pub enum Action {
     NewShow, Open, Save, SaveAs, Quit,
     SelectAll, SelectNone, SameType, Copy, Paste, Group, Ungroup, SavePreset, Clear,
-    Design, Live, Patch, MoreLights, HueLights, Palette, Connections,
+    Design, Live, Patch, MoreLights, HueLights, Monitor, ControlLog, Palette, Connections,
     Blackout, Freeze, Blind, DropBlind, Always,
     Lock, RemoveLock, FullScreen, LiveWindow, PreviewWindow, CloseWindow,
     TakePresets, UpdatePlan, WritePlan, PrintLights, LampsOn, LampsOff,
@@ -71,6 +71,8 @@ pub const MENU: &[(&str, &[Item])] = &[
         (Action::PreviewWindow, "Preview in a window of its own", None),
         (Action::CloseWindow, "Close this window", Some((false, Key::W))),
         (Action::FullScreen, "Full screen on or off", Some((false, Key::F))),
+        (Action::Monitor, "DMX monitor", None),
+        (Action::ControlLog, "Control log", None),
         (Action::Always, "Always bring back what was on, yes or no", None),
     ]),
 ];
