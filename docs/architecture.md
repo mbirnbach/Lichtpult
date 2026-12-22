@@ -11,7 +11,7 @@ thread, so a slow window does not disturb the output.
                 |
          crates/core                 show model, playback, rendering
                 |
-         crates/output               Art-Net, sACN, USB
+         crates/output               Art-Net, sACN, ESP Net, OLA, USB
 ```
 
 | Crate | Job |
@@ -170,6 +170,12 @@ thread, so a slow window does not disturb the output.
 - **What was on is written down once a second** if it changed, per show file, in `last.json`
   beside the light library. It is offered when the show is opened again and never comes back
   unasked, unless the user chose "Always". It is not part of the show.
+- **Every output has a thread of its own.** `Connection` takes the latest frame and sends it when
+  the interface is ready, so a slow one holds up neither the engine nor the others. It opens the
+  interface again every two seconds after a failure, and sends what is left before it closes.
+  Open DMX cables get their picture again all the time, since they hold nothing themselves.
+- **OLA is a choice, never needed.** It is there for people who already use it, over its own
+  connection and without its libraries.
 - **Blind mode copies the engine.** The copy goes on feeding the outputs, the original takes
   all changes and feeds the preview. Dropping the changes puts the copy back. Blackout,
   freeze and tempo reach both. Edits to the show itself reach the lights at the end.

@@ -2,7 +2,7 @@ use anyhow::{bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
 use lichtwerk_core::{Engine, Show};
 use lichtwerk_live::{mcp, osc, BoxedOutput, Live};
-use lichtwerk_output::{ArtNet, EnttecPro, Sacn};
+use lichtwerk_output::{Connection, Device, Wire};
 use std::{
     net::Ipv4Addr,
     path::{Path, PathBuf},
@@ -102,29 +102,45 @@ struct Outputs {
     /// Send sACN multicast
     #[arg(long, conflicts_with = "sacn")]
     sacn_multicast: bool,
+    /// Send ESP Net to this address
+    #[arg(long)]
+    espnet: Option<Ipv4Addr>,
+    /// Send to the Open Lighting Architecture on this computer
+    #[arg(long)]
+    ola: bool,
     /// Serial port of an Enttec DMX USB Pro compatible interface
     #[arg(long)]
     enttec: Option<String>,
+    /// Serial port of an Open DMX interface or a simple cable
+    #[arg(long, conflicts_with = "enttec")]
+    open_dmx: Option<String>,
+    /// Serial port of a Eurolite USB-DMX512 PRO
+    #[arg(long, conflicts_with_all = ["enttec", "open_dmx"])]
+    eurolite: Option<String>,
     /// Universe sent to the USB interface
-    #[arg(long, default_value_t = 1)]
-    enttec_universe: u16,
+    #[arg(long, alias = "enttec-universe", default_value_t = 1)]
+    usb_universe: u16,
 }
 
 impl Outputs {
     fn open(&self, show: &Show) -> Result<Vec<(String, BoxedOutput)>> {
-        let mut out: Vec<(String, BoxedOutput)> = vec![];
-        if let Some(ip) = self.artnet {
-            out.push((format!("Art-Net {ip}"), Box::new(ArtNet::new(ip)?)));
-        }
+        let mut wires: Vec<Wire> = vec![];
+        wires.extend(self.artnet.map(|address| Wire::ArtNet { address }));
         if self.sacn.is_some() || self.sacn_multicast {
-            let prio = show.universes.first().map_or(100, |u| u.priority);
-            out.push(("sACN".into(), Box::new(Sacn::new(self.sacn, "Lichtwerk", prio)?)));
+            wires.push(Wire::Sacn { address: self.sacn, priority: show.universes.first().map_or(100, |u| u.priority) });
         }
-        if let Some(port) = &self.enttec {
-            let o = EnttecPro::open(port, self.enttec_universe).with_context(|| format!("cannot open {port}"))?;
-            out.push((format!("USB {port}"), Box::new(o)));
+        wires.extend(self.espnet.map(|a| Wire::EspNet { address: Some(a) }));
+        if self.ola {
+            wires.push(Wire::Ola { address: None });
         }
-        Ok(out)
+        for (port, device) in [(&self.enttec, Device::Pro), (&self.open_dmx, Device::Open), (&self.eurolite, Device::Eurolite)] {
+            wires.extend(port.as_ref().map(|p| Wire::Usb { port: p.clone(), device, universe: self.usb_universe }));
+        }
+        wires.iter().map(|w| {
+            let c = Connection::start(w);
+            c.ready().map_err(|e| anyhow::anyhow!("{}: {e}", w.name()))?;
+            Ok((w.name(), Box::new(c) as BoxedOutput))
+        }).collect()
     }
 }
 
@@ -193,6 +209,7 @@ fn play(a: Play) -> Result<()> {
     engine.bpm = a.bpm;
     ids.iter().for_each(|id| { engine.activate(*id, 0.0, None); });
 
+    let mut told: Vec<Option<String>> = vec![None; outputs.len()];
     let period = Duration::from_millis(25);
     let start = Instant::now();
     let mut next = start;
@@ -201,8 +218,13 @@ fn play(a: Play) -> Result<()> {
         let now = start.elapsed().as_secs_f64();
         let frame = engine.tick(now);
         for (u, dmx) in &frame {
-            for (_, o) in &mut outputs {
-                o.send(*u, dmx)?;
+            for (i, (name, o)) in outputs.iter_mut().enumerate() {
+                // They come back by themselves, so a pulled cable is only worth a word.
+                let problem = o.send(*u, dmx).err().map(|e| e.to_string());
+                if problem != told[i] {
+                    eprintln!("{name}: {}", problem.as_deref().unwrap_or("works again"));
+                    told[i] = problem;
+                }
             }
         }
         if outputs.is_empty() && now - printed >= 0.5 {
@@ -221,7 +243,7 @@ fn play(a: Play) -> Result<()> {
     // Leave the rig dark rather than holding the last look.
     for u in engine.show().universes.iter().map(|u| u.number) {
         for (_, o) in &mut outputs {
-            o.send(u, &[0; 512])?;
+            let _ = o.send(u, &[0; 512]);
         }
     }
     Ok(())

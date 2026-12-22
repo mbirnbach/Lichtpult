@@ -341,6 +341,8 @@ impl Live {
             if !l.lamps_off(&mut outs) {
                 l.farewell(&mut outs);
             }
+            // Those that send on threads of their own get to finish.
+            outs.clear();
         });
         (live, thread)
     }
@@ -436,7 +438,10 @@ impl Live {
         let dark = self.dark();
         let mut outs = lock(&self.outputs);
         if index < outs.len() {
-            outs.remove(index).send(&dark);
+            let mut out = outs.remove(index);
+            // The others go on while this one finishes.
+            drop(outs);
+            out.send(&dark);
         }
     }
 

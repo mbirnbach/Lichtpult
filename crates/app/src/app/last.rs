@@ -18,6 +18,9 @@ struct Book {
     /// The windows each of them had.
     #[serde(default)]
     windows: Vec<(PathBuf, Vec<windows::Kept>)>,
+    /// The ways to the lights, the same for all shows.
+    #[serde(default)]
+    outputs: Vec<Wire>,
 }
 
 fn read(file: &Path) -> Book {
@@ -57,7 +60,19 @@ impl App {
     /// Call before the first show is opened.
     pub fn remember(&mut self, book: Option<PathBuf>) {
         self.last.again = book.as_ref().and_then(|b| read(b).shows.into_iter().map(|s| s.0).next()).filter(|f| f.is_file());
+        // The lights are where they were.
+        for w in book.as_ref().map(|b| read(b).outputs).unwrap_or_default() {
+            self.attach(w);
+        }
         self.last.book = book;
+    }
+
+    pub fn keep_wires(&self) {
+        if let Some(book) = &self.last.book {
+            let mut b = read(book);
+            b.outputs = self.wires.clone();
+            write(book, &b);
+        }
     }
 
     /// The show now belongs to this file, or to none.
@@ -70,7 +85,7 @@ impl App {
     pub fn opened(&mut self, file: &Path) {
         self.belongs_to(Some(file));
         let Some(book) = &self.last.book else { return self.live.startup() };
-        let Book { always, shows, windows } = read(book);
+        let Book { always, shows, windows, .. } = read(book);
         if let Some((_, w)) = windows.into_iter().find(|s| Some(&s.0) == self.last.show.as_ref()) {
             self.bring_windows(&w);
         }

@@ -2551,3 +2551,39 @@ fn a_newer_stage_plan() {
     assert_eq!(live.show().fixtures.len(), before.fixtures.len());
     std::fs::remove_file(&file).unwrap();
 }
+
+#[test]
+fn connections_are_remembered() {
+    let dir = std::env::temp_dir().join(format!("lichtwerk-test-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let book = dir.join("last.json");
+    let (mut h, live) = harness(small());
+    h.state_mut().as_mut().unwrap().remember(Some(book.clone()));
+    click(&mut h, "Connections");
+    // Interfaces that are not there, so nothing real gets anything.
+    h.state_mut().as_mut().unwrap().ports = vec![("/dev/none-1".into(), "FT232R USB UART (0403:6001)".into()), ("/dev/none-2".into(), "DMX USB PRO (0403:6001)".into())];
+    click(&mut h, "USB");
+    click(&mut h, "USB interface");
+    click(&mut h, "FT232R USB UART (0403:6001), /dev/none-1");
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("Enttec Open DMX USB and cheap cables").is_some(), "guessed from the chip");
+    shot(&mut h, "connections_usb");
+    click(&mut h, "Connect");
+    wait("the word that it is missing", || live.outputs().iter().any(|o| o.1.as_deref().is_some_and(|p| p.starts_with("Not plugged in"))));
+    click(&mut h, "Connect");
+    assert_eq!(live.outputs().len(), 1, "not twice");
+    click(&mut h, "OLA");
+    shot(&mut h, "connections_ola");
+    h.state_mut().as_mut().unwrap().quit();
+
+    let (mut h, live) = harness(small());
+    h.state_mut().as_mut().unwrap().remember(Some(book.clone()));
+    assert_eq!(live.outputs().iter().map(|o| o.0.as_str()).collect::<Vec<_>>(), ["USB none-1, universe 1"]);
+    click(&mut h, "Connections");
+    click(&mut h, "Disconnect");
+    assert!(live.outputs().is_empty());
+    let (mut h, live) = harness(small());
+    h.state_mut().as_mut().unwrap().remember(Some(book));
+    assert!(live.outputs().is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

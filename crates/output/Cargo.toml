@@ -6,5 +6,9 @@ license.workspace = true
 
 [dependencies]
 lichtwerk-core.workspace = true
+serde.workspace = true
 serialport = "4.10"
 uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -2423,6 +2423,8 @@ name = "lichtwerk-output"
 version = "0.1.0"
 dependencies = [
  "lichtwerk-core",
+ "serde",
+ "serde_json",
  "serialport",
  "uuid",
 ]

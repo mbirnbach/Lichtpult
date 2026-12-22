@@ -56,7 +56,9 @@ real show first.
 
 ## Connections
 
-- [ ] Open DMX USB, Eurolite PRO MK2, ESP Net, OLA
+- [x] Open DMX USB, Eurolite PRO MK2, DMXking with two outputs, ESP Net, OLA (written from public
+  sources, not yet tried with real devices)
+- [ ] The original Eurolite USB-DMX512-PRO where it does not show up as a serial port; Stage-Profi
 - [ ] DMX input; announcing OS2L on Windows and Linux (VirtualDJ needs the address there)
 - [x] MIDI: shift button, new Live Triggers, imported bindings for faders, wheels and sliders
 - [x] MIDI: several sets of controls to switch between, faders and buttons for hue, colour wheels and gobos, feedback with chosen notes and colours, leaving a cue out of the clips

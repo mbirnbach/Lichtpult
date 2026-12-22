@@ -6,7 +6,7 @@ use lichtwerk_core::list::Row;
 use lichtwerk_core::midi::{Action as Job, How};
 use lichtwerk_core::modify::MODIFIERS;
 use lichtwerk_live::{mcp, midi::Midi, os2l::{self, Os2l}, osc, view, Command, Live};
-use lichtwerk_output::{ArtNet, EnttecPro, Sacn};
+use lichtwerk_output::{Connection, Device, Wire};
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -45,7 +45,7 @@ pub use several::Ask;
 enum Tab { Design, Live, Patch, Preset }
 
 #[derive(PartialEq, Clone, Copy)]
-enum Protocol { ArtNet, Sacn, Usb }
+enum Protocol { ArtNet, Sacn, Usb, EspNet, Ola }
 
 /// What to do once unsaved changes are dealt with.
 enum Next { New, Pick, Open(PathBuf), Quit }
@@ -123,8 +123,12 @@ pub struct App {
     /// Last answer worth telling the user: text, is it a problem, when.
     message: Option<(String, bool, Instant)>,
     protocol: Protocol,
+    device: Device,
+    usb_universe: u16,
+    /// Where the outputs go, in their order.
+    wires: Vec<Wire>,
     address: String,
-    ports: Vec<(String, String)>,
+    pub(crate) ports: Vec<(String, String)>,
     port: String,
     ai_allowed: Arc<AtomicBool>,
     remote: Vec<(&'static str, Result<String, String>)>,
@@ -179,7 +183,7 @@ impl App {
             file: None, saved: show.clone(), editor: Default::default(), patch: Default::default(), more: Default::default(), studio: Default::default(), step_from_hand: false, aimed: None, asking: None, quitting: false, naming: None, seek: Seek::default(), typed: (String::new(), None), menu: if remote { menu::Bar::install() } else { None },
             live, engine: Some(engine), show: show.clone(), colors: BTreeMap::new(), warnings: vec![], tab: Tab::Live,
             selected: BTreeSet::new(), leds: None, drag: None, flashing: None, keys_down: vec![], windows: Default::default(), last: Default::default(), copied: None, spread: None, lock: Default::default(), spot: None, spot_moved: false, spot_slider: None, typed_value: None, take: None, newer: None, said: None, closed: BTreeSet::new(), midi, os2l, sending: None, midi_open: false, clips_at: None, learning: None, picked: Hsva::new(0.0, 0.0, 1.0, 1.0),
-            palette_open: true, settings_open: false, notes_open: false, message: None, protocol: Protocol::ArtNet,
+            palette_open: true, settings_open: false, notes_open: false, message: None, protocol: Protocol::ArtNet, device: Device::Pro, usb_universe: 0, wires: vec![],
             address: String::new(), ports: vec![], port: String::new(), ai_allowed, remote: services,
         };
         app.adopt(show, warnings);
@@ -1361,23 +1365,95 @@ impl App {
         }
     }
 
+    /// What is chosen in the window.
+    fn wire(&self) -> Result<Wire, String> {
+        let text = self.address.trim();
+        let ip = text.parse::<std::net::Ipv4Addr>().ok();
+        let maybe = |empty: &str| if ip.is_some() || text.is_empty() { Ok(ip) } else { Err(format!("enter an address like 192.168.1.50, or leave it empty for {empty}")) };
+        Ok(match self.protocol {
+            Protocol::Usb => Wire::Usb { port: self.port.clone(), device: self.device, universe: self.usb_universe() },
+            Protocol::ArtNet => Wire::ArtNet { address: ip.ok_or("enter the address of the Art-Net device, like 192.168.1.50")? },
+            Protocol::Sacn => Wire::Sacn { address: maybe("multicast")?, priority: self.show.universes.first().map_or(100, |u| u.priority) },
+            Protocol::EspNet => Wire::EspNet { address: maybe("everyone in the network")? },
+            Protocol::Ola => Wire::Ola { address: maybe("this computer")? },
+        })
+    }
+
+    /// The one that is chosen, or the first of the show.
+    fn usb_universe(&self) -> u16 {
+        let all = &self.show.universes;
+        all.iter().find(|u| u.number == self.usb_universe).or(all.first()).map_or(1, |u| u.number)
+    }
+
     fn connect(&mut self) {
-        let ip = self.address.trim().parse::<std::net::Ipv4Addr>();
-        let made = match self.protocol {
-            Protocol::Usb => EnttecPro::open(&self.port, self.show.universes.first().map_or(1, |u| u.number))
-                .map(|o| (format!("USB {}", self.port), Box::new(o) as lichtwerk_live::BoxedOutput)).map_err(|e| e.to_string()),
-            Protocol::Sacn => match ip {
-                Err(_) if !self.address.trim().is_empty() => Err("enter an address like 192.168.1.50, or leave it empty for multicast".into()),
-                ip => Sacn::new(ip.ok(), "Lichtwerk", self.show.universes.first().map_or(100, |u| u.priority))
-                    .map(|o| (format!("sACN {}", if self.address.trim().is_empty() { "multicast" } else { self.address.trim() }), Box::new(o) as _))
-                    .map_err(|e| e.to_string()),
-            },
-            Protocol::ArtNet => ip.map_err(|_| "enter the address of the Art-Net device, like 192.168.1.50".to_string())
-                .and_then(|ip| ArtNet::new(ip).map(|o| (format!("Art-Net {ip}"), Box::new(o) as _)).map_err(|e| e.to_string())),
-        };
-        match made {
-            Ok((name, o)) => self.live.add_output(name, o),
+        match self.wire() {
+            Ok(w) if self.wires.contains(&w) => self.tell("This connection is there already".into(), false),
+            Ok(w) => {
+                self.attach(w);
+                self.keep_wires();
+            }
             Err(e) => self.tell(format!("Not connected: {e}"), true),
+        }
+    }
+
+    pub(super) fn attach(&mut self, w: Wire) {
+        self.live.add_output(w.name(), Box::new(Connection::start(&w)));
+        self.wires.push(w);
+    }
+
+    fn output_choice(&mut self, ui: &mut Ui) {
+        if self.protocol == Protocol::Usb {
+            if self.ports.is_empty() {
+                ui.label(RichText::new("No USB interface found. Plug it in and reopen this window.").color(DIM));
+                return;
+            }
+            let shown = self.ports.iter().find(|p| p.0 == self.port).map_or("Choose an interface", |p| &p.1);
+            let before = self.port.clone();
+            let r = ComboBox::from_id_salt("port").selected_text(shown).width(300.0).truncate().show_ui(ui, |ui| {
+                for (port, about) in &self.ports {
+                    ui.selectable_value(&mut self.port, port.clone(), format!("{about}, {port}"));
+                }
+            });
+            r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "USB interface"));
+            if self.port != before {
+                self.device = self.ports.iter().find(|p| p.0 == self.port).map_or(Device::Pro, |p| lichtwerk_output::likely(&p.1));
+            }
+            ui.horizontal(|ui| {
+                let r = ComboBox::from_id_salt("device").selected_text(self.device.name()).width(210.0).show_ui(ui, |ui| {
+                    for (d, name) in Device::ALL {
+                        ui.selectable_value(&mut self.device, d, name);
+                    }
+                });
+                r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "Kind of interface"));
+                let mut now = self.usb_universe();
+                let r = ComboBox::from_id_salt("usb universe").selected_text(format!("Universe {now}")).width(100.0).show_ui(ui, |ui| {
+                    for u in &self.show.universes {
+                        ui.selectable_value(&mut now, u.number, format!("Universe {}", u.number));
+                    }
+                });
+                r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "Universe for USB"));
+                self.usb_universe = now;
+            });
+            ui.label(RichText::new(match self.device {
+                Device::Pro => "Enttec DMX USB Pro, DMXking ultraDMX and others with a processor of their own.",
+                Device::ProTwo => "The second output gets the next universe.",
+                Device::Open => "Enttec Open DMX USB and cheap cables. They depend on this computer, so lights can flicker when it is very busy.",
+                Device::Eurolite => "Also the MK2 and the PRO cable.",
+            }).color(DIM));
+        } else {
+            let hint = match self.protocol {
+                Protocol::Sacn => "IP address, empty for multicast",
+                Protocol::EspNet => "IP address, empty for everyone",
+                Protocol::Ola => "IP address, empty for this computer",
+                _ => "IP address",
+            };
+            ui.add(TextEdit::singleline(&mut self.address).hint_text(hint).desired_width(240.0));
+            if self.protocol == Protocol::Ola {
+                ui.label(RichText::new("For interfaces that only the Open Lighting Architecture knows. It must be running, with the same universe numbers set up in it.").color(DIM));
+            }
+        }
+        if ui.add_enabled(self.protocol != Protocol::Usb || self.ports.iter().any(|p| p.0 == self.port), egui::Button::new("Connect")).clicked() {
+            self.connect();
         }
     }
 
@@ -1393,39 +1469,23 @@ impl App {
                 ui.horizontal(|ui| {
                     if ui.button("Disconnect").clicked() {
                         self.live.remove_output(i);
+                        if i < self.wires.len() {
+                            self.wires.remove(i);
+                        }
+                        self.keep_wires();
                     }
                     ui.label(name);
-                    if let Some(p) = problem {
-                        ui.label(RichText::new(p).color(ALERT));
-                    }
                 });
+                if let Some(p) = problem {
+                    ui.label(RichText::new(p).color(ALERT));
+                }
             }
             ui.horizontal(|ui| {
-                for (p, name) in [(Protocol::ArtNet, "Art-Net"), (Protocol::Sacn, "sACN"), (Protocol::Usb, "USB")] {
+                for (p, name) in [(Protocol::ArtNet, "Art-Net"), (Protocol::Sacn, "sACN"), (Protocol::Usb, "USB"), (Protocol::EspNet, "ESP Net"), (Protocol::Ola, "OLA")] {
                     ui.selectable_value(&mut self.protocol, p, name);
                 }
             });
-            ui.horizontal(|ui| {
-                if self.protocol == Protocol::Usb {
-                    if self.ports.is_empty() {
-                        ui.label(RichText::new("No USB interface found. Plug it in and reopen this window.").color(DIM));
-                        return;
-                    }
-                    let shown = if self.port.is_empty() { "Choose an interface" } else { &self.port };
-                    ComboBox::from_id_salt("port").selected_text(shown).width(240.0).show_ui(ui, |ui| {
-                        for (port, about) in &self.ports {
-                            ui.selectable_value(&mut self.port, port.clone(), format!("{about}, {port}"));
-                        }
-                    });
-                } else {
-                    let hint = if self.protocol == Protocol::Sacn { "IP address, empty for multicast" } else { "IP address" };
-                    ui.add(TextEdit::singleline(&mut self.address).hint_text(hint).desired_width(240.0));
-                }
-                let ready = self.protocol != Protocol::Usb || !self.port.is_empty();
-                if ui.add_enabled(ready, egui::Button::new("Connect")).clicked() {
-                    self.connect();
-                }
-            });
+            self.output_choice(ui);
             self.lamp_settings(ui);
             ui.separator();
             ui.horizontal(|ui| {
