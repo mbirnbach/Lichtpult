@@ -4,7 +4,7 @@
 //! Defaults, scales and rounding match what Lightkey 6.0.2 sends, measured from
 //! its Art-Net output (docs/lightkey-format.md).
 
-use crate::model::*;
+use crate::{extra::{amount, choice, command}, model::*};
 
 /// Shakes per second at the end of a range that does not say.
 pub const SHAKES: f64 = 10.0;
@@ -241,6 +241,14 @@ pub fn render_fixture<'a>(
                         .map(|r| in_range(r, 1.0 - num(Prop::Other("vectorSpeed".into()), 0.0))),
                     _ => first.map(centre),
                 },
+                // A light without a dimmer must go dark in a blackout, whatever its program does.
+                Function::Extra(_) if !has_dimmer && master <= 0.0 => None,
+                Function::Extra(n) => match value(beam, &choice(n)) {
+                    Some(Value::State(s)) => named(s).map(|r| if r.physical.is_some() { in_range(r, num(amount(n), 0.5)) } else { centre(r) }),
+                    Some(Value::Num(v)) => ch.ranges.get(1).filter(|r| r.state.is_none()).map(|r| in_range(r, *v)),
+                    _ => None,
+                },
+                Function::Command => state(command()).and_then(named).map(centre),
                 Function::Unsupported(_) => None,
             };
 
@@ -258,7 +266,7 @@ pub fn render_fixture<'a>(
                     // The angle half of the pair decides where it rests.
                     (None, Function::GoboRotation(_) | Function::PrismRotation(_) | Function::GoboShake(_), _) => {}
                     // Selectors rest on their first choice, sliders at the bottom.
-                    (None, Function::Unsupported(_), [r, _, ..]) => *d = centre(r),
+                    (None, Function::Unsupported(_) | Function::Extra(_) | Function::Command, [r, _, ..]) => *d = centre(r),
                     (None, _, [r, ..]) => *d = r.from,
                     (None, _, []) => *d = 0,
                 }

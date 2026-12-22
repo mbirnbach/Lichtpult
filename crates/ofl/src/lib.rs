@@ -5,6 +5,7 @@
 //! drive rest at the default the file gives, and are listed in the comments.
 
 mod gdtf;
+mod own;
 mod model;
 mod mvr;
 
@@ -58,7 +59,7 @@ pub fn import(bytes: &[u8], manufacturer: Option<&str>) -> Result<Profile, Strin
 /// "chauvet-dj" to "Chauvet Dj"
 /// Raise it when lights come out differently, so that a fresh download
 /// replaces what an older Lichtwerk made of the same file.
-const EDITION: u8 = 2;
+const EDITION: u8 = 3;
 
 fn title(key: &str) -> String {
     key.split(['-', '_']).map(|w| {
@@ -275,6 +276,17 @@ struct Slot<'a> {
     beams: Vec<u16>,
 }
 
+/// May a channel move?
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Hold {
+    #[default]
+    Free,
+    /// Others depend on it, but only as far as they matter to the light's own programs.
+    Own,
+    /// What others do depends on it.
+    Still,
+}
+
 struct Reader<'a> {
     j: &'a Json,
     pixels: Pixels,
@@ -367,6 +379,14 @@ impl<'a> Reader<'a> {
         None
     }
 
+    /// Everything a changing channel can be, but for doing nothing.
+    fn variants(&self, decider: &str, key: &str) -> Vec<Slot<'a>> {
+        let all = caps(&self.j["availableChannels"][decider]);
+        let mut names: Vec<&str> = all.iter().filter_map(|c| c.j["switchChannels"][key].as_str()).collect();
+        names.dedup();
+        names.into_iter().filter_map(|n| self.find(n, 1)).filter(|f| caps(f.j).iter().any(|c| c.kind != "NoFunction")).collect()
+    }
+
     fn mode(&mut self, m: &'a Json) -> Result<Mode, String> {
         let mut list: Vec<Option<String>> = vec![];
         for c in m["channels"].as_array().into_iter().flatten() {
@@ -389,14 +409,26 @@ impl<'a> Reader<'a> {
             return Err(format!("mode \"{}\" has {} channels", m["name"].as_str().unwrap_or("?"), list.len()));
         }
         // Channels that others depend on must not move.
-        let deciding: Vec<String> = list.iter().flatten().filter_map(|k| self.switched(k)).map(|s| s.0.clone()).collect();
-        let fixed: Vec<bool> = list.iter().map(|k| k.as_ref().is_some_and(|k| deciding.contains(k))).collect();
-        let found: Vec<Option<Slot>> = list.iter().map(|k| self.find(k.as_ref()?, 0)).collect();
+        let mut found: Vec<Option<Slot>> = list.iter().map(|k| self.find(k.as_ref()?, 0)).collect();
+        let mut deciding: BTreeMap<&String, bool> = BTreeMap::new();
+        for (k, f) in list.iter().zip(&mut found) {
+            let Some((decider, _)) = k.as_ref().and_then(|k| self.switched(k)) else { continue };
+            // The speed of a program that is not running may be all that hangs on it.
+            let own = f.as_ref().is_none_or(own::only);
+            *deciding.entry(decider).or_insert(true) &= own;
+            if own && f.as_ref().is_none_or(|f| caps(f.j).iter().all(|c| c.kind == "NoFunction")) {
+                *f = self.variants(decider, k.as_deref().unwrap_or("")).into_iter().find(own::only).or(f.take());
+            }
+        }
+        let fixed: Vec<Hold> = list.iter().map(|k| match k.as_ref().and_then(|k| deciding.get(k)) {
+            None => Hold::Free,
+            Some(true) => Hold::Own,
+            Some(false) => Hold::Still,
+        }).collect();
         Ok(self.build(m["name"].as_str().map(String::from), &found, &fixed, self.degrees(m)))
     }
 
-    /// `fixed` channels stay at their default.
-    fn build(&mut self, name: Option<String>, found: &[Option<Slot<'a>>], fixed: &[bool], zoom: (f64, f64)) -> Mode {
+    fn build(&mut self, name: Option<String>, found: &[Option<Slot<'a>>], fixed: &[Hold], zoom: (f64, f64)) -> Mode {
         let kinds: Vec<&str> = found.iter().flatten().flat_map(|f| caps(f.j)).map(|c| c.kind).collect();
         let about = About {
             mixes: kinds.contains(&"ColorIntensity"),
@@ -413,7 +445,10 @@ impl<'a> Reader<'a> {
                 channels.push(rest(offset, 0));
                 continue;
             };
-            let made = if fixed.get(i) == Some(&true) { vec![] } else { self.jobs(f, &about, &mut wheels) };
+            let hold = fixed.get(i).copied().unwrap_or_default();
+            let made = if hold != Hold::Free { vec![] } else { self.jobs(f, &about, &mut wheels) };
+            let own = if hold == Hold::Still { vec![] } else { own::jobs(f, &made) };
+            let made: Vec<_> = own.into_iter().chain(made).collect();
             if made.is_empty() {
                 let quiet = f.fine > 0 || caps(f.j).iter().all(|c| matches!(c.kind, "NoFunction" | "Maintenance"));
                 // One name for "Red 1" to "Red 12".
@@ -426,6 +461,7 @@ impl<'a> Reader<'a> {
             }
             channels.extend(made.into_iter().map(|(function, ranges)| Channel { offset, function, beams: f.beams.clone(), ranges }));
         }
+        own::tell_apart(&mut channels);
         // A fine half works only with a coarse one that uses its whole range.
         for (fine, coarse) in FINE {
             let ok = |c: &Channel| c.function == coarse && matches!(c.ranges[..], [DmxRange { from: 0, to: 255, .. }]);
@@ -527,6 +563,9 @@ impl<'a> Reader<'a> {
         }
         if let Some(w) = self.wheel(f, &caps, wheels) {
             return vec![w];
+        }
+        if let Some(s) = own::move_speed(&caps) {
+            return vec![s];
         }
         if let Some(p) = prism(f, &caps, about) {
             return vec![p];

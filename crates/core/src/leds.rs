@@ -19,6 +19,7 @@ fn drives(f: &Function, p: &Prop, has_dimmer: bool) -> bool {
         (Function::ColorWheel(a), Prop::ColorWheel(b)) => a == b,
         (Function::Shutter, Prop::Shutter | Prop::StrobeSpeed) => true,
         (Function::Pan, Prop::Pan) | (Function::Tilt, Prop::Tilt) => true,
+        (Function::Extra(n), p) => crate::extra::setting_of(p) == Some(n),
         _ => false,
     }
 }

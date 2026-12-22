@@ -296,6 +296,14 @@ pub(crate) fn missing(profile: &Profile, mode: &Mode, prop: &Prop, value: &Value
                 || mode.channels.iter().flat_map(|c| &c.ranges).any(|r| r.state.as_deref().is_some_and(|s| s.starts_with("shake:")));
             (can || *value != Value::State("shaking".into()), "gobo shake")
         }
+        p if crate::extra::setting_of(p).is_some() => {
+            let Some(n) = crate::extra::setting_of(p).filter(|n| crate::extra::choice(n) == *p) else { return None };
+            let ranges = || mode.channels.iter().filter(|c| c.function == Function::Extra(n.into())).flat_map(|c| c.ranges.iter().skip(1));
+            (match value {
+                Value::State(s) => s == crate::extra::OFF || ranges().any(|r| r.state.as_ref() == Some(s)),
+                _ => ranges().any(|r| r.state.is_none()),
+            }, "programs and settings")
+        }
         Prop::Other(s) => match s.strip_prefix("prismType").and_then(|n| n.parse::<u8>().ok()) {
             Some(n) => (state(Function::Prism(n.saturating_sub(1))), "prism"),
             None => return None,

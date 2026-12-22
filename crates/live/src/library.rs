@@ -94,6 +94,12 @@ impl Library {
         saved.map(|_| count)
     }
 
+    /// Puts a changed light type in the place of the old one.
+    pub fn replace(&mut self, new: Profile) -> Result<(), String> {
+        Arc::make_mut(&mut self.types).retain(|p| p.id != new.id);
+        self.add(vec![new]).map(drop)
+    }
+
     pub fn remove(&mut self, id: Uuid) -> Result<(), String> {
         if let Some(f) = self.file(id).filter(|f| f.exists()) {
             std::fs::remove_file(f).map_err(|e| format!("cannot remove the light type: {e}"))?;

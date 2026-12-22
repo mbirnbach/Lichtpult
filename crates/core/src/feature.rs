@@ -19,14 +19,17 @@ pub enum Feature {
     Fog,
     Gobo,
     Prism,
+    /// Settings only this kind of light has.
+    Own,
 }
 
 /// With the words for people.
-pub const FEATURES: [(Feature, &str, &str); 11] = [
+pub const FEATURES: [(Feature, &str, &str); 12] = [
     (Feature::Dimmer, "dimmer", "Dimmer"), (Feature::Shutter, "shutter", "Shutter"), (Feature::Color, "color", "Colour"),
     (Feature::Position, "position", "Position"), (Feature::Zoom, "zoom", "Zoom"), (Feature::Focus, "focus", "Focus"),
     (Feature::Iris, "iris", "Iris"), (Feature::Frost, "frost", "Frost"), (Feature::Fog, "fog", "Fog"),
     (Feature::Gobo, "gobo", "Gobos"), (Feature::Prism, "prism", "Prism"),
+    (Feature::Own, "own", "Programs and settings"),
 ];
 
 impl Feature {
@@ -48,6 +51,7 @@ impl Feature {
             Prop::Other(s) if s.starts_with("rainbow") => Feature::Color,
             Prop::Other(s) if s.starts_with("shutter") => Feature::Shutter,
             Prop::Other(s) if s.starts_with("infinite") || s == "speedMode" || s == "vectorSpeed" => Feature::Position,
+            p if crate::extra::setting_of(p).is_some() => Feature::Own,
             Prop::Other(_) => return None,
         })
     }

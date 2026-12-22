@@ -240,7 +240,11 @@ fn global(live: &Live, addr: &str, value: Option<f64>) -> Result<Command, String
 /// Values set by hand.
 fn fixtures(live: &Live, here: &Here, addr: &str) -> Result<Vec<Command>, String> {
     let parts: Vec<&str> = addr.split('/').skip(2).collect();
-    let [name, "overrides", ref what @ ..] = parts[..] else { return Err("address not supported".into()) };
+    let (name, what) = match parts[..] {
+        [name, "overrides", ref what @ ..] => (name, what),
+        [name, "lamp" | "command", _] => (name, &parts[1..]),
+        _ => return Err("address not supported".into()),
+    };
     let selected = live.selected();
     let hits: Vec<&Fixture> = here.show.fixtures.iter()
         .filter(|f| if name == "selected" { selected.contains(&f.id) } else { matches(name, &f.name) }).collect();
@@ -249,8 +253,13 @@ fn fixtures(live: &Live, here: &Here, addr: &str) -> Result<Vec<Command>, String
     }
     let ids: Vec<Uuid> = hits.iter().map(|f| f.id).collect();
     match *what {
+        ["lamp", on @ ("on" | "off")] => Ok(vec![Command::Tell { fixtures: ids.iter().map(Uuid::to_string).collect(), command: format!("lamp {on}") }]),
+        ["command", c] => Ok(vec![Command::Tell { fixtures: ids.iter().map(Uuid::to_string).collect(), command: c.into() }]),
         ["clear"] => Ok(vec![Command::ClearFixtures { fixtures: ids.iter().map(Uuid::to_string).collect(), leds: vec![] }]),
-        [key, "clear"] => Ok(vec![Command::ClearProps { fixtures: ids, props: cleared(key).ok_or("no such property")? }]),
+        [key, "clear"] => {
+            let own = || hits.iter().find_map(|f| setting(here.show, f, key)).map(|s| vec![extra::choice(&s.name), extra::amount(&s.name)]);
+            Ok(vec![Command::ClearProps { fixtures: ids, props: cleared(key).or_else(own).ok_or("no such property")? }])
+        }
         // Wheels and colours differ from light to light.
         [key] => hits.iter().map(|f| {
             let now = live.read(|e| e.resolved().get(&f.id).and_then(|b| b.first()).cloned()).unwrap_or_default();
@@ -258,6 +267,30 @@ fn fixtures(live: &Live, here: &Here, addr: &str) -> Result<Vec<Command>, String
         }).collect(),
         _ => Err("address not supported".into()),
     }
+}
+
+/// A setting of the light's own, its name written with "_" for spaces.
+fn setting(show: &Show, f: &Fixture, key: &str) -> Option<extra::Setting> {
+    show.own_settings(f).into_iter().find(|s| same(&s.name, key))
+}
+
+fn same(name: &str, word: &str) -> bool {
+    name.replace(' ', "_").eq_ignore_ascii_case(&word.replace(' ', "_"))
+}
+
+fn own(here: &Here, f: &Fixture, s: &extra::Setting) -> Result<Props, String> {
+    let level = |n: Option<f64>| n.filter(|n| n.is_finite()).map(|n| Value::Num(n.clamp(0.0, 1.0)));
+    if s.choices.is_empty() {
+        return Ok([(extra::choice(&s.name), level(here.number()).ok_or_else(|| format!("{} needs a number from 0 to 1", s.name))?)].into());
+    }
+    let word = here.word();
+    let c = s.choices.iter().map(|c| c.0.as_str()).find(|c| same(c, word)).or((word == extra::OFF).then_some(extra::OFF))
+        .ok_or_else(|| format!("{} of {} has no \"{word}\"", s.name, f.name))?;
+    let mut out: Props = [(extra::choice(&s.name), Value::State(c.into()))].into();
+    if let Some(v) = level(here.args.get(1).and_then(number)) {
+        out.insert(extra::amount(&s.name), v);
+    }
+    Ok(out)
 }
 
 /// Lightkey's name for a property, where ours is another.
@@ -330,7 +363,10 @@ fn property(here: &Here, f: &Fixture, now: &Props, key: &str) -> Result<Props, S
             let n = n.ok_or("this prism is not supported yet")?;
             one(Prop::Other(key.into()), Value::State(if n == 0 { "open".into() } else { format!("prism{n}") }))
         }
-        _ => Err(format!("no property \"{key}\"")),
+        _ => match setting(here.show, f, key) {
+            Some(s) => own(here, f, &s),
+            None => Err(format!("no property \"{key}\"")),
+        },
     }
 }
 

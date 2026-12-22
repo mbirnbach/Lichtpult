@@ -26,7 +26,9 @@ can also do this later with Lights > Get more lights, which updates them too.
 **With your own lights:** choose "Add lights". In the Patch tab, type the maker or model and pick
 the mode your light is set to; it gets the next free DMX address. The map shows all 512 channels
 and who has them. Drag the lights in the preview to where they hang. If your light is missing,
-"Describe your own" builds it from the channel list in its manual, and "Import light types" takes
+"Describe your own" builds it from the channel list in its manual: also what each value of a colour
+or gobo wheel does, and lights with several heads. An AI assistant can enter it for you from the
+manual. Right-click a type to change it later or to copy it. "Import light types" takes
 GDTF files, which many makers offer on their websites, Open Fixture Library files, Lightkey projects
 and other shows. They stay in your library for every show.
 
@@ -135,6 +137,16 @@ port "Lichtwerk Output".
 on Windows you need a virtual MIDI cable). Live Triggers in a Lightkey project are
 imported, so an existing set should work once its MIDI track goes to that port, channel 16.
 
+## Programs and lamps
+
+Many lights have programs of their own. Select such a light in Design, and "Programs and settings"
+lists them. They go into presets like a colour does. The preview cannot show them, because only the
+light knows what they look like.
+
+"Commands" beside it is for a reset and the like: choose one, then click Send. Lamps that have to be
+lit, such as in older moving heads, go on when you connect the lights. Lights > Lamps off switches
+them off, and under Connections you can have that done whenever you quit.
+
 ## Remote control
 
 Other programs on the same computer can control the open show:
@@ -176,7 +188,7 @@ target/debug/lichtwerk serve show.lightkeyproj --artnet 10.0.0.5     # no window
 | Art-Net, sACN, Enttec DMX USB Pro and compatibles | Open DMX USB, RDM, Hue |
 | Desktop app: preview, live pages, palette, manual control, saving presets and shows, drawing effect curves, movement paths and fades, editing effects, sequences, cues, cuelists and pages, undo | |
 | Stage plan: trusses, risers, instruments, people, labels, pictures, imported from Lightkey and MVR files too | JPEG 2000 pictures and the original colours of Lightkey drawings |
-| Patching: light types from GDTF files and the Open Fixture Library, generic and hand-made ones, addresses, places on the stage, changing the type of lights in a finished show | Updating a show from a newer MVR file, writing MVR files, effect channels of imported types, gobo and colour wheels and matrices in hand-made types |
+| Patching: light types from GDTF files and the Open Fixture Library, generic ones and your own with wheels, gobos and several heads, addresses, places on the stage, changing the type of lights in a finished show | Updating a show from a newer MVR file, writing MVR files, effect channels of imported types |
 | Cuelists by hand, by hold time or with a crossfade slider, pause, repeat, groups of cues | |
 | Keys of the computer for cues, presets, pages and more | Keyboard shortcuts from Lightkey projects |
 | Going on where a show was left after a restart, cues for the start and the end of a show | |

@@ -9,7 +9,7 @@ pub enum Action {
     Design, Live, Patch, MoreLights, Palette, Connections,
     Blackout, Freeze, Blind, DropBlind, Always,
     Lock, RemoveLock, FullScreen,
-    TakePresets, PrintLights,
+    TakePresets, PrintLights, LampsOn, LampsOff,
     Midi, Undo, Redo, NewCue, Duplicate, Delete, EditPage, NewPage,
 }
 
@@ -55,6 +55,8 @@ pub const MENU: &[(&str, &[Item])] = &[
         (Action::Freeze, "Freeze on or off", None),
         (Action::Blind, "Try out without the lights", Some((false, Key::B))),
         (Action::DropBlind, "Drop what was tried out", None),
+        (Action::LampsOn, "Lamps on", None),
+        (Action::LampsOff, "Lamps off", None),
         (Action::MoreLights, "Get more lights…", None),
     ]),
     ("View", &[

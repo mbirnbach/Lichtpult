@@ -191,7 +191,7 @@ fn assistant_session() {
     };
     assert_eq!(rpc("initialize", json!({ "protocolVersion": "2025-06-18" }))["protocolVersion"], "2025-06-18");
     assert_eq!(http(to, "", r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).0, 202);
-    assert_eq!(rpc("tools/list", json!({}))["tools"].as_array().unwrap().len(), 35);
+    assert_eq!(rpc("tools/list", json!({}))["tools"].as_array().unwrap().len(), 37);
 
     let rig: Json = serde_json::from_str(&call("list_fixtures", json!({})).0).unwrap();
     assert_eq!(rig[1]["position"]["order_in_model"], "2 of 3 from the left");
@@ -322,6 +322,24 @@ fn assistant_patches_lights() {
     assert!(!call("edit_light", json!({ "light": "P2", "name": "Middle", "address": 101, "plan": [10, 90], "height_m": 3.5 })).0);
     let rig: Json = serde_json::from_str(&call("list_fixtures", json!({})).1).unwrap();
     assert_eq!((&rig[1]["dmx"]["address"], &rig[1]["position"]["plan"], &rig[1]["position"]["height_m"]), (&json!(101), &json!([10.0, 90.0]), &json!(3.5)));
+    // A light from its manual, and a correction of it.
+    let wheel = |stars: &str| json!([{ "kind": "dimmer" }, { "kind": "gobo", "does": [{ "from": 0, "to": 9, "what": "open" }, { "from": 10, "to": 19, "what": stars }] }, { "kind": "red", "every_head": true }]);
+    let (bad, text) = call("describe_light_type", json!({ "name": "Wash 7", "heads": 3, "channels": wheel("Gobo 1") }));
+    assert!(!bad && text.contains("5 channels"), "{text}");
+    assert!(!call("add_lights", json!({ "type": "Wash 7", "name": "W1" })).0);
+    let w = live.show().fixtures.last().unwrap().clone();
+    assert_eq!((live.show().footprint(&w), live.show().beam_count(&w)), (5, 3));
+    let (bad, text) = call("describe_light_type", json!({ "name": "wash 7", "heads": 3, "channels": wheel("Stars") }));
+    assert!(!bad && text.starts_with("corrected"), "{text}");
+    let show = live.show();
+    assert_eq!(show.profiles[&w.profile].modes[0].channels[1].ranges[1].state.as_deref(), Some("Stars"));
+    assert_eq!(live.library().types().iter().filter(|t| t.name.eq_ignore_ascii_case("Wash 7")).count(), 1);
+    for bad in [json!({ "name": "X", "channels": [] }), json!({ "name": "X", "channels": [{ "kind": "laser" }] }), json!({ "name": "X", "channels": [{ "kind": "gobo", "does": [{ "from": 0, "to": 300, "what": "open" }] }] }), json!({ "name": "X", "channels": [{ "kind": "red", "does": [] }] })] {
+        assert!(call("describe_light_type", bad).0);
+    }
+    call("undo", json!({}));
+    call("undo", json!({}));
+    assert!(!live.show().profiles.contains_key(&w.profile));
     // A broken light is left out, and comes back.
     assert!(!call("edit_light", json!({ "light": "Middle", "in_use": false })).0);
     let rig: Json = serde_json::from_str(&call("list_fixtures", json!({})).1).unwrap();

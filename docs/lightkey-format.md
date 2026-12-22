@@ -28,6 +28,8 @@ blinders. 13 cues of the demo project were compared.
 - Universe 1 goes out as Art-Net port address 1 (not 0).
 - A 16-bit value is `value * 65535`, truncated. Without a fine channel the high byte is sent.
 - Selectable ranges (wheels, open, closed) use the middle of the range, truncated.
+- `LXLampCapability` has one range for on and one for off; a sample has 0 to 127 on, 128 to 255 off.
+- A capability with a `customName` is taken as a setting of the light's own. No project at hand has one.
 - Pan and tilt: `0.5 + angle / range`. Unset, pan is 0° and tilt is 90°. After a cue
   ends, the head stays where it was.
 - Idle defaults: dimmer 0, shutter closed, colour and gobo open, focus 50 %, iris open,

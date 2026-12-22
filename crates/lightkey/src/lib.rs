@@ -6,7 +6,7 @@
 mod archive;
 
 use archive::{number, Archive, Node};
-use lichtwerk_core::{feature::{Curves, FadePart, Feature}, list::CueGroup, midi::{Action, Binding, Control, How}, modify::SPEEDS, motion::{Curve, Path, PathKind}, pattern::{ColorModel, Pattern}, stage::{Picture, StageObject, Thing}, *};
+use lichtwerk_core::{extra, feature::{Curves, FadePart, Feature}, list::CueGroup, midi::{Action, Binding, Control, How}, modify::SPEEDS, motion::{Curve, Path, PathKind}, pattern::{ColorModel, Pattern}, stage::{Picture, StageObject, Thing}, *};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde_json::Value as J;
 use uuid::Uuid;
@@ -171,12 +171,15 @@ impl Reader {
                 "InfiniteTilt" => Function::InfiniteTilt,
                 "PanTiltSpeed" => Function::MoveSpeed,
                 "Gobo" => Function::Gobo(int(c, "goboWheelIndex").clamp(0, 9) as u8),
+                "Lamp" => Function::Command,
+                // Properties people named themselves.
+                _ if !text(c, "customName").trim().is_empty() => Function::Extra(text(c, "customName").trim().into()),
                 other => {
                     self.warn(format!("{profile}: {other} channel is not controllable yet"));
                     Function::Unsupported(other.to_string())
                 }
             };
-            let ranges = settings.iter().map(|s| {
+            let ranges: Vec<DmxRange> = settings.iter().map(|s| {
                 // Bounds are archived as a pair of signed bytes.
                 let bound = |k| s.get("$0").and_then(|b| b.get(k)).and_then(Node::i64).unwrap_or(0) as u8;
                 let p = params(*s);
@@ -194,6 +197,11 @@ impl Reader {
                     Function::ColorWheel(_) if p.get("mode") == Some(&1.0) => p.get("direction")
                         .map(|d| if *d == 0.0 { "rainbowCW" } else { "rainbowCCW" }.into()),
                     Function::ColorWheel(_) => raw("color").and_then(slot_color),
+                    Function::Command => raw("on").map(|v| {
+                        let on = v.bool().unwrap_or_else(|| v.f64().is_some_and(|n| n != 0.0));
+                        if on { extra::LAMP_ON } else { extra::LAMP_OFF }.into()
+                    }),
+                    Function::Extra(_) => ["name", "title", "label"].iter().find_map(|k| raw(k).and_then(Node::str)).map(String::from),
                     Function::Shutter => p.get("mode").map(|m| shutter(*m as i64)),
                     // The whole wheel turns.
                     Function::Gobo(_) if p.get("mode") == Some(&3.0) => p.get("direction")
@@ -211,6 +219,15 @@ impl Reader {
                         .or_else(|| p.get("minSpeed").copied().zip(p.get("maxSpeed").copied())),
                 }
             }).collect();
+            // Such a channel rests in the middle of its first range.
+            let ranges = match (&function, ranges.first()) {
+                (Function::Command | Function::Extra(_), Some(r)) => {
+                    let middle = (r.from as u16 + r.to as u16) / 2;
+                    let at = if ranges.len() > 1 { middle as u8 } else { r.from };
+                    [DmxRange { from: at, to: at, ..Default::default() }].into_iter().chain(ranges.iter().cloned()).collect()
+                }
+                _ => ranges,
+            };
             out.push(Channel {
                 offset: int(c, "channel").clamp(0, 511) as u16,
                 function,

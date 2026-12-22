@@ -210,6 +210,14 @@ pub enum Function {
     InfinitePan,
     InfiniteTilt,
     MoveSpeed,
+    /// A setting by a name of its own, such as a built-in program. The first
+    /// range is where it rests. Then come choices by their names, which can be
+    /// more or less if they have a physical span, or one slider without a name.
+    Extra(String),
+    /// What the light can be told for a few seconds. The first range is where
+    /// the channel rests, the others are commands; their physical span is the
+    /// time to hold them in seconds.
+    Command,
     /// Known to exist but not driven yet; parked at its first DMX range.
     Unsupported(String),
 }
@@ -229,7 +237,7 @@ pub struct DmxRange {
     pub physical: Option<(f64, f64)>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Channel {
     /// Zero-based offset within the fixture (or within the pixel).
     pub offset: u16,
@@ -562,6 +570,8 @@ pub struct Show {
     /// Effects kept for reuse.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub templates: Vec<crate::reuse::Template>,
+    #[serde(default, skip_serializing_if = "crate::extra::Lamps::usual")]
+    pub lamps: crate::extra::Lamps,
     /// What stands and hangs around the lights, from back to front.
     #[serde(default)]
     pub stage: Vec<crate::stage::StageObject>,

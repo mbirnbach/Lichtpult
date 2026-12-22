@@ -6,6 +6,7 @@
 pub mod edit;
 pub mod effect;
 pub mod engine;
+pub mod extra;
 pub mod feature;
 pub mod leds;
 pub mod midi;
@@ -14,6 +15,7 @@ pub mod list;
 pub mod modify;
 pub mod several;
 pub mod motion;
+pub mod own;
 pub mod patch;
 pub mod pattern;
 pub mod preset;

@@ -30,6 +30,8 @@ mod page;
 mod patch;
 mod preset;
 mod seek;
+mod own;
+mod extra;
 mod several;
 mod take;
 
@@ -292,7 +294,7 @@ impl App {
         use Action::*;
         let edits = matches!(a, Undo | Redo | EditPage | NewCue | NewPage | Duplicate | Delete | SavePreset | Patch | Group | Ungroup | Midi | Always | MoreLights | RemoveLock | TakePresets)
             && !(a == RemoveLock && self.is_locked());
-        let design = matches!(a, Design | Clear | Copy | Paste | Palette | SelectAll | SameType);
+        let design = matches!(a, Design | Clear | Copy | Paste | Palette | SelectAll | SameType | LampsOn | LampsOff);
         if (edits || design && self.live_only()) && self.refuse() {
             return;
         }
@@ -304,6 +306,7 @@ impl App {
                 ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!on));
             }
             Action::MoreLights => self.more_lights(),
+            Action::LampsOn | Action::LampsOff => self.switch_lamps(a == Action::LampsOn),
             Action::TakePresets => self.choose_source(),
             Action::PrintLights => self.print_sheet(),
             Action::NewShow => self.leave(ctx, Next::New),
@@ -1062,6 +1065,19 @@ impl App {
             for w in view::WHEELS.iter().filter(|w| has(w.keys[0])) {
                 card(ui, w.label, if w.gobo { 268.0 } else { 220.0 }, if w.gobo { &[Feature::Gobo] } else { &[Feature::Prism] }, &mut |ui| wheel_card(ui, w, &all, &w.now(&now), &can, &mut set));
             }
+            if has("own") {
+                card(ui, "Programs and settings", 230.0, &[Feature::Own], &mut |ui| extra::settings_card(ui, &show, shown, &now, &mut set));
+            }
+            if lights.iter().any(|f| !show.commands(f).is_empty()) {
+                panel(FRAME).show(ui, |ui| {
+                    ui.set_width(180.0);
+                    ui.set_height(h - 16.0);
+                    ui.vertical(|ui| {
+                        ui.label("Commands");
+                        self.command_card(ui, &lights);
+                    });
+                });
+            }
         }));
         if let Some((what, about)) = asked.take() {
             self.default_values(what, about);
@@ -1078,6 +1094,8 @@ impl App {
             let own = view::controls(&show, f);
             let values: BTreeMap<String, serde_json::Value> = set.iter()
                 .filter(|(k, v)| own.get(*k).is_some_and(|o| o.as_array().is_none_or(|a| !v.is_string() || a.contains(v))))
+                // Lights with other programs keep out of it.
+                .filter(|(k, v)| *k != "own" || view::parse_values(&show, f, &[(k.to_string(), v.clone())].into()).is_ok())
                 .map(|(k, v)| {
                     // Heads with a smaller range go as far as they can.
                     let range = ["degrees", "turns_per_second", "shakes_per_second", "kelvin"].iter().map(|u| &own[*k][*u]).find(|r| r.is_array()).unwrap_or(&serde_json::Value::Null);
@@ -1353,6 +1371,7 @@ impl App {
                     self.connect();
                 }
             });
+            self.lamp_settings(ui);
             ui.separator();
             ui.horizontal(|ui| {
                 ui.strong("MIDI");

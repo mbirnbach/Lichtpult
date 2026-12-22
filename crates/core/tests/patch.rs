@@ -1,6 +1,6 @@
 //! Patching by hand, from an empty show to DMX.
 
-use lichtwerk_core::{patch::*, *};
+use lichtwerk_core::{own::{Own, Part, PARTS}, patch::*, *};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -116,12 +116,12 @@ fn removing_leaves_no_traces() {
 #[test]
 fn describe_a_light() {
     let part = |k: &str| Part::new(k);
-    let own = |parts: &[Part]| Profile::from_parts("My lamp", parts, false, 540.0, 200.0);
+    let own = |parts: &[Part]| Own { name: "My lamp".into(), parts: parts.to_vec(), tilt: 200.0, ..Own::default() }.build();
     assert!(own(&[]).is_err());
     assert!(own(&[part("red"), part("red")]).is_err());
     assert!(own(&[part("pan_fine")]).is_err());
     assert!(own(&[part("laser")]).is_err());
-    let fixed = Part { kind: "fixed".into(), value: 200 };
+    let fixed = Part { value: 200, ..part("fixed") };
     let p = own(&[fixed.clone(), part("tilt"), fixed, part("dimmer")]).unwrap();
     assert_eq!((p.pan_range, p.tilt_range), (0.0, 200.0));
     let mut s = Show::default();
@@ -129,8 +129,11 @@ fn describe_a_light() {
     let d = Engine::new(Arc::new(s)).tick(0.0)[&1];
     assert_eq!((d[4], d[6], d[7]), (200, 200, 0));
     // Every kind in the list works.
-    let all: Vec<Part> = PARTS.iter().map(|(k, _)| part(k)).collect();
-    assert_eq!(own(&all).unwrap().modes[0].channels.len(), PARTS.len());
+    let all: Vec<Part> = PARTS.iter().map(|(k, _)| Part { name: if *k == "own" { "Show".into() } else { String::new() }, ..part(k) }).collect();
+    let p = own(&all).unwrap();
+    assert_eq!(p.modes[0].footprint as usize, PARTS.len());
+    // What was described can be read back.
+    assert_eq!(Own::read(&p, 0).unwrap().parts, all);
 }
 
 fn kind(name: &str) -> Profile {
@@ -139,7 +142,7 @@ fn kind(name: &str) -> Profile {
 
 /// A head with a colour wheel, a gobo wheel and less travel.
 fn wheel_head() -> Profile {
-    let mut p = Profile::from_parts("Wheel head", &["dimmer", "pan", "tilt", "fixed", "fixed"].map(Part::new), false, 360.0, 180.0).unwrap();
+    let mut p = Own { name: "Wheel head".into(), parts: ["dimmer", "pan", "tilt", "fixed", "fixed"].map(Part::new).to_vec(), pan: 360.0, tilt: 180.0, ..Own::default() }.build().unwrap();
     let slot = |from, to, s: &str| DmxRange { from, to, state: Some(s.into()), physical: None };
     let m = &mut p.modes[0];
     m.channels.retain(|c| c.offset < 3);

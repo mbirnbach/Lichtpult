@@ -102,6 +102,10 @@ thread, so a slow window does not disturb the output.
   fills this list, such as an import or one day a photo, needs nothing else. An unknown kind from
   a newer version opens as a box. Pictures are inside the show file; files over 1 MB
   are shrunk to 1600 pixels when added.
+- **A described light is an ordinary light type.** `core/own.rs` turns the channel list from a
+  manual into a type and reads it back from one, so there is no second format and any type can
+  be copied. Channels it has no words for are kept as they are. Correcting a type keeps its id,
+  and presets follow a gobo or colour that got another name at the same DMX values.
 - **Generic light types are code.** Their ids never change, so shows that share them agree.
 - **A universe that leaves the show is sent dark once.** Otherwise undoing the first light would
   leave its last look on stage.
@@ -131,6 +135,14 @@ thread, so a slow window does not disturb the output.
   were, so `Effect::arrange` fits the timing to any lights. Copying an effect goes the same way.
 - **Letters pick lights in Design and Patch.** T (tap) and B (blackout) do their own job there only
   while no light's name starts with them, and always in the Live view.
+- **What only one light has goes by the name in its manual** (`core/extra.rs`). A program or setting is
+  a value like any other, so presets, fades and undo need nothing extra. The light runs it by itself,
+  so nobody can show or guess what it looks like.
+- **Commands are sent, not set.** A lamp or a reset is held for as long as the light needs and can
+  never be in a preset, or a cue would reset the rig in the middle of a show. A blackout does not
+  hold them back. Where a channel rests on "lamp on", lamp off stays until it is switched on again.
+- **Lamps go off after everything else has gone dark**, and only when quitting, not when another show
+  is opened: a lamp needs minutes before it can be lit again.
 - **An LED is what can change by itself.** Beams on the same channels count as one, numbered from 1.
   A value the LEDs share, such as one dimmer for all, goes to the whole light, and the answer says so.
 - **Swinging gobos are ours, not the light's.** Hardly any light has a channel for it, so the engine

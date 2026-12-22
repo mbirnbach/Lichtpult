@@ -1,38 +1,7 @@
 //! Adding, moving and removing lights, and the light types that need no file.
 
-use crate::model::*;
+use crate::{model::*, own::{Own, Part}};
 use uuid::Uuid;
-
-/// Channel kinds for describing a light by hand: key and label. The guide of a
-/// light lists its channels in this way.
-pub const PARTS: &[(&str, &str)] = &[
-    ("dimmer", "Dimmer"),
-    ("dimmer_fine", "Dimmer fine"),
-    ("red", "Red"),
-    ("green", "Green"),
-    ("blue", "Blue"),
-    ("white", "White"),
-    ("warm_white", "Warm white"),
-    ("cool_white", "Cool white"),
-    ("amber", "Amber"),
-    ("lime", "Lime"),
-    ("uv", "UV"),
-    ("color_temperature", "Colour temperature"),
-    ("cyan", "Cyan"),
-    ("magenta", "Magenta"),
-    ("yellow", "Yellow"),
-    ("strobe", "Strobe"),
-    ("pan", "Pan"),
-    ("pan_fine", "Pan fine"),
-    ("tilt", "Tilt"),
-    ("tilt_fine", "Tilt fine"),
-    ("zoom", "Zoom"),
-    ("focus", "Focus"),
-    ("iris", "Iris"),
-    ("frost", "Frost"),
-    ("fog", "Fog"),
-    ("fixed", "Something else"),
-];
 
 /// Distance between new lights on the plan.
 const GAP: f64 = 30.0;
@@ -41,112 +10,7 @@ const ROW: usize = 12;
 pub(crate) const SIZE: f64 = 9.0;
 pub const LAST_UNIVERSE: u16 = 32767;
 
-/// One channel of a hand-made light.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Part {
-    pub kind: String,
-    /// What a "fixed" channel stays at.
-    pub value: u8,
-}
-
-impl Part {
-    pub fn new(kind: &str) -> Part {
-        Part { kind: kind.into(), value: 0 }
-    }
-
-    fn channel(&self, offset: u16) -> Option<Channel> {
-        let range = |from, to, state: Option<&str>| DmxRange { from, to, state: state.map(Into::into), physical: None };
-        let mut ranges = vec![range(0, 255, None)];
-        let color = |n: &str| Function::Color(n.into());
-        let function = match self.kind.as_str() {
-            "dimmer" => Function::Dimmer,
-            "dimmer_fine" => Function::DimmerFine,
-            "red" => color("Red"),
-            "green" => color("Green"),
-            "blue" => color("Blue"),
-            "white" => color("White"),
-            "warm_white" => color("WarmWhite"),
-            "cool_white" => color("CoolWhite"),
-            "amber" => color("Amber"),
-            "lime" => color("Lime"),
-            "uv" => color("Ultraviolet"),
-            "color_temperature" => {
-                ranges[0].physical = Some((2700.0, 6500.0));
-                Function::ColorTemperature
-            }
-            "cyan" => color("Cyan"),
-            "magenta" => color("Magenta"),
-            "yellow" => color("Yellow"),
-            "strobe" => {
-                // The usual layout: off at the bottom, then slow to fast.
-                ranges = vec![range(0, 9, Some("open")), range(10, 255, Some("strobe"))];
-                Function::Shutter
-            }
-            "pan" => Function::Pan,
-            "pan_fine" => Function::PanFine,
-            "tilt" => Function::Tilt,
-            "tilt_fine" => Function::TiltFine,
-            "zoom" => {
-                ranges[0].physical = Some((10.0, 60.0));
-                Function::Zoom
-            }
-            "focus" => Function::Focus,
-            "iris" => Function::Iris,
-            "frost" => Function::Frost,
-            "fog" => Function::Fog,
-            "fixed" => {
-                ranges = vec![range(self.value, self.value, None)];
-                Function::Unsupported("Fixed".into())
-            }
-            _ => return None,
-        };
-        Some(Channel { offset, function, beams: vec![], ranges })
-    }
-}
-
-fn mode(name: Option<&str>, parts: &[Part]) -> Result<Mode, String> {
-    if parts.is_empty() || parts.len() > 512 {
-        return Err("a light needs 1 to 512 channels".into());
-    }
-    let mut channels = vec![];
-    for (i, p) in parts.iter().enumerate() {
-        if p.kind != "fixed" && parts[..i].iter().any(|q| q.kind == p.kind) {
-            let label = PARTS.iter().find(|x| x.0 == p.kind).map_or("", |x| x.1);
-            return Err(format!("\"{label}\" is in the list twice"));
-        }
-        channels.push(p.channel(i as u16).ok_or_else(|| format!("there is no channel kind \"{}\"", p.kind))?);
-    }
-    Ok(Mode { name: name.map(Into::into), footprint: parts.len() as u16, channels })
-}
-
 impl Profile {
-    /// A light described channel by channel. `per_pixel` repeats the channels
-    /// for every LED.
-    pub fn from_parts(name: &str, parts: &[Part], per_pixel: bool, pan: f64, tilt: f64) -> Result<Profile, String> {
-        if name.trim().is_empty() {
-            return Err("give the light type a name".into());
-        }
-        let has = |k: &str| parts.iter().any(|p| p.kind == k);
-        for (fine, coarse) in [("pan_fine", "pan"), ("tilt_fine", "tilt"), ("dimmer_fine", "dimmer")] {
-            if has(fine) && !has(coarse) {
-                return Err("a fine channel needs its main channel too".into());
-            }
-        }
-        let range = |k: &str, v: f64| if has(k) { v.clamp(1.0, 1080.0) } else { 0.0 };
-        Ok(Profile {
-            id: Uuid::new_v4(),
-            manufacturer: "Own".into(),
-            name: name.trim().into(),
-            comments: None,
-            pan_range: range("pan", pan),
-            tilt_range: range("tilt", tilt),
-            per_pixel,
-            columns: 0,
-            rings: vec![],
-            modes: vec![mode(None, parts)?],
-        })
-    }
-
     /// Can we make it shine (or steam) in this mode? Some only run programs.
     pub fn lights_up(&self, mode: usize) -> bool {
         let works = |c: &Channel| matches!(c.function, Function::Dimmer | Function::Color(_) | Function::Fog | Function::Shutter);
@@ -170,8 +34,9 @@ impl Profile {
 pub fn generic() -> Vec<Profile> {
     let make = |n: u128, name: &str, per_pixel: bool, modes: &[(&str, &str)]| {
         let modes = modes.iter().filter_map(|(label, parts)| {
-            let parts: Vec<Part> = parts.split(' ').map(Part::new).collect();
-            mode((!label.is_empty()).then_some(*label), &parts).ok()
+            let parts = parts.split(' ').map(Part::new).collect();
+            let made = Own { name: name.into(), parts, ..Own::default() }.build().ok()?.modes.pop()?;
+            Some(Mode { name: (!label.is_empty()).then(|| label.to_string()), ..made })
         }).collect::<Vec<_>>();
         let heads = modes.iter().any(|m| m.channels.iter().any(|c| c.function == Function::Pan));
         Profile {

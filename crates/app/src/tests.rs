@@ -2096,3 +2096,186 @@ fn a_broken_light() {
     assert!(file.ends_with("Small lights.pdf") && std::fs::read(&file).unwrap().starts_with(b"%PDF"));
     std::fs::remove_file(file).unwrap();
 }
+
+#[test]
+fn describe_wheels_and_heads() {
+    let (mut h, live) = harness(small());
+    let ty = |h: &mut Harness<'static, Option<App>>, label: &str, text: &str| {
+        h.get_by_role_and_label(Role::TextInput, label).focus();
+        h.run_steps(2);
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        h.get_by_role_and_label(Role::TextInput, label).type_text(text);
+        h.run_steps(2);
+    };
+    let pick = |h: &mut Harness<'static, Option<App>>, channel: &str, kind: &str| {
+        h.get_by_role_and_label(Role::ComboBox, channel).click();
+        h.run_steps(4);
+        h.get_by_role_and_label(Role::Button, kind).scroll_to_me();
+        h.run_steps(20);
+        h.get_by_role_and_label(Role::Button, kind).click();
+        h.run_steps(4);
+    };
+    click(&mut h, "Patch");
+    click(&mut h, "Describe your own");
+    ty(&mut h, "Light type name", "Wheel Spot");
+    click(&mut h, "Add channel");
+    click(&mut h, "Add channel");
+    pick(&mut h, "Channel 2", "Colour wheel");
+    click(&mut h, "Add values to channel 2");
+    click(&mut h, "Add values to channel 2");
+    pick(&mut h, "Channel 3", "Gobos");
+    ty(&mut h, "Channel 3, line 2: name", "Stars");
+    shot(&mut h, "describe_wheels");
+    click(&mut h, "Use this light");
+    click(&mut h, "Add light");
+    let show = live.show();
+    let f = show.fixtures.last().unwrap().clone();
+    let states = |s: &Show, c: usize| s.profiles[&f.profile].modes[0].channels[c].ranges.iter().map(|r| r.state.clone().unwrap()).collect::<Vec<_>>();
+    assert_eq!(states(&show, 1), ["#ffffff", "#ff0000", "#ff8000", "#ffff00"]);
+    assert_eq!(states(&show, 2), ["open", "Stars"]);
+
+    // Corrected in the show and the library.
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    h.get_by_label("Wheel Spot").click_secondary();
+    h.run_steps(3);
+    click(&mut h, "Change");
+    ty(&mut h, "Channel 3, line 2: name", "Beams");
+    click(&mut h, "Several heads or LEDs");
+    click(&mut h, "Save changes");
+    h.get_by_label("Say which channels every head has");
+    shot(&mut h, "describe_heads");
+    click(&mut h, "One lamp");
+    click(&mut h, "Save changes");
+    assert_eq!(states(&live.show(), 2), ["open", "Beams"]);
+    let types = live.library().types();
+    let mine: Vec<_> = types.iter().filter(|t| t.name == "Wheel Spot").collect();
+    assert_eq!(mine.len(), 1);
+    assert_eq!(mine[0].modes[0].channels[2].ranges[1].state.as_deref(), Some("Beams"));
+
+    // A ready-made one becomes the start of another.
+    let menu = |h: &mut Harness<'static, Option<App>>, light: &str| {
+        h.get_by_label(light).scroll_to_me();
+        h.run_steps(20);
+        h.get_by_label(light).click_secondary();
+        h.run_steps(3);
+        h.get_by_label_contains("Copy and change");
+    };
+    menu(&mut h, "Moving head");
+    assert!(h.query_by_label("Change").is_none(), "only one's own can be changed");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    menu(&mut h, "Fog machine");
+    click(&mut h, "Copy and change");
+    click(&mut h, "Use this light");
+    assert!(live.library().types().iter().any(|t| t.name == "Fog machine copy"));
+}
+
+#[test]
+fn programs_commands_and_lamps() {
+    use lichtwerk_core::{extra::*, own::*};
+    let named = |kind: &str, name: &str, slots: Vec<Slot>| Part { name: name.into(), slots, ..Part::new(kind) };
+    let secs = |from, to, what: &str| Slot { span: Some((5.0, 5.0)), ..Slot::new(from, to, what) };
+    let p = Own {
+        name: "Club Spot".into(),
+        parts: vec![
+            Part::new("dimmer"), Part::new("red"), Part::new("green"), Part::new("blue"),
+            named("own", "Auto program", vec![Slot::new(10, 19, "Rainbow"), Slot { span: Some((0.0, 1.0)), ..Slot::new(100, 200, "Chase") }, Slot::new(201, 255, "To sound")]),
+            named("own", "Program speed", vec![Slot::new(0, 255, "")]),
+            named("command", "", vec![secs(200, 209, LAMP_ON), secs(210, 219, LAMP_OFF), secs(250, 255, "Reset")]),
+        ],
+        ..Own::default()
+    }.build().unwrap();
+    let mut s = small();
+    let spot = s.add_lights(patch::NewLights { profile: p, mode: 0, name: "Spot 1".into(), count: 1, pixels: 1, universe: 1, address: 20 }).unwrap()[0];
+    let (mut h, live) = harness(s);
+    let hand = |p: Prop| live.read(|e| e.overrides.get(&spot).and_then(|l| l.all.get(&p).cloned()));
+    let state = |s: &str| Some(Value::State(s.into()));
+
+    let menu = |h: &mut Harness<'static, Option<App>>, what: &str| {
+        click(h, "Lights");
+        click(h, what);
+    };
+    menu(&mut h, "Lamps off");
+    assert_eq!(live.read(|e| e.telling(spot).map(String::from)).as_deref(), Some(LAMP_OFF), "all lights if none are selected");
+    menu(&mut h, "Lamps on");
+    assert_eq!(live.read(|e| e.telling(spot).map(String::from)).as_deref(), Some(LAMP_ON));
+
+    click(&mut h, "Design");
+    h.get_by_label("L10").click();
+    h.run_steps(3);
+    menu(&mut h, "Lamps off");
+    h.get_by_label_contains("None of the selected lights has a lamp");
+    h.get_by_label("Spot 1").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::ComboBox, "Auto program").click();
+    h.run_steps(4);
+    click(&mut h, "Chase");
+    assert_eq!(hand(choice("Auto program")), state("Chase"));
+    std::thread::sleep(Duration::from_millis(60));
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Slider, "Auto program: how much").focus();
+    h.run_steps(2);
+    h.key_press(Key::ArrowRight);
+    h.run_steps(3);
+    assert!(matches!(hand(amount("Auto program")), Some(Value::Num(v)) if v > 0.5));
+    h.get_by_role_and_label(Role::Slider, "Program speed").focus();
+    h.run_steps(2);
+    h.key_press(Key::ArrowRight);
+    h.run_steps(3);
+    assert!(matches!(hand(choice("Program speed")), Some(Value::Num(v)) if v > 0.0));
+
+    // Choosing a command does nothing yet.
+    h.get_by_role_and_label(Role::ComboBox, "Command").click();
+    h.run_steps(4);
+    click(&mut h, "Reset");
+    assert_eq!(live.read(|e| e.telling(spot).map(String::from)).as_deref(), Some(LAMP_ON));
+    click(&mut h, "Send");
+    assert_eq!(live.read(|e| e.telling(spot).map(String::from)).as_deref(), Some("Reset"));
+    h.run_steps(3);
+    h.get_by_label("Reset is being sent");
+    shot(&mut h, "programs");
+
+    h.get_by_role_and_label(Role::Button, "Connections").click();
+    h.run_steps(4);
+    click(&mut h, "Off when Lichtwerk quits");
+    assert!(live.show().lamps.off_at_end);
+    shot(&mut h, "lamps");
+}
+
+#[test]
+fn describe_programs_and_commands() {
+    let (mut h, live) = harness(small());
+    let ty = |h: &mut Harness<'static, Option<App>>, label: &str, text: &str| {
+        h.get_by_role_and_label(Role::TextInput, label).focus();
+        h.run_steps(2);
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        h.get_by_role_and_label(Role::TextInput, label).type_text(text);
+        h.run_steps(2);
+    };
+    let pick = |h: &mut Harness<'static, Option<App>>, channel: &str, kind: &str| {
+        h.get_by_role_and_label(Role::ComboBox, channel).click();
+        h.run_steps(4);
+        h.get_by_role_and_label(Role::Button, kind).scroll_to_me();
+        h.run_steps(20);
+        h.get_by_role_and_label(Role::Button, kind).click();
+        h.run_steps(4);
+    };
+    click(&mut h, "Patch");
+    click(&mut h, "Describe your own");
+    ty(&mut h, "Light type name", "Party Par");
+    click(&mut h, "Add channel");
+    click(&mut h, "Add channel");
+    pick(&mut h, "Channel 2", "Program or setting");
+    click(&mut h, "Use this light");
+    h.get_by_label_contains("a name, as the manual calls it");
+    ty(&mut h, "Channel 2 name", "Program speed");
+    pick(&mut h, "Channel 3", "Lamp and reset");
+    click(&mut h, "Add values to channel 3");
+    shot(&mut h, "describe_programs");
+    click(&mut h, "Use this light");
+    let types = live.library().types();
+    let c = &types.iter().find(|t| t.name == "Party Par").unwrap().modes[0].channels;
+    assert_eq!((&c[1].function, &c[2].function), (&Function::Extra("Program speed".into()), &Function::Command));
+    assert_eq!(c[2].ranges.iter().filter_map(|r| r.state.as_deref()).collect::<Vec<_>>(), ["lampOn", "lampOff", "Reset"]);
+}

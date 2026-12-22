@@ -43,10 +43,13 @@ real show first.
 
 ## Lights
 
-- [ ] Effect programs and other channels of a light's own; lamp on and off
+- [x] Effect programs and other settings of a light's own, from the library, GDTF files or by hand
+- [x] Lamps on and off, by hand, at the start and when quitting; resets and other commands
+- [ ] Checking the import of Lightkey's own custom properties and commands (no project at hand has
+  any, so the names of a setting's values are guesses)
 - [x] Taking lights out of use without deleting them; printing the patch
 - [ ] Importing which lights are out of use (no project at hand has any)
-- [ ] Gobo and colour wheels and matrices in hand-made types
+- [x] Gobo and colour wheels, prisms and several heads in hand-made types; changing and copying types
 - [ ] Philips Hue
 
 ## Connections
@@ -54,8 +57,8 @@ real show first.
 - [ ] Open DMX USB, Eurolite PRO MK2, ESP Net, OLA
 - [ ] DMX input; announcing OS2L on Windows and Linux (VirtualDJ needs the address there)
 - [ ] MIDI: shift button, new Live Triggers, imported bindings for faders and sliders
-- [x] OSC over TCP, `skip`
-- [ ] OSC: `pause` for lists on hidden pages, custom properties
+- [x] OSC over TCP, `skip`, lamps, commands and custom properties
+- [ ] OSC: `pause` for lists on hidden pages
 
 ## Beyond Lightkey
 

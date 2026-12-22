@@ -76,6 +76,9 @@ pub enum Command {
     PresetOff { preset: Uuid },
     /// All fixtures if none are named.
     ClearFixtures { #[serde(default)] fixtures: Vec<String>, #[serde(default)] leds: Vec<usize> },
+    /// Something a light needs to hear for a few seconds, such as a reset or
+    /// `lamp_on`. Lights that do not know it are passed over.
+    Tell { fixtures: Vec<String>, command: String },
 }
 
 fn yes() -> bool {
@@ -319,7 +322,11 @@ impl Live {
                 std::thread::sleep(next.saturating_duration_since(Instant::now()));
             }
             *lock(&l.shared) = Shared::default();
-            l.farewell(&mut lock(&l.outputs));
+            let mut outs = lock(&l.outputs);
+            // Channels at 0 would light some lamps again.
+            if !l.lamps_off(&mut outs) {
+                l.farewell(&mut outs);
+            }
         });
         (live, thread)
     }
@@ -351,7 +358,64 @@ impl Live {
     }
 
     pub fn add_output(&self, name: String, output: BoxedOutput) {
-        lock(&self.outputs).push(Out { name, output, problem: None });
+        let mut outs = lock(&self.outputs);
+        if outs.is_empty() {
+            self.lamps_on();
+        }
+        outs.push(Out { name, output, problem: None });
+    }
+
+    /// The lights can hear us from now on, so those with lamps get them on, if
+    /// the show wants that.
+    fn lamps_on(&self) {
+        let now = self.now();
+        let mut e = lock(&self.engine);
+        if e.show().lamps.on_at_start {
+            let all: Vec<Uuid> = e.show().fixtures.iter().map(|f| f.id).collect();
+            e.tell(&all, extra::LAMP_ON, now);
+            if let Some((out, _)) = &mut *lock(&self.blind) {
+                out.tell(&all, extra::LAMP_ON, now);
+            }
+        }
+    }
+
+    pub fn set_lamps(&self, lamps: extra::Lamps) -> Result<(), String> {
+        self.edit("Change when lamps go on and off", |s| {
+            s.lamps = lamps;
+            Ok(())
+        })
+    }
+
+    /// The very end: lamps go off, if the show wants that. The lights stay
+    /// dark meanwhile. True if there were any.
+    fn lamps_off(&self, outs: &mut [Out]) -> bool {
+        let show = self.show();
+        let lamps: Vec<Uuid> = show.fixtures.iter().filter(|f| !f.disabled && show.commands(f).iter().any(|c| c.0 == extra::LAMP_OFF)).map(|f| f.id).collect();
+        if !show.lamps.off_at_end || lamps.is_empty() || outs.is_empty() {
+            return false;
+        }
+        let mut e = Engine::new(show.clone());
+        e.blackout = true;
+        for f in &show.fixtures {
+            e.overrides.insert(f.id, FixtureLook { all: [(Prop::Dimmer, Value::Num(0.0))].into(), ..Default::default() });
+        }
+        for c in show.cues.values().filter(|c| c.shutdown) {
+            e.activate(c.id, 0.0, Some(0.0));
+        }
+        e.tell(&lamps, extra::LAMP_OFF, 0.0);
+        // Those that take it in at once are done when the slowest is.
+        let longest = show.fixtures.iter().flat_map(|f| show.commands(f)).filter(|c| c.0 == extra::LAMP_OFF && c.1.is_finite()).map(|c| c.1).fold(1.0, f64::max);
+        let start = Instant::now();
+        loop {
+            let t = start.elapsed().as_secs_f64();
+            let frame = e.tick(t);
+            outs.iter_mut().for_each(|o| o.send(&frame));
+            // One more after the time is up lets go of the command.
+            if t > longest {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
     }
 
     pub fn remove_output(&self, index: usize) {
@@ -376,6 +440,10 @@ impl Live {
         let mut new = Engine::new(show);
         new.set_tempo(e.bpm, self.now(), true);
         *e = new;
+        if !outs.is_empty() && e.show().lamps.on_at_start {
+            let (all, now): (Vec<Uuid>, f64) = (e.show().fixtures.iter().map(|f| f.id).collect(), self.now());
+            e.tell(&all, extra::LAMP_ON, now);
+        }
         *lock(&self.session) = Session::default();
         *lock(&self.blind) = None;
     }
@@ -438,7 +506,7 @@ impl Live {
         *lock(&self.guard) = g;
     }
 
-    fn may_edit(&self) -> Result<(), String> {
+    pub(crate) fn may_edit(&self) -> Result<(), String> {
         if self.guard() == Guard::Open { Ok(()) } else { Err(LOCKED.into()) }
     }
 
@@ -450,7 +518,7 @@ impl Live {
             return Ok(());
         }
         let design = matches!(c, Spread { .. } | Paste { .. } | SetProps { .. } | ClearProps { .. } | SetFixtures { .. } | ClearFixtures { .. }
-            | TogglePreset { .. } | PresetOn { .. } | PresetOff { .. });
+            | TogglePreset { .. } | PresetOn { .. } | PresetOff { .. } | Tell { .. });
         if design && guard == Guard::LiveOnly {
             return Err(LOCKED.into());
         }
@@ -1208,6 +1276,31 @@ impl Live {
                     ids.iter().for_each(|id| drop(e.overrides.remove(id)));
                 }
                 "manual values cleared".into()
+            }
+            Command::Tell { fixtures, command } => {
+                let ids = find_fixtures(&show, &fixtures)?;
+                if ids.is_empty() {
+                    return Err("name at least one fixture".into());
+                }
+                let mut blind = lock(&self.blind);
+                if blind.as_ref().map_or(&*e, |b| &b.0).is_frozen() {
+                    return Err("the lights are frozen, so they would not hear it".into());
+                }
+                let known: BTreeSet<String> = show.fixtures.iter().filter(|f| ids.contains(&f.id)).flat_map(|f| show.commands(f)).map(|c| c.0).collect();
+                let command = extra::find_command(known.iter().map(|s| s.as_str()), &command).ok_or_else(|| {
+                    let words: Vec<&str> = known.iter().map(|c| extra::command_name(c)).collect();
+                    if words.is_empty() { "these lights take no commands".to_string() } else { format!("these lights only know: {}", words.join(", ")) }
+                })?.to_string();
+                let (n, secs) = e.tell(&ids, &command, now);
+                // While trying out unseen, the lights still have to hear it.
+                if let Some((out, _)) = &mut *blind {
+                    out.tell(&ids, &command, now);
+                }
+                if n == 0 {
+                    return Err("these lights are out of use".into());
+                }
+                let time = if secs.is_finite() { format!(", takes {secs:.0} s") } else { String::new() };
+                format!("{} sent to {n} light{}{time}", extra::command_name(&command), if n == 1 { "" } else { "s" })
             }
         })
     }

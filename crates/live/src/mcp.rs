@@ -2,7 +2,7 @@
 //! HTTP, JSON replies only).
 
 use crate::view;
-use lichtwerk_core::{effect::{Kind, Order, READY}, feature::{FadePart, Feature, FEATURES}, motion::{Curve, Path, PathKind, CURVES, FADES, PATHS}, patch::NewLights, modify::MODIFIERS, pattern::Pattern, stage::{Thing, THINGS}, Effect, EffectLength, EffectShape, Look, Modifier, Preset, PresetBody, Sequence, Show, Step, Value};
+use lichtwerk_core::{extra::{self, Lamps}, effect::{Kind, Order, READY}, feature::{FadePart, Feature, FEATURES}, own::{self, Own, Part, Slot}, motion::{Curve, Path, PathKind, CURVES, FADES, PATHS}, patch::NewLights, modify::MODIFIERS, pattern::Pattern, stage::{Thing, THINGS}, Effect, EffectLength, EffectShape, Look, Modifier, Preset, Profile, PresetBody, Sequence, Show, Step, Value};
 use crate::{find_cue, find_preset, Command, Live, Place};
 use serde_json::{json, Value as Json};
 use std::{io, net::SocketAddr, sync::{atomic::{AtomicBool, Ordering}, Arc}};
@@ -139,6 +139,16 @@ fn tools() -> Json {
         "mirror": { "type": "boolean", "description": "Lights on the left move the other way round" },
     });
     let ready = READY.iter().map(|r| format!("{} ({})", r.key, r.about)).collect::<Vec<_>>().join("; ");
+    let meanings = format!("Colour wheels: \"#rrggbb\", or \"#rrggbb/#rrggbb\" for two halves. Gobos and prisms: a name, \"shake:NAME\" for a shaking gobo. Or one of these: {}",
+        ["strobe", "move_speed", "color_wheel", "gobo", "gobo_turn", "prism", "command"].map(|k| format!("{k} {}", own::meanings(k).iter().map(|m| m.0).collect::<Vec<_>>().join(", "))).join("; "));
+    let section = json!({ "type": "object", "properties": {
+        "from": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "to": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "what": { "type": "string", "description": meanings },
+        "slider": { "type": "boolean", "description": "For own: these values go from less to more, such as a speed" },
+        "seconds": { "type": "number", "minimum": 0.1, "maximum": 30, "description": "For command: how long to send it; default 5" },
+        "falls": { "type": "boolean", "description": "From fast to slow; for move_speed from slow to fast" },
+    }, "required": ["from", "to", "what"] });
     let midi = json!({ "type": "object", "description": "One of {\"note\":{\"channel\":1,\"note\":60,\"velocity\":127}} (velocity 0 lets go), {\"cc\":{\"channel\":1,\"cc\":7,\"value\":127}}, {\"program\":{\"channel\":1,\"program\":5}}, {\"sysex\":[bytes between F0 and F7]}. Channels count from 1" });
     let steps = json!({
         "type": "array", "description": "In order. Not other sequences.",
@@ -193,10 +203,14 @@ fn tools() -> Json {
             "fixtures": names,
             "values": {
                 "type": "object",
-                "description": "Keys and ranges as in `controls` of list_fixtures, e.g. {\"dimmer\": 0.8, \"color\": \"#ff8800\", \"pan\": 30}. A gobo is a pattern in the beam; gobo_spin and prism_spin are turns per second, below 0 to the left, and 0 stops. gobo_angle and prism_angle hold still at an angle. gobo_shake shakes the gobo so many times a second. color_spin and gobo_wheel_spin turn the whole wheel, so all its colours or gobos pass by. gobo_bounce and prism_bounce swing to and fro, in turns per second. move_speed 1 lets a head move as fast as it can",
+                "description": "Keys and ranges as in `controls` of list_fixtures, e.g. {\"dimmer\": 0.8, \"color\": \"#ff8800\", \"pan\": 30}. A gobo is a pattern in the beam; gobo_spin and prism_spin are turns per second, below 0 to the left, and 0 stops. gobo_angle and prism_angle hold still at an angle. gobo_shake shakes the gobo so many times a second. color_spin and gobo_wheel_spin turn the whole wheel, so all its colours or gobos pass by. gobo_bounce and prism_bounce swing to and fro, in turns per second. move_speed 1 lets a head move as fast as it can. own holds what only this kind of light has, such as its built-in programs: {\"own\": {\"Program\": \"Rainbow\", \"Program speed\": 0.4}}, {\"choice\": \"Rainbow\", \"level\": 0.4} where a choice has a level, and \"off\" to end it. What such a program looks like is not known here. On flame, spark and laser machines set it only if the operator asks for exactly that",
             },
             "leds": leds,
         }), &["fixtures", "values"], false),
+        tool("command_lights", "Send lights a command they need to hear for a few seconds: lamp on, lamp off, or a reset and others from `commands` of list_fixtures. A reset moves the light through its whole range and a lamp needs minutes to cool down, so never do it during a show unless the operator asks for it.", json!({
+            "fixtures": names,
+            "command": { "type": "string", "description": "\"Lamp on\", \"Lamp off\" or a name from `commands`" },
+        }), &["fixtures", "command"], false),
         tool("spread_lights", "Spread a value over several lights by hand: the first light gets the first value, the last light the last, and those between something in between. For colour gradients, fans of beams and brightness slopes. Lights that cannot do it are passed over.", json!({
             "fixtures": names,
             "what": { "type": "string", "enum": view::SPREADS.iter().map(|s| s.0).collect::<Vec<_>>() },
@@ -284,6 +298,23 @@ fn tools() -> Json {
             "address": { "type": "integer", "minimum": 1, "maximum": 512, "description": "Of the first light. Needs universe too; the first free place if both are left out." },
             "leds": { "type": "integer", "minimum": 1, "maximum": 512, "description": "LEDs per strip, for types with channels per LED" },
         }), &["type"], false),
+        tool("describe_light_type", "Make a light type from the channel list in the manual of a light, for lights that list_light_types does not have. With the name of a type made this way before, that one is corrected, also in the show. Then use add_lights. Take the numbers from the manual or the operator, never guess them.", json!({
+            "name": { "type": "string", "description": "Maker and model" },
+            "channels": { "type": "array", "minItems": 1, "description": "In the order of the manual, for one mode", "items": { "type": "object", "properties": {
+                "kind": { "type": "string", "enum": lichtwerk_core::own::PARTS.iter().map(|p| p.0).collect::<Vec<_>>(), "description": "own is a built-in program, its speed or another setting by name: a slider without does, else one named choice per entry. command is lamp on, lamp off and resets. fixed stays at value" },
+                "value": { "type": "integer", "minimum": 0, "maximum": 255, "description": "Where fixed stays, and where own and command rest when nothing is set; default 0" },
+                "name": { "type": "string", "description": "For own: what the manual calls the program or setting" },
+                "every_head": { "type": "boolean", "description": "Comes once per head, one head after the other" },
+                "head": { "type": "integer", "minimum": 1, "description": "Only for this head, for manuals that list red 1, red 2 and so on" },
+                "does": { "type": "array", "description": "For strobe, wheels, gobos, prisms, what turns them, move_speed, own and command: which values do what. The usual layout if left out.", "items": section },
+            }, "required": ["kind"] } },
+            "heads": { "type": "integer", "minimum": 1, "maximum": 512, "description": "Heads or LEDs with channels of their own; default 1" },
+            "side_by_side": { "type": "integer", "minimum": 1, "description": "Heads per row, if they form several rows" },
+            "rows_alternate": { "type": "boolean", "description": "Every second row is wired backwards" },
+            "strip": { "type": "boolean", "description": "An LED strip of any length: every LED has all these channels" },
+            "pan_deg": { "type": "number", "description": "Whole range, default 540" },
+            "tilt_deg": { "type": "number", "description": "Whole range, default 270" },
+        }), &["name", "channels"], false),
         tool("edit_light", "Change a light's name, address or place. Only what you give changes.", json!({
             "light": { "type": "string", "description": "Name or id" },
             "name": { "type": "string" },
@@ -323,6 +354,8 @@ fn tools() -> Json {
             "blind": { "type": "boolean", "description": "true: the lights go on as they are and only the operator's preview shows what changes, to try things out. false: the lights take over the changes at once" },
             "discard": { "type": "boolean", "description": "With blind false: go back to what the lights show instead" },
             "bpm": { "type": "number", "minimum": 20, "maximum": 400 },
+            "lamps_on_at_start": { "type": "boolean", "description": "Lamps that can be switched go on when the lights are connected" },
+            "lamps_off_at_end": { "type": "boolean", "description": "They go off when Lichtwerk quits" },
             "follow_link": { "type": "boolean", "description": "Take tempo and beat from music programs like Ableton Live over Ableton Link. bpm cannot be set while another program takes part" },
         }), &[], false),
     ])
@@ -735,6 +768,25 @@ fn edit(live: &Live, name: &str, a: &Json) -> Result<String, String> {
                 .map(|f| format!("{} at {}/{}", f.name, f.universe, f.address + 1)).collect();
             Ok(format!("added {}", names.join(", ")))
         }
+        "describe_light_type" => {
+            let own = described(a)?;
+            let p = own.build()?;
+            let known = view::light_types(&show, &live.library().types()).into_iter().find(|k| k.manufacturer == "Own" && k.name.eq_ignore_ascii_case(&p.name));
+            let channels = p.mode_label(0);
+            let Some(old) = known else {
+                live.may_edit()?;
+                live.library().add(vec![p])?;
+                return Ok(format!("added \"{}\", {channels}. Use add_lights with this type", own.name.trim()));
+            };
+            live.may_edit()?;
+            let p = Profile { id: old.id, ..p };
+            let mut note = None;
+            if show.profiles.contains_key(&p.id) {
+                note = live.edit("Change light type", |s| s.correct_type(p.clone()))?.note();
+            }
+            live.library().replace(p)?;
+            Ok(format!("corrected \"{}\", {channels}. {}", own.name.trim(), note.unwrap_or_default()).trim_end().into())
+        }
         "edit_light" => {
             let id = crate::find_fixtures(&show, &[text("light")?.into()])?[0];
             let mut f = show.fixtures.iter().find(|f| f.id == id).cloned().ok_or("this light is gone")?;
@@ -873,7 +925,7 @@ fn find_thing(show: &Show, words: &str) -> Result<uuid::Uuid, String> {
 
 fn call(live: &Live, allow: bool, name: &str, a: &Json) -> Result<Json, String> {
     let text = |k: &str| a[k].as_str().map(str::to_string).ok_or_else(|| format!("\"{k}\" is missing"));
-    if matches!(name, "send_midi" | "create_cue" | "edit_cue" | "delete_cue" | "save_preset" | "create_effect" | "edit_effect" | "create_sequence" | "edit_sequence" | "delete_preset" | "undo" | "add_lights" | "edit_light" | "change_light_type" | "remove_lights" | "add_to_stage" | "edit_stage" | "remove_from_stage") {
+    if matches!(name, "send_midi" | "create_cue" | "edit_cue" | "delete_cue" | "save_preset" | "create_effect" | "edit_effect" | "create_sequence" | "edit_sequence" | "delete_preset" | "undo" | "add_lights" | "describe_light_type" | "edit_light" | "change_light_type" | "remove_lights" | "add_to_stage" | "edit_stage" | "remove_from_stage") {
         return if allow { edit(live, name, a).map(Json::String) } else { Err(OFF.into()) };
     }
     let mut commands = vec![];
@@ -989,9 +1041,9 @@ fn call(live: &Live, allow: bool, name: &str, a: &Json) -> Result<Json, String> 
             let name = live.edit("Group lights", |s| s.group_lights(&ids, a["name"].as_str().unwrap_or("")).map(|i| s.groups[i].name.clone()))?;
             return Ok(Json::String(format!("group \"{name}\" of {} lights", ids.len())));
         }
-        "set_lights" | "clear_lights" | "spread_lights" => {
+        "set_lights" | "clear_lights" | "spread_lights" | "command_lights" => {
             let mut c = if a.is_object() { a.clone() } else { json!({}) };
-            c["do"] = json!(match name { "set_lights" => "set_fixtures", "spread_lights" => "spread", _ => "clear_fixtures" });
+            c["do"] = json!(match name { "set_lights" => "set_fixtures", "spread_lights" => "spread", "command_lights" => "tell", _ => "clear_fixtures" });
             commands.push(serde_json::from_value(c).map_err(|e| e.to_string())?);
         }
         "set_global" => {
@@ -1001,6 +1053,17 @@ fn call(live: &Live, allow: bool, name: &str, a: &Json) -> Result<Json, String> 
             commands.extend(a["blackout"].as_bool().map(|on| Command::Blackout { on }));
             commands.extend(a["freeze"].as_bool().map(|on| Command::Freeze { on }));
             commands.extend(a["blind"].as_bool().map(|on| Command::Blind { on, keep: a["discard"].as_bool() != Some(true) }));
+            let (on, off) = (a["lamps_on_at_start"].as_bool(), a["lamps_off_at_end"].as_bool());
+            if on.is_some() || off.is_some() {
+                if !allow {
+                    return Err(OFF.into());
+                }
+                let old = live.show().lamps;
+                live.set_lamps(Lamps { on_at_start: on.unwrap_or(old.on_at_start), off_at_end: off.unwrap_or(old.off_at_end) })?;
+                if commands.is_empty() && a["follow_link"].is_null() {
+                    return Ok(Json::String("lamps set".into()));
+                }
+            }
             if let Some(on) = a["follow_link"].as_bool() {
                 if !allow {
                     return Err(OFF.into());
@@ -1021,6 +1084,50 @@ fn call(live: &Live, allow: bool, name: &str, a: &Json) -> Result<Json, String> 
     }
     let done: Result<Vec<String>, String> = commands.into_iter().map(|c| live.apply(c)).collect();
     Ok(Json::String(done?.join(", ")))
+}
+
+/// A light type as describe_light_type is told it.
+fn described(a: &Json) -> Result<Own, String> {
+    let whole = |v: &Json, k: &str, top: u64| match &v[k] {
+        Json::Null => Ok(None),
+        n => n.as_u64().filter(|n| *n <= top).map(|n| Some(n as u16)).ok_or_else(|| format!("\"{k}\" must be a whole number up to {top}")),
+    };
+    let byte = |v: &Json, k: &str| whole(v, k, 255)?.map(|n| n as u8).ok_or_else(|| format!("\"{k}\" is missing"));
+    let mut parts = vec![];
+    for c in a["channels"].as_array().ok_or("\"channels\" must be a list")? {
+        let mut p = Part::new(c["kind"].as_str().ok_or("every channel needs a \"kind\"")?);
+        p.value = whole(c, "value", 255)?.unwrap_or(0) as u8;
+        p.name = c["name"].as_str().unwrap_or("").into();
+        p.only = whole(c, "head", 512)?.map(|n| n.checked_sub(1).ok_or("heads count from 1")).transpose()?.into_iter().collect();
+        p.each = c["every_head"].as_bool().unwrap_or(false);
+        if let Some(does) = c["does"].as_array() {
+            if own::meanings(&p.kind).is_empty() {
+                return Err(format!("\"does\" is not for {}", p.kind));
+            }
+            p.slots = does.iter().map(|s| {
+                let what = s["what"].as_str().ok_or("\"what\" is missing")?;
+                let span = match p.kind.as_str() {
+                    "own" if s["slider"] == true && !what.is_empty() => Some((0.0, 1.0)),
+                    "command" => Some(s["seconds"].as_f64().map_or((extra::HOLD, extra::HOLD), |n| (n, n))),
+                    _ => None,
+                };
+                Ok(Slot { span, falls: s["falls"].as_bool().unwrap_or(false), ..Slot::new(byte(s, "from")?, byte(s, "to")?, what) })
+            }).collect::<Result<_, String>>()?;
+        }
+        parts.push(p);
+    }
+    let def = Own::default();
+    Ok(Own {
+        name: a["name"].as_str().unwrap_or("").into(),
+        parts,
+        per_pixel: a["strip"].as_bool().unwrap_or(false),
+        heads: whole(a, "heads", 512)?.unwrap_or(1).max(1),
+        columns: whole(a, "side_by_side", 512)?.unwrap_or(0),
+        snake: a["rows_alternate"].as_bool().unwrap_or(false),
+        pan: a["pan_deg"].as_f64().unwrap_or(def.pan),
+        tilt: a["tilt_deg"].as_f64().unwrap_or(def.tilt),
+        ..def
+    })
 }
 
 fn find_type(live: &Live, show: &Show, name: &str) -> Result<Arc<lichtwerk_core::Profile>, String> {

@@ -288,6 +288,22 @@ pub fn controls(show: &Show, f: &Fixture) -> Json {
             put(w.keys[4], json!({ "turns_per_second": [lo, hi] }));
         }
     }
+    let own: serde_json::Map<String, Json> = show.own_settings(f).into_iter().map(|s| {
+        if s.choices.is_empty() {
+            return (s.name, json!("0..1"));
+        }
+        let more: Vec<&String> = s.choices.iter().filter(|c| c.1).map(|c| &c.0).collect();
+        let mut v = json!({ "choices": s.choices.iter().map(|c| &c.0).collect::<Vec<_>>() });
+        if more.len() == s.choices.len() {
+            v["level"] = json!("0..1");
+        } else if !more.is_empty() {
+            v["level_for"] = json!(more);
+        }
+        (s.name, v)
+    }).collect();
+    if !own.is_empty() {
+        put("own", own.into());
+    }
     Json::Object(c)
 }
 
@@ -392,6 +408,7 @@ pub fn parse_values(show: &Show, f: &Fixture, values: &BTreeMap<String, Json>) -
                 let prop = EMITTERS.iter().find(|e| e.0 == k).map(|e| e.1.clone());
                 out.extend(prop.zip(Some(num(0.0, 1.0)?)));
             }
+            "own" => out.extend(parse_own(show, f, v)?),
             _ => {
                 let w = WHEELS.iter().find(|w| w.keys.contains(&key.as_str())).ok_or_else(|| format!("unknown value \"{key}\""))?;
                 let mode = |s: &str| (w.prop("RotationMode"), Value::State(s.into()));
@@ -448,6 +465,37 @@ pub fn parse_values(show: &Show, f: &Fixture, values: &BTreeMap<String, Json>) -
     let raised = out.get(&Prop::Dimmer).and_then(Value::num) > Some(0.0);
     if raised && allowed.get("shutter").is_some() {
         out.entry(Prop::Shutter).or_insert(Value::State("open".into()));
+    }
+    Ok(out)
+}
+
+/// Settings only this light has: a name of a choice, a number, both, or "off".
+fn parse_own(show: &Show, f: &Fixture, v: &Json) -> Result<Props, String> {
+    let settings = show.own_settings(f);
+    let mut out = Props::new();
+    for (key, v) in v.as_object().ok_or("own must be an object with names of settings, as in controls")? {
+        let s = settings.iter().find(|s| s.name == *key).or(settings.iter().find(|s| s.name.eq_ignore_ascii_case(key))).ok_or_else(|| {
+            format!("{} has no setting \"{key}\"; it has: {}", f.name, settings.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", "))
+        })?;
+        let level = |v: &Json| v.as_f64().filter(|n| (0.0..=1.0).contains(n)).map(Value::Num).ok_or_else(|| format!("{key} of {} must be a number from 0 to 1", f.name));
+        let (choice, how) = if v.is_object() { (&v["choice"], &v["level"]) } else if v.is_number() && !s.choices.is_empty() { (&Json::Null, v) } else { (v, &Json::Null) };
+        match choice {
+            Json::Null if !how.is_null() && !s.choices.is_empty() => {}
+            Json::String(c) if !s.choices.is_empty() || c == extra::OFF => {
+                let known = s.choices.iter().find(|o| o.0 == *c).or(s.choices.iter().find(|o| o.0.eq_ignore_ascii_case(c)));
+                let c = match known {
+                    Some(k) => &k.0,
+                    None if c == extra::OFF => c,
+                    None => return Err(format!("{key} of {} must be off or one of: {}", f.name, s.choices.iter().map(|c| c.0.as_str()).collect::<Vec<_>>().join(", "))),
+                };
+                out.insert(extra::choice(&s.name), Value::State(c.clone()));
+            }
+            v if s.choices.is_empty() => drop(out.insert(extra::choice(&s.name), level(v)?)),
+            _ => return Err(format!("{key} of {} needs the name of a choice", f.name)),
+        }
+        if !how.is_null() {
+            out.insert(extra::amount(&s.name), level(how)?);
+        }
     }
     Ok(out)
 }
@@ -580,6 +628,22 @@ fn live_values(e: &Engine, f: &Fixture) -> Json {
             v[w.keys[3]] = json!(round(t.shake));
         }
     }
+    let own: serde_json::Map<String, Json> = e.show().own_settings(f).into_iter().filter_map(|s| {
+        let now = match p.get(&extra::choice(&s.name))? {
+            Value::State(c) => match p.get(&extra::amount(&s.name)).and_then(Value::num) {
+                Some(n) if s.choices.iter().any(|o| o.0 == *c && o.1) => json!({ "choice": c, "level": round(n) }),
+                _ => json!(c),
+            },
+            v => json!(round(v.num()?)),
+        };
+        Some((s.name, now))
+    }).collect();
+    if !own.is_empty() {
+        v["own"] = own.into();
+    }
+    if let Some(c) = e.telling(f.id) {
+        v["hears_command"] = json!(extra::command_name(c));
+    }
     if beams.len() > 1 {
         v["beams"] = beams.iter().map(|b| json!([round(level(b)), color_of(b)])).collect();
     }
@@ -620,6 +684,10 @@ pub fn fixtures(e: &Engine) -> Json {
             "now": live_values(e, f),
             "manual": e.overrides.contains_key(&f.id),
         });
+        let told: Vec<String> = show.commands(f).iter().map(|c| extra::command_name(&c.0).to_string()).collect();
+        if !told.is_empty() {
+            v["commands"] = json!(told);
+        }
         if f.disabled {
             v["in_use"] = json!(false);
         }

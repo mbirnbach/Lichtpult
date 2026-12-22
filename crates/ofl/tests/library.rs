@@ -12,6 +12,7 @@ fn every_light_of_the_library() {
     let mut odd: Vec<String> = vec![];
     let mut resting: BTreeMap<String, usize> = BTreeMap::new();
     let mut modes = 0;
+    let mut unusual = vec![];
     for p in &found.types {
         let name = format!("{} {}", p.manufacturer, p.name);
         if let Some(c) = p.comments.as_ref().and_then(|c| c.split("Not controllable yet: ").nth(1)) {
@@ -19,6 +20,24 @@ fn every_light_of_the_library() {
         }
         for (i, m) in p.modes.iter().enumerate() {
             modes += 1;
+            // Every one can be the start of a type of one's own, with the same channels.
+            match lichtwerk_core::own::Own::read(p, i) {
+                Ok(own) => {
+                    let new = own.build().map(|n| n.modes[0].channels.clone()).unwrap_or_default();
+                    let one = m.channels.iter().all(|c| c.beams.iter().all(|b| *b == 0));
+                    let key = |c: &[Channel]| {
+                        let mut all: Vec<_> = c.iter().filter(|c| !matches!(c.function, Function::Unsupported(_)))
+                            .map(|c| (c.offset, format!("{:?} {:?} {:?}", c.function, if one { &[][..] } else { &c.beams[..] }, c.ranges))).collect();
+                        all.sort();
+                        all
+                    };
+                    match own.build() {
+                        Err(e) => unusual.push(format!("{name} {i}: {e}")),
+                        Ok(_) => assert_eq!(key(&new), key(&m.channels), "{name} {i}"),
+                    }
+                }
+                Err(e) => unusual.push(format!("{name} {i}: {e}")),
+            }
             let mut s = Show::default();
             let id = match s.add_lights(NewLights { profile: p.clone(), mode: i, name: "L".into(), count: 1, pixels: 1, universe: 1, address: 0 }) {
                 Ok(id) => id[0],
@@ -46,8 +65,18 @@ fn every_light_of_the_library() {
         }
     }
     odd.dedup();
+    let channels = || found.types.iter().flat_map(|p| &p.modes).flat_map(|m| &m.channels);
+    let settings = channels().filter(|c| matches!(c.function, Function::Extra(_))).count();
+    let mut told: BTreeMap<&str, usize> = BTreeMap::new();
+    channels().filter(|c| c.function == Function::Command).flat_map(|c| &c.ranges).filter_map(|r| r.state.as_deref()).for_each(|s| *told.entry(s).or_default() += 1);
+    println!("{settings} settings, commands {told:?}");
+    println!("{} moving speeds", channels().filter(|c| c.function == Function::MoveSpeed).count());
+    assert!(told["lampOn"] > 20 && told["lampOff"] > 20 && settings > 2000);
     println!("{modes} modes, {} odd", odd.len());
     odd.iter().for_each(|o| println!("  {o}"));
+    println!("{} modes cannot be copied", unusual.len());
+    unusual.iter().for_each(|o| println!("  copy: {o}"));
+    assert!(unusual.len() < 10);
     let mut r: Vec<_> = resting.into_iter().collect();
     r.sort_by_key(|r| std::cmp::Reverse(r.1));
     println!("resting: {:?}", &r[..r.len().min(50)]);

@@ -507,7 +507,31 @@ impl<'a, 'd> File<'a, 'd> {
                 named.into_iter().map(|s| cap(s, if out(s) { json!({ "type": "NoFunction" }) } else { json!({ "type": "Prism", "comment": title(s) }) })).collect()
             }
             ("" | "NoFeature", ..) => vec![cap(f, json!({ "type": "NoFunction" }))],
-            _ => vec![cap(f, json!({ "type": "Generic" }))],
+            // The names in the file say what it is.
+            _ => {
+                let quiet = |n: &str| {
+                    let n = n.to_lowercase();
+                    ["no function", "no feature", "nofeature", "idle", "reserved", "unused", "no effect", "not used", "-"].contains(&n.trim())
+                };
+                let one = |s: &Span, name: String, whole: bool| {
+                    let kind = if quiet(&name) { "NoFunction" } else { "Generic" };
+                    let mut c = json!({ "type": kind, "comment": name });
+                    if let (true, Some((a, b))) = (whole, s.physical.filter(|(a, b)| a != b)) {
+                        c["valueStart"] = json!(a);
+                        c["valueEnd"] = json!(b);
+                    }
+                    cap(s, c)
+                };
+                let named: Vec<&Span> = sets.iter().filter(|s| !title(s).is_empty()).collect();
+                // "Slow" and "Fast" at the two ends make a slider, not a choice.
+                let middle: u32 = named.iter().map(|s| s.to as u32 - s.from as u32 + 1).sum();
+                if named.is_empty() || named.len() < 3 && middle * 4 < f.to as u32 - f.from as u32 {
+                    let own = title(f);
+                    let own = if own.is_empty() { self.pretty.get(a).filter(|p| !p.is_empty()).map_or(a, |p| p).to_string() } else { own };
+                    return vec![one(f, own, true)];
+                }
+                named.into_iter().map(|s| one(s, title(s), true)).collect()
+            }
         }
     }
 

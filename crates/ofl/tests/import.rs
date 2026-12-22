@@ -177,7 +177,7 @@ fn gdtf_moving_head() {
     assert_eq!((found.types.len(), p.manufacturer.as_str(), p.name.as_str(), p.pan_range, p.tilt_range), (1, "Acme", "Test Beam 7", 540.0, 260.0));
     assert_eq!((p.modes.len(), p.modes[0].footprint, p.id), (1, 16, read(&file).unwrap().types[0].id));
     let about = p.comments.as_deref().unwrap();
-    assert!(about.contains("Lamp Control") && about.contains("\"Empty\" is left out"), "{about}");
+    assert!(!about.contains("Not controllable") && about.contains("\"Empty\" is left out"), "{about}");
     let n = Value::Num;
     let set = |more: &[(Prop, Value)]| dmx(p, 0, &[&[(Prop::Tilt, n(0.0)), (Prop::Dimmer, n(1.0))], more].concat());
     // Shutter open, wheels open, zoom at the end of its channel, lamp control at its default.
@@ -298,4 +298,49 @@ fn color_temperature_channels() {
         </DMXChannels></DMXMode></DMXModes></FixtureType></GDTF>"#;
     let p = read(&gdtf(xml)).unwrap().types.remove(0);
     assert_eq!(dmx(&p, 0, &[(Prop::ColorTemperature, Value::Num(6800.0))])[0], 255);
+}
+
+#[test]
+fn programs_speeds_and_commands() {
+    use lichtwerk_core::extra::{amount, choice, LAMP_OFF, LAMP_ON};
+    let text = r##"{"name":"Party","modes":[{"name":"M","channels":["Dimmer","Strobe","Program","Extra","Move","Control","Pan"]}],"availableChannels":{
+        "Dimmer":{"capability":{"type":"Intensity"}},
+        "Strobe":{"capabilities":[{"dmxRange":[0,9],"type":"ShutterStrobe","shutterEffect":"Open"},{"dmxRange":[10,200],"type":"ShutterStrobe","shutterEffect":"Strobe","speedStart":"slow","speedEnd":"fast"},
+            {"dmxRange":[201,255],"type":"ShutterStrobe","shutterEffect":"Strobe","soundControlled":true}]},
+        "Program":{"capabilities":[{"dmxRange":[0,9],"type":"NoFunction","switchChannels":{"Extra":"Nothing"}},{"dmxRange":[10,99],"type":"Effect","effectPreset":"ColorFade","switchChannels":{"Extra":"Speed"}},
+            {"dmxRange":[100,199],"type":"Effect","effectName":"Show","speedStart":"fast","speedEnd":"slow","switchChannels":{"Extra":"Speed"}},{"dmxRange":[200,255],"type":"Effect","effectName":"Show","soundControlled":true,"switchChannels":{"Extra":"Speed"}}]},
+        "Nothing":{"capability":{"type":"NoFunction"}},
+        "Speed":{"capability":{"type":"EffectSpeed","speedStart":"slow","speedEnd":"fast"}},
+        "Move":{"capability":{"type":"PanTiltSpeed","speedStart":"slow","speedEnd":"fast"}},
+        "Control":{"defaultValue":1,"capabilities":[{"dmxRange":[0,99],"type":"NoFunction"},{"dmxRange":[100,109],"type":"Maintenance","comment":"Lamp On","hold":"1500ms"},{"dmxRange":[110,119],"type":"Maintenance","comment":"lamp off"},
+            {"dmxRange":[120,129],"type":"Maintenance","comment":"Reset all"},{"dmxRange":[130,139],"type":"Maintenance","comment":"Halogen lamp simulation on"}]},
+        "Pan":{"capability":{"type":"Pan","angleStart":"0deg","angleEnd":"540deg"}}}}"##;
+    let p = import(text.as_bytes(), None).unwrap();
+    assert!(p.comments.is_none(), "{:?}", p.comments);
+    let n = Value::Num;
+    let set = |more: &[(Prop, Value)]| dmx(&p, 0, more);
+    assert_eq!(set(&[]), [0, 4, 0, 0, 255, 1, 127], "heads are as fast as they can");
+    assert_eq!(set(&[(choice("Program"), state("Color fade")), (choice("Speed"), n(1.0))])[2..4], [54, 255]);
+    let show = |v: f64| set(&[(choice("Program"), state("Show")), (amount("Program"), n(v))])[2];
+    assert_eq!((show(0.0), show(1.0)), (199, 100), "more is faster");
+    assert_eq!(set(&[(choice("Program"), state("Show, to sound"))])[2], 227);
+    // The strobe that listens is beside the usual one on the same channel.
+    assert_eq!(set(&[(choice("Strobe"), state("Strobe, to sound"))])[1], 228);
+    assert_eq!(set(&[(Prop::Shutter, state("strobe")), (Prop::StrobeSpeed, n(25.0)), (choice("Strobe"), state("off"))])[1], 200);
+    assert_eq!(set(&[(choice("Control"), state("Halogen lamp simulation on"))])[5], 134);
+
+    let mut s = Show::default();
+    s.add_lights(NewLights { profile: p.clone(), mode: 0, name: "L".into(), count: 1, pixels: 1, universe: 1, address: 0 }).unwrap();
+    assert_eq!(s.commands(&s.fixtures[0]), [(LAMP_ON.to_string(), 1.5), (LAMP_OFF.to_string(), 5.0), ("Reset all".to_string(), 5.0)]);
+}
+
+/// Where a program decides what a normal function does, it stays at rest.
+#[test]
+fn programs_that_others_depend_on_stay() {
+    let text = r##"{"name":"Party","modes":[{"name":"M","channels":["Program","Level"]}],"availableChannels":{
+        "Program":{"capabilities":[{"dmxRange":[0,9],"type":"NoFunction","switchChannels":{"Level":"Dimmer"}},{"dmxRange":[10,255],"type":"Effect","effectName":"Show","switchChannels":{"Level":"Speed"}}]},
+        "Dimmer":{"capability":{"type":"Intensity"}},"Speed":{"capability":{"type":"EffectSpeed","speedStart":"slow","speedEnd":"fast"}}}}"##;
+    let p = import(text.as_bytes(), None).unwrap();
+    assert!(p.comments.as_deref().unwrap().contains("Program"));
+    assert_eq!(dmx(&p, 0, &[(Prop::Dimmer, Value::Num(1.0))]), [0, 255]);
 }

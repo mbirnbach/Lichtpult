@@ -138,6 +138,8 @@ pub struct Engine {
     modified: HashMap<(Uuid, Modifier), f64>,
     /// Cues a slider is fading between: from, to.
     crossing: Option<(Uuid, Uuid)>,
+    /// Commands being sent, and until when.
+    told: BTreeMap<Uuid, (Value, f64)>,
 }
 
 impl Engine {
@@ -156,6 +158,7 @@ impl Engine {
             held: HashMap::new(),
             modified: HashMap::new(),
             crossing: None,
+            told: BTreeMap::new(),
         }
     }
 
@@ -200,6 +203,27 @@ impl Engine {
     /// Takes tempo and beat from another engine.
     pub fn keep_time(&mut self, of: &Engine) {
         (self.bpm, self.grid) = (of.bpm, of.grid);
+    }
+
+    /// Tells lights a command for as long as they need. Lights that do not know it are left alone; the others are
+    /// counted. Says how long it takes too.
+    pub fn tell(&mut self, lights: &[Uuid], command: &str, now: f64) -> (usize, f64) {
+        let show = self.show.clone();
+        let (mut n, mut longest) = (0, 0.0f64);
+        for f in show.fixtures.iter().filter(|f| !f.disabled && lights.contains(&f.id)) {
+            let Some((c, secs)) = show.commands(f).into_iter().find(|c| c.0 == command) else { continue };
+            self.told.insert(f.id, (Value::State(c), now + secs));
+            (n, longest) = (n + 1, longest.max(secs));
+        }
+        (n, longest)
+    }
+
+    /// The command a light is hearing right now.
+    pub fn telling(&self, light: Uuid) -> Option<&str> {
+        match self.told.get(&light) {
+            Some((Value::State(s), _)) => Some(s),
+            _ => None,
+        }
     }
 
     pub fn is_frozen(&self) -> bool {
@@ -490,6 +514,7 @@ impl Engine {
     /// Renders one frame. Every universe with a fixture is present.
     pub fn tick(&mut self, now: f64) -> DmxFrame {
         self.settle(now);
+        self.told.retain(|_, t| now < t.1);
         self.layers.retain(|l| !(l.leaving() && l.fade.done(now)));
         if let Some(f) = &self.frozen {
             return f.clone();
@@ -510,6 +535,7 @@ impl Engine {
             .map(|l| l.replaced_by.as_ref().and_then(|(o, _)| self.layers.iter().position(|n| n.order == *o)))
             .collect();
 
+        let command = crate::extra::command();
         let mut frame = DmxFrame::new();
         for u in &show.universes {
             frame.insert(u.number, [0; 512]);
@@ -565,7 +591,8 @@ impl Engine {
 
             let dmx = frame.entry(fx.universe).or_insert([0; 512]);
             let swung = swing(&show, fx, &beams, now);
-            let get = |b: u16, p: &Prop| swung.get(b as usize).and_then(|m| m.get(p));
+            let told = self.told.get(&fx.id).map(|t| &t.0);
+            let get = |b: u16, p: &Prop| if *p == command { told } else { swung.get(b as usize).and_then(|m| m.get(p)) };
             render_fixture(&show, fx, if self.blackout { 0.0 } else { self.master }, get, dmx);
             self.resolved.insert(fx.id, beams);
         }
