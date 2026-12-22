@@ -174,6 +174,10 @@ thread, so a slow window does not disturb the output.
   the interface is ready, so a slow one holds up neither the engine nor the others. It opens the
   interface again every two seconds after a failure, and sends what is left before it closes.
   Open DMX cables get their picture again all the time, since they hold nothing themselves.
+- **A lighting desk is one more controller.** Its channels are controls like those of MIDI, so all
+  that can be assigned works from both. Where the desk stands when it is connected moves nothing;
+  only changes count. Inputs share their port with other programs, though what a desk sends to this
+  computer alone then reaches only one of them. They ignore our own outputs, and follow one sender per universe. sACN multicast is received on the computer's usual network only.
 - **OLA is a choice, never needed.** It is there for people who already use it, over its own
   connection and without its libraries.
 - **Blind mode copies the engine.** The copy goes on feeding the outputs, the original takes

@@ -2587,3 +2587,58 @@ fn connections_are_remembered() {
     assert!(live.outputs().is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_desk_controls_the_show() {
+    use lichtwerk_output::Source;
+    let dir = std::env::temp_dir().join(format!("lichtwerk-test-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let book = dir.join("last.json");
+    let (mut h, live) = harness(small());
+    h.state_mut().as_mut().unwrap().remember(Some(book.clone()));
+    click(&mut h, "Connections");
+    // An interface that is not there, so that nothing real is listened to.
+    h.state_mut().as_mut().unwrap().ports = vec![("/dev/none-2".into(), "DMX USB PRO (0403:6001)".into()), ("/dev/none-1".into(), "FT232R USB UART (0403:6001)".into())];
+    click(&mut h, "Where DMX comes from");
+    assert!(h.query_by_label("FT232R USB UART (0403:6001)").is_none(), "a simple cable cannot listen");
+    click(&mut h, "DMX USB PRO (0403:6001)");
+    click(&mut h, "Listen");
+    let desk = Source::Usb { port: "/dev/none-2".into(), universe: 1 };
+    assert_eq!(h.state().as_ref().unwrap().dmx_in.sources(), [desk.clone()]);
+    wait("the word that it is missing", || h.state().as_ref().unwrap().dmx_in.status()[0].1.problem.is_some());
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("Not plugged in").is_some());
+    shot(&mut h, "dmx_input");
+    h.get_by_role_and_label(Role::Button, "Connections").click();
+    h.run_steps(3);
+
+    // The master learns a fader of the desk.
+    let app = h.state_mut().as_mut().unwrap();
+    let midi = app.midi();
+    midi.dmx(1, &[0; 8]);
+    app.learn(lichtwerk_core::midi::Action::Master);
+    h.run_steps(3);
+    assert!(h.query_by_label("Move a fader or knob on your MIDI controller or lighting desk.").is_some());
+    for v in [10, 40, 90] {
+        midi.dmx(1, &[0, 0, v]);
+    }
+    std::thread::sleep(Duration::from_millis(400));
+    h.run_steps(3);
+    midi.dmx(1, &[0, 0, 255]);
+    midi.dmx(1, &[0, 0, 51]);
+    assert!((live.read(|e| e.master) - 0.2).abs() < 1e-9);
+    h.state_mut().as_mut().unwrap().midi_open = true;
+    h.run_steps(3);
+    assert!(h.query_by_label("DMX channel 3, universe 1").is_some());
+    click(&mut h, "Options for DMX channel 3, universe 1");
+    assert!(h.query_by_label("Move the fader on the controller").is_none());
+    shot(&mut h, "dmx_controls");
+
+    let (mut h, _) = harness(small());
+    h.state_mut().as_mut().unwrap().remember(Some(book));
+    assert_eq!(h.state().as_ref().unwrap().dmx_in.sources(), [desk]);
+    click(&mut h, "Connections");
+    click(&mut h, "Remove USB none-2, universe 1");
+    assert!(h.state().as_ref().unwrap().dmx_in.sources().is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

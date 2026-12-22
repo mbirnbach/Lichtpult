@@ -1,4 +1,5 @@
-//! What MIDI messages do in a show. Sending and receiving is not in here.
+//! What MIDI messages, and DMX from a lighting desk, do in a show. Sending and
+//! receiving is not in here.
 
 use crate::{model::*, Modifier};
 use serde::{Deserialize, Serialize};
@@ -6,6 +7,9 @@ use uuid::Uuid;
 
 /// Channel 16 carries Lightkey's Live Triggers, the clips it makes for Ableton Live.
 pub const LIVE_TRIGGERS: u8 = 16;
+
+/// The input that DMX channels come from, whatever brings them.
+pub const DMX_INPUT: &str = "DMX";
 
 /// The part of a message that says which control it is. Channels count from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -18,6 +22,8 @@ pub enum Control {
     Pitch { channel: u8 },
     /// A note that also tells by its velocity which clip it comes from.
     Clip { channel: u8, note: u8, velocity: u8 },
+    /// A channel of a lighting desk, 1 to 512. `value` as above.
+    Dmx { universe: u16, channel: u16, #[serde(default, skip_serializing_if = "Option::is_none")] value: Option<u8> },
 }
 
 /// A message and what it says about its control.
@@ -26,7 +32,7 @@ pub struct Event {
     pub control: Control,
     /// 0..1: fader position, or velocity.
     pub level: f64,
-    /// Controllers send 0..127, pitch wheels 0..16383.
+    /// Controllers send 0..127, pitch wheels 0..16383, DMX 0..255.
     pub raw: u16,
 }
 
@@ -52,16 +58,38 @@ impl Event {
     }
 }
 
+impl Event {
+    pub fn dmx(universe: u16, channel: u16, value: u8) -> Event {
+        Event { control: Control::Dmx { universe, channel, value: None }, level: value as f64 / 255.0, raw: value.into() }
+    }
+}
+
 impl Control {
+    /// Does it say where it stands, so that buttons and faders look the same?
+    pub fn is_position(&self) -> bool {
+        matches!(self, Control::Cc { .. } | Control::Dmx { .. })
+    }
+
+    /// The only value that counts, if there is one.
+    pub fn only(&self) -> Option<u8> {
+        match *self {
+            Control::Cc { value, .. } | Control::Dmx { value, .. } => value,
+            _ => None,
+        }
+    }
+
+    /// The MIDI channel; DMX has none.
     pub fn channel(&self) -> u8 {
         match *self {
             Control::Note { channel, .. } | Control::Cc { channel, .. } | Control::Program { channel, .. } | Control::Pitch { channel } | Control::Clip { channel, .. } => channel,
+            Control::Dmx { .. } => 0,
         }
     }
 
     pub fn hears(&self, e: &Event) -> bool {
         match (*self, e.control) {
             (Control::Cc { channel: a, cc: b, value: Some(v) }, Control::Cc { channel: c, cc: d, .. }) => (a, b, v as u16) == (c, d, e.raw),
+            (Control::Dmx { universe: a, channel: b, value: Some(v) }, Control::Dmx { universe: c, channel: d, .. }) => (a, b, v as u16) == (c, d, e.raw),
             // The end of a note does not say which one it was.
             (Control::Clip { channel: a, note: b, velocity }, Control::Note { channel: c, note: d }) => (a, b) == (c, d) && (e.raw == 0 || e.raw == velocity as u16),
             (a, b) => a == b,
@@ -73,8 +101,9 @@ impl Control {
     pub fn pressed(&self, e: &Event) -> Option<bool> {
         match self {
             Control::Note { .. } | Control::Clip { .. } => Some(e.raw > 0),
-            Control::Cc { value: Some(_), .. } | Control::Program { .. } => Some(true),
+            Control::Cc { value: Some(_), .. } | Control::Dmx { value: Some(_), .. } | Control::Program { .. } => Some(true),
             Control::Cc { .. } => Some(e.raw >= 64),
+            Control::Dmx { .. } => Some(e.raw >= 128),
             Control::Pitch { .. } => None,
         }
     }
@@ -235,6 +264,9 @@ pub struct Binding {
     /// A button that remembers its state and sends one message per press.
     #[serde(default, skip_serializing_if = "is_false")]
     pub latch: bool,
+    /// A DMX fader that uses only this part of its way, such as 128 to 255.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<[u8; 2]>,
     /// How much an endless knob does per step, in hundredths.
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub speed: f64,
@@ -263,7 +295,7 @@ fn is_one(v: &f64) -> bool {
 
 impl Binding {
     pub fn new(input: Option<String>, control: Control, action: Action) -> Binding {
-        Binding { input, control, steps: false, feedback: true, shift: false, inverted: false, fine: false, latch: false, speed: 1.0, lit: None, unlit: None, set: String::new(), action }
+        Binding { input, control, steps: false, feedback: true, shift: false, inverted: false, fine: false, latch: false, range: None, speed: 1.0, lit: None, unlit: None, set: String::new(), action }
     }
 
     pub fn from(&self, input: &str) -> bool {
@@ -281,18 +313,25 @@ impl Binding {
         match (self.control, e.control) {
             (Control::Cc { channel, cc, value: None }, Control::Cc { channel: c, cc: small, .. }) if self.fine && (channel, cc + 32) == (c, small) => true,
             (Control::Cc { channel, cc, value: Some(_) }, Control::Cc { channel: c, cc: n, .. }) => (channel, cc) == (c, n),
+            (Control::Dmx { universe, channel, value: Some(_) }, Control::Dmx { universe: u, channel: c, .. }) => (universe, channel) == (u, c),
             (c, _) => c.hears(e),
         }
     }
 
     /// Down or up, for a button.
     pub fn pressed(&self, e: &Event) -> Option<bool> {
-        match self.control {
-            Control::Cc { value: Some(v), .. } => match e.raw == v as u16 {
-                true => Some(true),
-                false => (self.action.is_held() || self.latch).then_some(false),
-            },
-            c => c.pressed(e),
+        match self.control.only() {
+            Some(v) if e.raw != v as u16 => (self.action.is_held() || self.latch).then_some(false),
+            Some(_) => Some(true),
+            None => self.control.pressed(e),
+        }
+    }
+
+    /// Where a DMX fader stands within its range.
+    pub fn within(&self, e: &Event) -> f64 {
+        match self.range {
+            Some([low, high]) if low < high => ((e.raw as f64 - low as f64) / (high - low) as f64).clamp(0.0, 1.0),
+            _ => e.level,
         }
     }
 

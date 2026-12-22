@@ -21,6 +21,9 @@ struct Book {
     /// The ways to the lights, the same for all shows.
     #[serde(default)]
     outputs: Vec<Wire>,
+    /// The lighting desks it listens to.
+    #[serde(default)]
+    inputs: Vec<Source>,
 }
 
 fn read(file: &Path) -> Book {
@@ -61,9 +64,9 @@ impl App {
     pub fn remember(&mut self, book: Option<PathBuf>) {
         self.last.again = book.as_ref().and_then(|b| read(b).shows.into_iter().map(|s| s.0).next()).filter(|f| f.is_file());
         // The lights are where they were.
-        for w in book.as_ref().map(|b| read(b).outputs).unwrap_or_default() {
-            self.attach(w);
-        }
+        let Book { outputs, inputs, .. } = book.as_ref().map(|b| read(b)).unwrap_or_default();
+        outputs.into_iter().for_each(|w| self.attach(w));
+        self.dmx_in.set(inputs);
         self.last.book = book;
     }
 
@@ -71,6 +74,7 @@ impl App {
         if let Some(book) = &self.last.book {
             let mut b = read(book);
             b.outputs = self.wires.clone();
+            b.inputs = self.dmx_in.sources();
             write(book, &b);
         }
     }

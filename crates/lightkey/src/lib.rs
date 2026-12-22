@@ -6,7 +6,7 @@
 mod archive;
 
 use archive::{number, Archive, Node};
-use lichtwerk_core::{effect::{By, Order, Start}, extra, feature::{Curves, FadePart, Feature}, list::CueGroup, midi::{Action, Binding, Choice, Control, How, Message, Pick, Shortcut, LIVE_TRIGGERS}, modify::SPEEDS, motion::{Curve, Path, PathKind}, pattern::{ColorModel, Pattern}, reuse::Template, stage::{Picture, StageObject, Thing}, *};
+use lichtwerk_core::{effect::{By, Order, Start}, extra, feature::{Curves, FadePart, Feature}, list::CueGroup, midi::{Action, Binding, Choice, Control, How, Message, Pick, Shortcut, DMX_INPUT, LIVE_TRIGGERS}, modify::SPEEDS, motion::{Curve, Path, PathKind}, pattern::{ColorModel, Pattern}, reuse::Template, stage::{Picture, StageObject, Thing}, *};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde_json::Value as J;
 use uuid::Uuid;
@@ -250,7 +250,7 @@ impl Reader {
         for u in a.top("universes").map(Node::list).unwrap_or_default() {
             // Input universes carry incoming DMX; they are not part of the rig.
             if u.get("direction").and_then(Node::i64) == Some(0) {
-                self.warn("input universe skipped");
+                self.warn(format!("universe {} is for a lighting desk: switch it on under Connections, DMX input", int(u, "index")));
                 continue;
             }
             let number = int(u, "index").clamp(0, 63999) as u16;
@@ -951,8 +951,19 @@ impl Reader {
         fn list(c: Node) -> Vec<Node> {
             c.get("bindings").map(Node::list).unwrap_or_default()
         }
-        for _ in 0..a.top("DMXBindingsCategory").and_then(|c| c.get("currentConfiguration")).map_or(0, |c| list(c).len()) {
-            self.warn("DMX input binding skipped");
+        if let Some(desk) = a.top("DMXBindingsCategory") {
+            let now = desk.get("currentConfiguration");
+            for b in now.map(list).unwrap_or_default() {
+                match self.desk(b, a) {
+                    Ok(b) => self.show.midi.push(b),
+                    Err(e) => self.warn(format!("DMX input binding skipped: {e}")),
+                }
+            }
+            // These have a choice of their own, apart from that for MIDI.
+            let more = desk.get("configurations").map(Node::list).unwrap_or_default();
+            if more.iter().filter(|c| !list(**c).is_empty()).any(|c| id(*c, "UUID") != now.and_then(|n| id(n, "UUID"))) {
+                self.warn("only the chosen configuration for DMX input was taken over");
+            }
         }
         for b in a.top("keyBindingsCategory").and_then(|c| c.get("currentConfiguration")).map(list).unwrap_or_default() {
             match self.job(b, a).and_then(|action| if action.is_level() { Err("a key cannot be a fader".into()) } else { Ok(Shortcut { key: key(b)?, action }) }) {
@@ -1015,6 +1026,29 @@ impl Reader {
             }))
         };
         Ok((of("active")?, of("inactive")?))
+    }
+
+    /// A channel of a lighting desk.
+    fn desk(&mut self, b: Node, a: &Archive) -> Result<Binding, String> {
+        let t = b.get("trigger").ok_or("no trigger")?;
+        let channel = u16::try_from(int(t, "channel") + 1).ok().filter(|c| (1..=512).contains(c)).ok_or("odd channel")?;
+        let universe = u16::try_from(int(t, "universeIndex")).map_err(|_| "odd universe")?;
+        // The first and last value, as bytes with a sign.
+        let range = t.get("$0").ok_or("no value")?;
+        let end = |k: &str| (int(range, k) & 0xff) as u8;
+        let range = [end("$0"), end("$1")];
+        let fader = int(t, "triggerType") == 1;
+        let action = self.job(b, a)?;
+        if action.is_level() != fader {
+            return Err(if fader { "a fader cannot do what a button does" } else { "a button cannot move a slider" }.into());
+        }
+        let control = Control::Dmx { universe, channel, value: (!fader).then_some(range[0]) };
+        Ok(Binding {
+            feedback: false,
+            inverted: flag(t, "inverted"),
+            range: Some(range).filter(|r| fader && *r != [0, 255]),
+            ..Binding::new(Some(DMX_INPUT.into()), control, action)
+        })
     }
 
     fn binding(&mut self, b: Node, a: &Archive) -> Result<Binding, String> {
@@ -1891,5 +1925,27 @@ mod tests {
             key("Alt+F5", Action::PageStep { back: false }),
         ]);
         assert_eq!(r.warn.len(), 4, "{:?}", r.warn);
+    }
+
+    #[test]
+    fn a_lighting_desk() {
+        use serde_json::json;
+        let (mut r, _) = reader(&[1.0]);
+        // Bytes with a sign, as Lightkey 6 saves them.
+        let on = |kind: u8, channel: u16, from: i32, to: i32, more: bool, action: &str| json!({
+            "trigger": { "triggerType": kind, "channel": channel, "universeIndex": 2, "inverted": more, "$0": { "$0": from, "$1": to, "NS.count": 2 } },
+            "action": { "params": { "NS.keys": ["type"], "NS.objects": [action] } },
+        });
+        let now = json!({ "UUID": Uuid::from_u128(1).to_string(), "bindings": [
+            on(0, 2, 4, 4, false, "FreezeOutput"), on(1, 1, 0, -1, true, "MasterIntensity"), on(1, 511, -128, -1, false, "MasterIntensity"), on(0, 512, 0, 0, false, "FreezeOutput"),
+        ] });
+        r.bindings(&archive(&json!({ "DMXBindingsCategory": { "currentConfiguration": now, "configurations": [now] } })));
+        let new = |channel, value, action| Binding { feedback: false, ..Binding::new(Some("DMX".into()), Control::Dmx { universe: 2, channel, value }, action) };
+        assert_eq!(r.show.midi, [
+            new(3, Some(4), Action::Freeze),
+            Binding { inverted: true, ..new(2, None, Action::Master) },
+            Binding { range: Some([128, 255]), ..new(512, None, Action::Master) },
+        ]);
+        assert_eq!(r.warn.len(), 1, "{:?}", r.warn);
     }
 }

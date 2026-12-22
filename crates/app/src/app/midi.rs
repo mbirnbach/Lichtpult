@@ -2,7 +2,7 @@
 
 use super::*;
 use egui::{containers::menu::{MenuButton, MenuConfig}, PopupCloseBehavior};
-use lichtwerk_core::{midi::{Action as Job, Binding, Choice, Control, How, Message, Pick, LIVE_TRIGGERS}, modify::MODIFIERS};
+use lichtwerk_core::{midi::{Action as Job, Binding, Choice, Control, How, Message, Pick, DMX_INPUT, LIVE_TRIGGERS}, modify::MODIFIERS};
 use lichtwerk_live::midi::{binding, describe, OWN_INPUT};
 
 /// How a button or key switches something.
@@ -41,7 +41,7 @@ fn own_light(ui: &mut Ui, b: &mut Binding) {
             Control::Cc { cc, .. } => (Message::Cc { channel, cc, value: 127 }, Message::Cc { channel, cc, value: 0 }),
             Control::Program { program, .. } => (Message::Program { channel, program }, Message::Program { channel, program }),
             Control::Note { note, .. } | Control::Clip { note, .. } => (Message::Note { channel, note, velocity: 127 }, Message::Note { channel, note, velocity: 0 }),
-            Control::Pitch { .. } => return,
+            Control::Pitch { .. } | Control::Dmx { .. } => return,
         };
         (b.lit, b.unlit) = if on { (Some(a), Some(z)) } else { (None, None) };
     }
@@ -92,14 +92,24 @@ fn options(ui: &mut Ui, b: &mut Binding, set: &str) {
                 b.set = if always { String::new() } else { set.into() };
             }
         }
-        ui.checkbox(&mut b.feedback, if level { "Move the fader on the controller" } else { "Light the button on the controller" });
-        if !level && b.feedback {
+        let dmx = matches!(b.control, Control::Dmx { .. });
+        if !dmx {
+            ui.checkbox(&mut b.feedback, if level { "Move the fader on the controller" } else { "Light the button on the controller" });
+        }
+        if !level && b.feedback && !dmx {
             own_light(ui, b);
         }
         if level {
             ui.checkbox(&mut b.inverted, "Upside down");
             if matches!(b.control, Control::Cc { cc: 0..32, .. }) && !b.steps {
                 ui.checkbox(&mut b.fine, "Sends fine steps").on_hover_text("For faders that send two controls, the second one 32 further on (14 bit)");
+            }
+            if dmx {
+                let [mut low, mut high] = b.range.unwrap_or([0, 255]).map(f64::from);
+                slide(ui, &mut low, |v| Slider::new(v, 0.0..=254.0).max_decimals(0).text("Value at the bottom"));
+                slide(ui, &mut high, |v| Slider::new(v, 1.0..=255.0).max_decimals(0).text("Value at the top"));
+                let new = [low as u8, (high as u8).max(low as u8 + 1)];
+                b.range = Some(new).filter(|r| *r != [0, 255]);
             }
             if b.steps {
                 slide(ui, &mut b.speed, |v| Slider::new(v, 0.1..=25.0).logarithmic(true).max_decimals(1).text("Speed"));
@@ -262,16 +272,20 @@ impl App {
             }
         });
         if let Some(j) = pick.or(choose) {
-            self.midi.learn(true);
-            self.learning = Some(j);
+            self.learn(j);
         }
+    }
+
+    /// The next control that is operated is for this.
+    pub fn learn(&mut self, job: Job) {
+        self.midi.learn(true);
+        self.learning = Some(job);
     }
 
     /// Entries for the context menu of anything a controller can operate.
     pub fn midi_menu(&mut self, ui: &mut Ui, job: Job) {
         if ui.button("Assign MIDI or key").clicked() {
-            self.midi.learn(true);
-            self.learning = Some(job.clone());
+            self.learn(job.clone());
         }
         if job.is_state() && ui.button("Send MIDI with this").on_hover_text("Tells another program or device when this goes on or off").clicked() {
             self.add_sending(job.clone());
@@ -352,9 +366,11 @@ impl App {
         let r = Modal::new(Id::unique("learn")).show(ctx, |ui| {
             ui.set_width(320.0);
             ui.strong(format!("Assign a control to \"{}\"", self.job_name(&job)));
-            ui.label(if slider { "Move a fader or knob on your MIDI controller." } else { "Press a key, or press a button or move a fader on your MIDI controller." });
+            let on = if self.dmx_in.sources().is_empty() { "your MIDI controller" } else { "your MIDI controller or lighting desk" };
+            ui.label(if slider { format!("Move a fader or knob on {on}.") } else { format!("Press a key, or press a button or move a fader on {on}.") });
             let inputs = self.midi.status().inputs;
-            let devices: Vec<&String> = inputs.iter().filter(|i| *i != OWN_INPUT).collect();
+            let desks: Vec<String> = self.dmx_in.sources().iter().map(|s| s.name()).collect();
+            let devices: Vec<&String> = inputs.iter().filter(|i| *i != OWN_INPUT).chain(&desks).collect();
             ui.label(RichText::new(if devices.is_empty() {
                 "No MIDI controller found. Plug one in; it is picked up by itself.".into()
             } else {
@@ -388,7 +404,7 @@ impl App {
                 });
             }
             ui.label(RichText::new(match &s.last {
-                Some((input, what, ago)) if *ago < 5.0 => format!("Received: {what} from {input}"),
+                Some((input, what, ago)) if *ago < 5.0 => if input == DMX_INPUT { format!("Received: {what}") } else { format!("Received: {what} from {input}") },
                 _ => "Nothing received just now.".into(),
             }).color(DIM));
             let mut on = self.show.midi_clock;

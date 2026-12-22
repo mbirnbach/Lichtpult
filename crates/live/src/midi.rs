@@ -1,5 +1,6 @@
 //! MIDI controllers and programs such as Ableton Live. Listens to every
-//! input, and to a port of its own that other programs can send to.
+//! input, and to a port of its own that other programs can send to. Lighting
+//! desks come in here as well, see [`Midi::dmx`].
 
 use crate::{elsewhere, view, Command, Live};
 use lichtwerk_core::{midi::*, modify::hsb, pattern::ColorModel, Modifier, PresetBody, Show};
@@ -72,6 +73,8 @@ struct State {
     /// and would forget it.
     colors: HashMap<Uuid, [f64; 3]>,
     clock: Clock,
+    /// The last values of each universe that comes in.
+    dmx: HashMap<u16, Vec<u8>>,
     outputs: Vec<String>,
     /// What sends something, and whether it was on.
     states: Vec<(Action, bool)>,
@@ -98,7 +101,12 @@ pub struct Status {
 
 /// "Note 36, channel 1"
 pub fn describe(c: &Control) -> String {
+    if let Control::Dmx { universe, channel, value } = c {
+        let at = value.map_or(String::new(), |v| format!(" at {v}"));
+        return format!("DMX channel {channel}{at}, universe {universe}");
+    }
     let what = match c {
+        Control::Dmx { .. } => String::new(),
         Control::Note { note, .. } => format!("Note {note}"),
         Control::Cc { cc, value: None, .. } => format!("Control {cc}"),
         Control::Cc { cc, value: Some(v), .. } => format!("Control {cc} at {v}"),
@@ -116,12 +124,13 @@ pub fn binding(show: &Show, action: Action, with: Learned) -> Result<Binding, St
         (a, true) if !a.is_level() => return Err("that is a fader or knob; use a button for this".into()),
         (a, false) => match for_button(show, a) {
             a if a.is_level() => return Err("that is a button; use a fader or knob for this".into()),
-            Action::Shift if !matches!(with.control, Control::Note { .. } | Control::Cc { .. }) => return Err("Shift needs a button that can be held".into()),
+            Action::Shift if !matches!(with.control, Control::Note { .. } | Control::Cc { .. } | Control::Dmx { .. }) => return Err("Shift needs a button that can be held".into()),
             a => a,
         },
         (a, true) => a,
     };
-    Ok(Binding { shift: with.shift && action != Action::Shift, fine: with.fine, ..Binding::new(Some(with.input), with.control, action) })
+    let dmx = matches!(with.control, Control::Dmx { .. });
+    Ok(Binding { shift: with.shift && action != Action::Shift, fine: with.fine, feedback: !dmx, ..Binding::new(Some(with.input), with.control, action) })
 }
 
 /// What a button or key does for something that can also have a fader.
@@ -250,6 +259,7 @@ impl Midi {
             Control::Pitch { .. } => true,
             // Buttons send the ends only.
             Control::Cc { .. } => values.iter().any(|v| !matches!(v, 0 | 127)),
+            Control::Dmx { .. } => values.iter().any(|v| !matches!(v, 0 | 255)),
             _ => false,
         };
         // Large and small steps come together, 32 controls apart.
@@ -269,7 +279,30 @@ impl Midi {
         if let [b @ 0xf8..=0xff] = bytes {
             return self.clock(input, *b, now);
         }
-        let Some(e) = Event::read(bytes) else { return };
+        if let Some(e) = Event::read(bytes) {
+            self.event(input, e, now);
+        }
+    }
+
+    /// Values of a universe from a lighting desk, from channel 1 on. What
+    /// changed counts as operated. Where all stands when the desk is connected
+    /// moves nothing.
+    pub fn dmx(&self, universe: u16, values: &[u8]) {
+        let now = self.live.now();
+        let changed: Vec<Event> = {
+            let mut s = crate::lock(&self.state);
+            let last = s.dmx.entry(universe).or_default();
+            let changed = last.iter().zip(values).zip(1..).filter(|((a, b), _)| a != b).map(|((_, b), c)| Event::dmx(universe, c, *b)).collect();
+            // A desk may send fewer channels now and then.
+            let known = last.len().min(values.len());
+            last[..known].copy_from_slice(&values[..known]);
+            last.extend(&values[known..]);
+            changed
+        };
+        changed.into_iter().for_each(|e| self.event(DMX_INPUT, e, now));
+    }
+
+    fn event(&self, input: &str, e: Event, now: f64) {
         let key = (input.to_string(), e.control);
         let show = self.live.show();
         let set = self.set_of(&show);
@@ -342,11 +375,11 @@ impl Midi {
                 self.set(&b.action, level)
             } else {
                 let mut press = b.pressed(&e);
-                if let (Control::Cc { .. }, Some(p)) = (e.control, press) {
+                if let (true, Some(p)) = (e.control.is_position(), press) {
                     // A moving fader on a button must not press it again and again.
                     let before = *before.entry(b.control).or_insert_with(|| crate::lock(&self.state).down.insert((input.into(), b.control), p));
                     // One of several values can come again, and others mean nothing if it did not.
-                    let again = if matches!(b.control, Control::Cc { value: Some(_), .. }) { !p && before != Some(true) } else { before == Some(p) };
+                    let again = if b.control.only().is_some() { !p && before != Some(true) } else { before == Some(p) };
                     press = press.filter(|_| !again);
                 }
                 if let (Control::Clip { velocity, .. }, Some(false)) = (b.control, press) {
@@ -368,8 +401,8 @@ impl Midi {
                     _ => continue,
                 }
             };
-            if let (Err(e), Some(last)) = (r, bytes.last()) {
-                eprintln!("MIDI {} {last}: {e}", describe(&b.control));
+            if let Err(problem) = r {
+                eprintln!("{} {}: {problem}", describe(&b.control), e.raw);
             }
         }
         if !matches!(e.control, Control::Pitch { .. }) && pressed && !all.iter().any(|b| b.action.is_level()) {
@@ -443,7 +476,7 @@ impl Midi {
             return Some(to);
         }
         if !b.fine {
-            return Some(b.turned(e.level));
+            return Some(b.turned(b.within(e)));
         }
         let raw = if e.control == b.control {
             e.raw << 7
@@ -1194,6 +1227,72 @@ mod tests {
         m.choose_set(Some("Encore"));
         m.new_show();
         assert_eq!(m.control_set(), "Standard");
+        live.stop();
+    }
+
+    #[test]
+    fn a_lighting_desk() {
+        let live = Live::start(Arc::new(lights().0)).0;
+        let midi = Midi::new(live.clone());
+        let send = |c: usize, v: u8| {
+            let mut dmx = [0; 512];
+            dmx[c - 1] = v;
+            midi.dmx(3, &dmx);
+        };
+        let learn = |action: Action, values: &[u8], c: usize| {
+            midi.learn(true);
+            values.iter().for_each(|v| send(c, *v));
+            std::thread::sleep(Duration::from_secs_f64(LEARN_SECS + 0.05));
+            binding(&live.show(), action, midi.learned().unwrap())
+        };
+        send(1, 0);
+        let fader = learn(Action::Master, &[3, 9, 20], 5).unwrap();
+        assert_eq!((fader.control, fader.feedback), (Control::Dmx { universe: 3, channel: 5, value: None }, false));
+        assert_eq!(describe(&fader.control), "DMX channel 5, universe 3");
+        send(5, 0);
+        assert!(learn(Action::Master, &[255], 6).is_err(), "a button");
+        send(6, 0);
+        let button = learn(Action::Blackout, &[255], 7).unwrap();
+        send(7, 0);
+        live.edit("", |s| {
+            s.bind(fader);
+            s.bind(button);
+            Ok(())
+        }).unwrap();
+        let on = || live.read(|e| e.blackout);
+        send(5, 51);
+        assert!((live.read(|e| e.master) - 0.2).abs() < 1e-9);
+        // Down once, though it sends all the way up.
+        for v in [100, 200, 255] {
+            send(7, v);
+        }
+        assert!(on());
+        send(7, 0);
+        assert!(on());
+        send(7, 255);
+        assert!(!on());
+        // Another universe is another desk, and where it stands at first moves nothing.
+        midi.dmx(4, &[255; 512]);
+        let master = live.read(|e| e.master);
+        midi.dmx(5, &[200; 24]);
+        assert_eq!(live.read(|e| e.master), master);
+        live.edit("", |s| {
+            s.midi.iter_mut().filter(|b| b.action.is_level()).for_each(|b| b.range = Some([100, 200]));
+            Ok(())
+        }).unwrap();
+        for (v, level) in [(90, 0.0), (150, 0.5), (255, 1.0)] {
+            send(5, v);
+            assert_eq!(live.read(|e| e.master), level);
+        }
+        // Only the value that counts.
+        live.edit("", |s| {
+            s.bind(Binding::new(None, Control::Dmx { universe: 3, channel: 9, value: Some(40) }, Action::Blackout));
+            Ok(())
+        }).unwrap();
+        send(9, 39);
+        assert!(!on());
+        send(9, 40);
+        assert!(on());
         live.stop();
     }
 }

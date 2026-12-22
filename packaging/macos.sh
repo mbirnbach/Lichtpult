@@ -19,7 +19,7 @@ cat > "$app/Info.plist" <<PLIST
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>CFBundleVersion</key><string>$version</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>NSLocalNetworkUsageDescription</key><string>Lichtwerk sends to your lights and finds music programs in your network.</string>
+<key>NSLocalNetworkUsageDescription</key><string>Lichtwerk sends to your lights, and finds lighting desks and music programs in your network.</string>
 <key>NSBonjourServices</key><array><string>_os2l._tcp</string></array>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

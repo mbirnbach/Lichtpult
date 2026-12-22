@@ -147,6 +147,11 @@ files; Lightkey has 14. Others are reported on import.
 
 This was seen in a project made for it, with one binding of each kind.
 
+`DMXBindingsCategory` has the same shape as well, with a choice of configuration of its own. Its
+triggers have a `universeIndex`, a `channel` that counts from 0, and `$0`, two bytes with a sign
+(-1 is 255): the range of a fader, or twice the value that counts for a button. `triggerType` 1 is
+a fader and can be `inverted`. A universe with `direction` 0 is an input.
+
 ## Cuelists
 
 - `loops` starts the list again after its last cue; `ticked` false skips a cue.
@@ -229,7 +234,7 @@ light's channel is one full turn. In profiles, the ranges of `LXGoboRotationCapa
 
 ## Not decoded yet
 
-DMX bindings, JPEG 2000 images on the stage and the colours of its shapes. The settings of
+JPEG 2000 images on the stage and the colours of its shapes. The settings of
 custom properties and commands: the import looks for a few likely names.
 
 ## Modifiers

@@ -8,6 +8,7 @@ license.workspace = true
 lichtwerk-core.workspace = true
 serde.workspace = true
 serialport = "4.10"
+socket2 = { version = "0.6", features = ["all"] }
 uuid.workspace = true
 
 [dev-dependencies]

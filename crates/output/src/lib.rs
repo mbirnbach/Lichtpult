@@ -1,8 +1,10 @@
 //! DMX outputs. Each sends one 512-channel universe at a time.
 
 mod connection;
+mod input;
 
 pub use connection::{Connection, Device, Opened, Wire};
+pub use input::{Heard, Inputs, Sink, Source};
 
 use std::{
     collections::HashMap,
@@ -21,9 +23,34 @@ pub trait Output {
     }
 }
 
+/// One that our own inputs do not listen to.
+struct OwnSocket(UdpSocket);
+
+impl OwnSocket {
+    fn new() -> io::Result<OwnSocket> {
+        let s = UdpSocket::bind("0.0.0.0:0")?;
+        input::remember_own(&s);
+        Ok(OwnSocket(s))
+    }
+}
+
+impl std::ops::Deref for OwnSocket {
+    type Target = UdpSocket;
+
+    fn deref(&self) -> &UdpSocket {
+        &self.0
+    }
+}
+
+impl Drop for OwnSocket {
+    fn drop(&mut self) {
+        input::forget_own(&self.0);
+    }
+}
+
 /// Art-Net 4 ArtDmx over UDP.
 pub struct ArtNet {
-    socket: UdpSocket,
+    socket: OwnSocket,
     target: SocketAddr,
     seq: u8,
 }
@@ -32,7 +59,7 @@ impl ArtNet {
     pub const PORT: u16 = 6454;
 
     pub fn new(target: Ipv4Addr) -> io::Result<Self> {
-        let socket = UdpSocket::bind("0.0.0.0:0")?;
+        let socket = OwnSocket::new()?;
         socket.set_broadcast(true)?;
         Ok(ArtNet { socket, target: (target, Self::PORT).into(), seq: 0 })
     }
@@ -64,7 +91,7 @@ impl Output for ArtNet {
 
 /// Streaming ACN (ANSI E1.31), multicast unless given a unicast target.
 pub struct Sacn {
-    socket: UdpSocket,
+    socket: OwnSocket,
     target: Option<Ipv4Addr>,
     source: String,
     cid: Uuid,
@@ -76,7 +103,7 @@ impl Sacn {
     pub const PORT: u16 = 5568;
 
     pub fn new(target: Option<Ipv4Addr>, source: &str, priority: u8) -> io::Result<Self> {
-        let socket = UdpSocket::bind("0.0.0.0:0")?;
+        let socket = OwnSocket::new()?;
         socket.set_multicast_ttl_v4(8)?;
         Ok(Sacn {
             socket,
@@ -138,7 +165,7 @@ impl Output for Sacn {
 /// ESP Net, for nodes from Enttec and Zero 88. Universe numbers go out as they
 /// are, as with Art-Net.
 pub struct EspNet {
-    socket: UdpSocket,
+    socket: OwnSocket,
     target: SocketAddr,
 }
 
@@ -146,7 +173,7 @@ impl EspNet {
     pub const PORT: u16 = 3333;
 
     pub fn new(target: Ipv4Addr) -> io::Result<Self> {
-        let socket = UdpSocket::bind("0.0.0.0:0")?;
+        let socket = OwnSocket::new()?;
         socket.set_broadcast(true)?;
         Ok(EspNet { socket, target: (target, Self::PORT).into() })
     }

@@ -2,7 +2,7 @@ use anyhow::{bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
 use lichtwerk_core::{Engine, Show};
 use lichtwerk_live::{mcp, osc, BoxedOutput, Live};
-use lichtwerk_output::{Connection, Device, Wire};
+use lichtwerk_output::{Connection, Device, Inputs, Source, Wire};
 use std::{
     net::Ipv4Addr,
     path::{Path, PathBuf},
@@ -59,6 +59,8 @@ enum Cmd {
         file: PathBuf,
         #[command(flatten)]
         outputs: Outputs,
+        #[command(flatten)]
+        inputs: DmxInputs,
         /// Address for OSC; 0.0.0.0 accepts it from the network
         #[arg(long, default_value = "127.0.0.1")]
         listen: std::net::IpAddr,
@@ -120,6 +122,32 @@ struct Outputs {
     /// Universe sent to the USB interface
     #[arg(long, alias = "enttec-universe", default_value_t = 1)]
     usb_universe: u16,
+}
+
+#[derive(Args)]
+struct DmxInputs {
+    /// Listen to this Art-Net universe; repeat for several
+    #[arg(long, value_name = "UNIVERSE")]
+    artnet_in: Vec<u16>,
+    /// Listen to this sACN universe; repeat for several
+    #[arg(long, value_name = "UNIVERSE", value_parser = clap::value_parser!(u16).range(1..=63999))]
+    sacn_in: Vec<u16>,
+    /// Listen to this ESP Net universe; repeat for several
+    #[arg(long, value_name = "UNIVERSE")]
+    espnet_in: Vec<u8>,
+    /// Listen to a DMX USB Pro compatible interface at this serial port, as universe 1
+    #[arg(long, value_name = "PORT")]
+    usb_in: Option<String>,
+}
+
+impl DmxInputs {
+    fn sources(&self) -> Vec<Source> {
+        let mut all: Vec<Source> = self.artnet_in.iter().map(|u| Source::ArtNet { universe: *u }).collect();
+        all.extend(self.sacn_in.iter().map(|u| Source::Sacn { universe: *u }));
+        all.extend(self.espnet_in.iter().map(|u| Source::EspNet { universe: (*u).into() }));
+        all.extend(self.usb_in.iter().map(|p| Source::Usb { port: p.clone(), universe: 1 }));
+        all
+    }
 }
 
 impl Outputs {
@@ -286,7 +314,7 @@ fn main() -> Result<()> {
                 }
             }
         }
-        Cmd::Serve { file, outputs, listen, osc_port, ai_port, ai_read_only } => {
+        Cmd::Serve { file, outputs, inputs, listen, osc_port, ai_port, ai_read_only } => {
             let (show, _) = load(&file)?;
             let outs = outputs.open(&show)?;
             let (live, thread) = Live::start(Arc::new(show));
@@ -307,6 +335,10 @@ fn main() -> Result<()> {
             let ai = mcp::serve(live.clone(), ([127, 0, 0, 1], ai_port).into(), Arc::new(AtomicBool::new(!ai_read_only)))
                 .context("cannot open the AI port")?;
             let midi = lichtwerk_live::midi::Midi::serve(live.clone());
+            let m = midi.clone();
+            let mut desks = Inputs::new(Arc::new(move |universe, values: &[u8]| m.dmx(universe, values)));
+            desks.set(inputs.sources());
+            desks.sources().iter().for_each(|s| println!("Listening to DMX from {}", s.name()));
             // Only listens if the show wants it.
             let _os2l = lichtwerk_live::os2l::Os2l::serve(live.clone(), lichtwerk_live::os2l::PORT);
             println!("AI (MCP) on http://{ai}/mcp");

@@ -6,7 +6,7 @@ use lichtwerk_core::list::Row;
 use lichtwerk_core::midi::{Action as Job, How};
 use lichtwerk_core::modify::MODIFIERS;
 use lichtwerk_live::{mcp, midi::Midi, os2l::{self, Os2l}, osc, view, Command, Live};
-use lichtwerk_output::{Connection, Device, Wire};
+use lichtwerk_output::{Connection, Device, Inputs, Source, Wire};
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -110,7 +110,7 @@ pub struct App {
     os2l: Arc<Os2l>,
     /// A message being changed: its place, how it was, and how it is now.
     sending: Option<(usize, lichtwerk_core::midi::Sending, lichtwerk_core::midi::Sending)>,
-    midi_open: bool,
+    pub(crate) midi_open: bool,
     /// Where clips were put.
     clips_at: Option<std::path::PathBuf>,
     icon: TextureHandle,
@@ -127,6 +127,9 @@ pub struct App {
     usb_universe: u16,
     /// Where the outputs go, in their order.
     wires: Vec<Wire>,
+    pub(crate) dmx_in: Inputs,
+    /// What is chosen for the next one. USB if it is a port.
+    source: Source,
     address: String,
     pub(crate) ports: Vec<(String, String)>,
     port: String,
@@ -175,6 +178,8 @@ impl App {
         }
         let os2l = if remote { Os2l::serve(live.clone(), os2l::PORT) } else { Os2l::new(live.clone()) };
         let midi = if remote { Midi::serve(live.clone()) } else { Midi::new(live.clone()) };
+        let m = midi.clone();
+        let dmx_in = Inputs::new(Arc::new(move |universe, values| m.dmx(universe, values)));
         let icon = icon();
         let pixels = ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
         let smooth = TextureOptions::LINEAR.with_mipmap_mode(Some(TextureFilter::Linear));
@@ -183,7 +188,7 @@ impl App {
             file: None, saved: show.clone(), editor: Default::default(), patch: Default::default(), more: Default::default(), studio: Default::default(), step_from_hand: false, aimed: None, asking: None, quitting: false, naming: None, seek: Seek::default(), typed: (String::new(), None), menu: if remote { menu::Bar::install() } else { None },
             live, engine: Some(engine), show: show.clone(), colors: BTreeMap::new(), warnings: vec![], tab: Tab::Live,
             selected: BTreeSet::new(), leds: None, drag: None, flashing: None, keys_down: vec![], windows: Default::default(), last: Default::default(), copied: None, spread: None, lock: Default::default(), spot: None, spot_moved: false, spot_slider: None, typed_value: None, take: None, newer: None, said: None, closed: BTreeSet::new(), midi, os2l, sending: None, midi_open: false, clips_at: None, learning: None, picked: Hsva::new(0.0, 0.0, 1.0, 1.0),
-            palette_open: true, settings_open: false, notes_open: false, message: None, protocol: Protocol::ArtNet, device: Device::Pro, usb_universe: 0, wires: vec![],
+            palette_open: true, settings_open: false, notes_open: false, message: None, protocol: Protocol::ArtNet, device: Device::Pro, usb_universe: 0, wires: vec![], dmx_in, source: Source::ArtNet { universe: 1 },
             address: String::new(), ports: vec![], port: String::new(), ai_allowed, remote: services,
         };
         app.adopt(show, warnings);
@@ -1396,6 +1401,67 @@ impl App {
         }
     }
 
+    fn dmx_inputs(&mut self, ui: &mut Ui) {
+        ui.strong("DMX input");
+        ui.label(RichText::new("Buttons and faders of a lighting desk can control cues, like those of a MIDI controller.").color(DIM));
+        let mut all = self.dmx_in.sources();
+        let before = all.len();
+        for (s, heard) in self.dmx_in.status() {
+            ui.horizontal(|ui| {
+                let x = ui.button("Remove");
+                x.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Remove {}", s.name())));
+                if x.clicked() {
+                    all.retain(|a| *a != s);
+                }
+                ui.label(s.name());
+                match heard.last {
+                    _ if heard.problem.is_some() => {}
+                    Some(t) if t.elapsed() < Duration::from_secs(3) => drop(ui.label(RichText::new("receiving").color(DIM))),
+                    Some(_) => drop(ui.label(RichText::new("nothing just now").color(DIM))),
+                    None => drop(ui.label(RichText::new("nothing received yet").color(DIM))),
+                }
+            });
+            if let Some(p) = heard.problem {
+                ui.label(RichText::new(p).color(ALERT));
+            } else if heard.shared && heard.last.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) {
+                ui.label(RichText::new("Another program listens to desks too, such as Lightkey or OLA. If nothing arrives here, quit it.").color(ALERT));
+            }
+        }
+        if before > 0 {
+            ui.label(RichText::new("Right-click a cue, choose Assign MIDI or key, then move something on the desk.").color(DIM));
+        }
+        ui.horizontal(|ui| {
+            let mut universe = self.source.universe();
+            let mut kinds = vec![(Source::ArtNet { universe }, "Art-Net".to_string()), (Source::Sacn { universe }, "sACN".into()), (Source::EspNet { universe }, "ESP Net".into())];
+            // Simple cables cannot tell when a frame begins.
+            kinds.extend(self.ports.iter().filter(|p| lichtwerk_output::likely(&p.1) == Device::Pro).map(|(port, about)| (Source::Usb { port: port.clone(), universe }, about.clone())));
+            let shown = kinds.iter().find(|k| k.0 == self.source).map_or(String::new(), |k| k.1.clone());
+            let r = ComboBox::from_id_salt("dmx in").selected_text(shown).width(130.0).truncate().show_ui(ui, |ui| {
+                for (s, name) in kinds {
+                    ui.selectable_value(&mut self.source, s, name);
+                }
+            });
+            r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "Where DMX comes from"));
+            ui.label("Universe");
+            let range = match self.source {
+                Source::ArtNet { .. } => 0..=32767,
+                Source::EspNet { .. } => 0..=255,
+                _ => 1..=63999,
+            };
+            ui.add(egui::DragValue::new(&mut universe).range(range));
+            match &mut self.source {
+                Source::ArtNet { universe: u } | Source::Sacn { universe: u } | Source::EspNet { universe: u } | Source::Usb { universe: u, .. } => *u = universe,
+            }
+            if ui.add_enabled(!all.contains(&self.source), egui::Button::new("Listen")).clicked() {
+                all.push(self.source.clone());
+            }
+        });
+        if all.len() != before {
+            self.dmx_in.set(all);
+            self.keep_wires();
+        }
+    }
+
     pub(super) fn attach(&mut self, w: Wire) {
         self.live.add_output(w.name(), Box::new(Connection::start(&w)));
         self.wires.push(w);
@@ -1487,6 +1553,8 @@ impl App {
             });
             self.output_choice(ui);
             self.lamp_settings(ui);
+            ui.separator();
+            self.dmx_inputs(ui);
             ui.separator();
             ui.horizontal(|ui| {
                 ui.strong("MIDI");
