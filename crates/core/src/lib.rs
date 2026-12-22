@@ -1,0 +1,19 @@
+//! Lichtwerk core: the show model and the engine that turns it into DMX.
+//!
+//! No I/O and no clock in here. Callers pass the time in, which keeps the
+//! engine deterministic and testable.
+
+pub mod edit;
+pub mod effect;
+pub mod engine;
+pub mod midi;
+pub mod model;
+pub mod motion;
+pub mod patch;
+pub mod pattern;
+pub mod preset;
+pub mod render;
+pub mod stage;
+
+pub use engine::Engine;
+pub use model::*;

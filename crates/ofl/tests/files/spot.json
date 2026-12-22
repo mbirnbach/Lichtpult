@@ -1,0 +1,22 @@
+{
+  "name": "Test Spot", "categories": ["Moving Head"], "physical": { "lens": { "degreesMinMax": [8, 40] } },
+  "wheels": {
+    "Color Wheel": { "slots": [ { "type": "Open" }, { "type": "Color", "name": "Red", "colors": ["#FF0000"] }, { "type": "Color", "name": "Blue", "colors": ["#0000ff"] } ] },
+    "Gobo Wheel": { "slots": [ { "type": "Open" }, { "type": "Gobo", "name": "Stars" }, { "type": "Gobo" } ] } },
+  "availableChannels": {
+    "Pan": { "fineChannelAliases": ["Pan fine"], "capability": { "type": "Pan", "angleStart": "0deg", "angleEnd": "530deg" } },
+    "Tilt": { "fineChannelAliases": ["Tilt fine"], "dmxValueResolution": "8bit", "capability": { "type": "Tilt", "angleStart": "0deg", "angleEnd": "280deg" } },
+    "Color Wheel": { "capabilities": [
+      { "dmxRange": [0, 9], "type": "WheelSlot", "slotNumber": 1 }, { "dmxRange": [10, 19], "type": "WheelSlot", "slotNumber": 2 },
+      { "dmxRange": [20, 29], "type": "WheelSlot", "slotNumber": 2.5 }, { "dmxRange": [30, 39], "type": "WheelSlot", "slotNumber": 3 },
+      { "dmxRange": [40, 255], "type": "WheelRotation", "speedStart": "slow CW", "speedEnd": "fast CW" } ] },
+    "Gobos": { "capabilities": [
+      { "dmxRange": [0, 99], "type": "WheelSlot", "wheel": "Gobo Wheel", "slotNumber": 1 },
+      { "dmxRange": [100, 199], "type": "WheelSlot", "wheel": "Gobo Wheel", "slotNumber": 2 },
+      { "dmxRange": [200, 255], "type": "WheelSlot", "wheel": "Gobo Wheel", "slotNumber": 3 } ] },
+    "Zoom": { "capability": { "type": "Zoom", "angleStart": "wide", "angleEnd": "narrow" } },
+    "Dimmer": { "fineChannelAliases": ["Dimmer fine"], "capabilities": [
+      { "dmxRange": [0, 32767], "type": "Intensity", "brightnessStart": "off", "brightnessEnd": "bright" },
+      { "dmxRange": [32768, 65535], "type": "ShutterStrobe", "shutterEffect": "Strobe" } ] }
+  },
+  "modes": [ { "name": "Full", "channels": ["Pan", "Pan fine", "Tilt", "Tilt fine", "Color Wheel", "Gobos", "Zoom", "Dimmer", "Dimmer fine"] } ] }

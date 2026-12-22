@@ -1,0 +1,40 @@
+// No console window behind the app on Windows.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod draw;
+mod gobo;
+mod menu;
+mod stage;
+#[cfg(test)]
+mod tests;
+mod theme;
+mod things;
+
+use app::App;
+use eframe::egui;
+
+/// macOS takes the icon from the app bundle and fits it to the others in the
+/// Dock, so ours is only set when there is no bundle.
+fn icon() -> egui::IconData {
+    let bundled = std::env::current_exe().is_ok_and(|p| p.to_string_lossy().contains(".app/Contents/MacOS/"));
+    if bundled { Default::default() } else { theme::icon() }
+}
+
+fn main() -> eframe::Result {
+    let file = std::env::args_os().nth(1).map(std::path::PathBuf::from);
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_title("Lichtwerk").with_app_id("lichtwerk")
+            .with_icon(icon())
+            .with_inner_size([1380.0, 860.0]).with_min_inner_size([820.0, 560.0]),
+        ..Default::default()
+    };
+    eframe::run_native("Lichtwerk", options, Box::new(move |cc| {
+        let mut app = App::new(&cc.egui_ctx, Default::default(), vec![], true);
+        if let Some(f) = file {
+            app.open(&f);
+        }
+        app.welcome(lichtwerk_live::library::folder().and_then(|d| Some(d.parent()?.join("settings.json"))));
+        Ok(Box::new(app))
+    }))
+}

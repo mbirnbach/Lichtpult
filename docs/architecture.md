@@ -1,0 +1,120 @@
+# Architecture
+
+One engine owns the show and the output. Everything else is a client of it: the
+UI, MIDI, OSC, Ableton and AI all issue the same commands. The engine has its own
+thread, so a slow window does not disturb the output.
+
+```
+ desktop app   MIDI   OSC   AI (MCP)   Ableton Link
+        \        |     |     /
+         crates/live                 running show, one set of commands
+                |
+         crates/core                 show model, playback, rendering
+                |
+         crates/output               Art-Net, sACN, USB
+```
+
+| Crate | Job |
+|---|---|
+| `core` | Show model, engine, value-to-DMX rendering. No I/O, no clock. |
+| `lightkey` | Reads `.lightkeyproj` into the show model. |
+| `ofl` | Reads light types of the Open Fixture Library and GDTF files. |
+| `output` | DMX protocols. |
+| `live` | Runs the engine at 40 frames/s on its own thread. Commands, MIDI, OSC, MCP. |
+| `link` | Ableton Link, with Ableton's library (GPL). |
+| `app` | The desktop app, `lichtwerk-app`. |
+| `cli` | `lichtwerk` command, including `serve` for running without a window. |
+
+## Decisions
+
+- **Rust.** Steady timing without a garbage collector, one codebase on all three platforms.
+- **Logical values, not DMX.** Looks store degrees, 0..1, RGB and Hz. Only `render.rs`
+  knows channel ranges, so shows survive a fixture swap, and an AI can say "tilt 45°".
+- **Native protocols, no OLA daemon.** Nothing extra to install, and it works on Windows.
+- **Precedence.** Defaults, then cues by page, frame and cue priority (newest wins a
+  tie), then manual overrides. This matches the rules in the Lightkey user guide.
+- **Attached cues crossfade.** Properties both cues define blend directly, so the light
+  does not dip. The rest fade out.
+- **Native UI with egui.** No web view. One codebase draws the same window on macOS,
+  Windows and Linux. The layout follows Lightkey, the artwork is our own.
+- **Menus.** The system menu bar on macOS, a menu in the window on Windows and Linux. Both
+  come from one table in `menu.rs`, which also defines the shortcuts.
+- **Edits replace the show.** An edit makes a changed copy and swaps it in between two
+  frames, so playback never sees a half-finished change. `Live::edit` is the only way in,
+  for the app and AI alike, and keeps the last 50 shows for undo. The functions themselves
+  are in `core/edit.rs` and keep the show consistent.
+- **Ready-made effects are only a start.** `core/effect.rs` builds an ordinary `Effect` for the
+  chosen lights, and gives the few handles both the app and AI use: order, offset, range, area.
+  The order is kept beside the places computed from it, so moving a light on the plan does not
+  change an effect until its lights or order are set again.
+- **GDTF goes through the Open Fixture Library reader.** `gdtf.rs` puts a GDTF file into the terms
+  of that library, so one place decides what a channel does. Functions that depend on another
+  channel count as they are while that one rests; if nothing happens then, the first case counts.
+  LEDs that no channel tells apart become one beam, numbered by where they are.
+- **A maker's file beats the download.** GDTF types have ids of version 8, those of the library
+  version 5. The same light from the download does not replace a GDTF one.
+- **Ableton Link follows, it does not lead.** While others take part, tempo commands are refused, so
+  that a slip at the lights cannot change the music. The Link session is created when it is switched
+  on: the older of two sessions wins, and one made at program start pulled the music to our tempo.
+- **Link is a crate of its own, `crates/link`**, because Ableton's library is under GPL-2.0-or-later.
+  `live` only knows the trait `BeatSource`. Building it needs CMake, a C++ compiler and libclang.
+- **Fade curves store progress, from 0 to 1.** Fading out uses the same direction, so Lightkey's
+  fade-out curves are turned over on import. In a cuelist the cue being left gives both time and
+  curve. `Curve::once` is for fades and `Curve::at` for effects, which join up with the next round.
+- **An effect must not run in the dark.** Shutters rest closed, so `Show::tend` in
+  `core/preset.rs` opens them for effects on the brightness and lets new lights shine if the
+  others did. Call it after changing the effects of a preset.
+- **Imported light types are converted once.** `crates/ofl` turns an Open Fixture Library file
+  into the same `Profile` everything else uses. Each channel gets one job; channels we cannot
+  drive rest at the default the file gives and are named in the comments. The library
+  (`live/library.rs`) keeps one file per type in the user's data folder (`LICHTWERK_LIGHTS`
+  overrides it). A show carries its own copy, so it never depends on the library.
+  `live/download.rs` fetches the whole library in the background, only after a click or
+  `get-lights`; nothing else in Lichtwerk contacts the internet by itself. To check the import
+  against a downloaded copy: `OFL_ZIP=all.zip cargo test -p lichtwerk-ofl`.
+- **The patch cannot overlap.** `core/patch.rs` refuses channels that are taken. The one
+  exception is the same type and mode at the same address: two lights that do the same.
+- **Gobos are known by name only.** `app/gobo.rs` draws a sketch from words in the name, or its
+  number. Lightkey's gobo pictures are not ours to ship. `view::WHEELS` holds the words for gobo
+  and prism wheels that the app and AI share.
+- **Raise `EDITION` in `crates/ofl` when imports come out differently.** It is part of a type's id,
+  so the next download replaces the old result. Shows keep the type they were made with.
+- **The stage is a list of typed things, not a drawing.** `core/stage.rs` knows a truss from a
+  drum kit, each with a place, size and optional height, from back to front. The app draws them
+  (`app/things.rs`), and the AI view tells which truss a light hangs on and what is near it. Whatever
+  fills this list, such as an import or one day a photo, needs nothing else. An unknown kind from
+  a newer version opens as a box. Pictures are inside the show file; files over 1 MB
+  are shrunk to 1600 pixels when added.
+- **Generic light types are code.** Their ids never change, so shows that share them agree.
+- **A universe that leaves the show is sent dark once.** Otherwise undoing the first light would
+  leave its last look on stage.
+- **Groups follow the layout.** Buttons that touch replace each other. The import and the
+  editor use the same rule, `edit::attached`.
+- **Precedence follows Lightkey.** Manual values, then palette presets by activation, then
+  cues. Cues of a page that is not shown give no light and return with their page.
+- **OSC takes Lightkey's documented addresses** on its default port 21600, so existing
+  QLab, TouchOSC and Ableton setups work. Not yet: cue modifiers such as `speed`,
+  `pause`, `xfade`, `skip`, and OSC over TCP.
+- **Cuelist timing follows the guide.** The hold time starts when the fade-in is over, and a
+  cue's fade time is for leaving it. `follow_cuelist` runs before each frame on the engine's
+  thread, for the page on show only.
+- **MIDI assignments are part of the show.** One control can have a cue on each page; only
+  the page on show listens. The end of a held note always counts, so no light stays on
+  because the page changed.
+- **MIDI on macOS needs the main thread.** New devices are only reported to the thread that
+  opened MIDI first, while its run loop runs. A window does that; `serve` uses `midi::idle`.
+- **AI connects over MCP**, at `http://127.0.0.1:21680/mcp`. It has no password, so it only
+  listens on this computer and refuses requests from web pages. The app has a switch that
+  lets AI look but not change anything, neither the lights nor the show.
+
+## Proposed, not built
+
+- **Fixture library: Open Fixture Library and GDTF.** Lightkey's bundled library, gobos
+  and demo projects are not ours to ship.
+
+## Spatial awareness
+
+Imported positions are a flat plan: x, y and the direction at pan 0. Lightkey does not
+store height, and whether y means depth or height depends on how the user drew it.
+Aiming at a point in the room needs both, so `height_m` is empty until someone
+measures it. A short setup step has to collect this; guessing would aim lights wrongly.

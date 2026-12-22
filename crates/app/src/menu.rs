@@ -1,0 +1,130 @@
+//! The menu: in the system menu bar on macOS, in the window elsewhere.
+
+use eframe::egui::{self, Key, Ui};
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Action {
+    NewShow, Open, Save, SaveAs, Quit,
+    SelectAll, SelectNone, SavePreset, Clear,
+    Design, Live, Patch, MoreLights, Palette, Connections,
+    Blackout, Freeze,
+    Midi, Undo, Redo, NewCue, Duplicate, Delete, EditPage, NewPage,
+}
+
+/// Action, label, and shortcut with Cmd or Ctrl (true adds Shift).
+type Item = (Action, &'static str, Option<(bool, Key)>);
+
+pub const MENU: &[(&str, &[Item])] = &[
+    ("File", &[
+        (Action::NewShow, "New show", Some((true, Key::N))),
+        (Action::Open, "Open…", Some((false, Key::O))),
+        (Action::SaveAs, "Save as…", Some((true, Key::S))),
+        (Action::Save, "Save", Some((false, Key::S))),
+        (Action::Connections, "Connections", Some((false, Key::Comma))),
+        (Action::Midi, "MIDI", Some((true, Key::M))),
+        (Action::Quit, "Quit", Some((false, Key::Q))),
+    ]),
+    ("Edit", &[
+        (Action::Undo, "Undo", Some((false, Key::Z))),
+        (Action::Redo, "Redo", Some((true, Key::Z))),
+        (Action::Duplicate, "Duplicate", Some((true, Key::D))),
+        (Action::Delete, "Delete", None),
+        (Action::SelectAll, "Select all", Some((false, Key::A))),
+        (Action::SelectNone, "Select none", None),
+    ]),
+    ("Cues", &[
+        (Action::EditPage, "Edit page on or off", Some((false, Key::E))),
+        (Action::NewCue, "New button", Some((false, Key::N))),
+        (Action::NewPage, "New page", None),
+    ]),
+    ("Lights", &[
+        (Action::SavePreset, "Save as preset…", Some((false, Key::P))),
+        (Action::Clear, "Clear values set by hand", Some((false, Key::Backspace))),
+        (Action::Blackout, "Blackout on or off", None),
+        (Action::Freeze, "Freeze on or off", None),
+        (Action::MoreLights, "Get more lights…", None),
+    ]),
+    ("View", &[
+        (Action::Design, "Design", Some((false, Key::D))),
+        (Action::Live, "Live", Some((false, Key::L))),
+        (Action::Patch, "Patch", Some((false, Key::T))),
+        (Action::Palette, "Show or hide palette", None),
+    ]),
+];
+
+pub fn show(ui: &mut Ui) -> Option<Action> {
+    let mut hit = None;
+    for (name, items) in MENU {
+        ui.menu_button(*name, |ui| {
+            for (a, label, key) in *items {
+                let mut b = egui::Button::new(*label);
+                if let Some((shift, key)) = key {
+                    let m = if *shift { egui::Modifiers::COMMAND | egui::Modifiers::SHIFT } else { egui::Modifiers::COMMAND };
+                    b = b.shortcut_text(ui.ctx().format_shortcut(&egui::KeyboardShortcut::new(m, *key)));
+                }
+                if ui.add(b).clicked() {
+                    hit = Some(*a);
+                }
+            }
+        });
+    }
+    hit
+}
+
+#[cfg(target_os = "macos")]
+pub struct Bar(#[allow(dead_code)] muda::Menu);
+
+#[cfg(target_os = "macos")]
+impl Bar {
+    /// Needs the app to be running already.
+    pub fn install() -> Option<Bar> {
+        use muda::{accelerator::{Accelerator, Code, Modifiers}, Menu, MenuItem, PredefinedMenuItem, Submenu};
+        let code = |k: Key| Some(match k {
+            Key::O => Code::KeyO, Key::S => Code::KeyS, Key::Q => Code::KeyQ, Key::A => Code::KeyA, Key::P => Code::KeyP,
+            Key::Z => Code::KeyZ, Key::M => Code::KeyM, Key::T => Code::KeyT, Key::E => Code::KeyE, Key::N => Code::KeyN,
+            Key::D => Code::KeyD, Key::L => Code::KeyL, Key::Comma => Code::Comma, Key::Backspace => Code::Backspace,
+            _ => return None,
+        });
+        let item = |(a, label, key): &Item| {
+            let key = key.and_then(|(shift, k)| {
+                let m = if shift { Modifiers::SUPER | Modifiers::SHIFT } else { Modifiers::SUPER };
+                Some(Accelerator::new(Some(m), code(k)?))
+            });
+            MenuItem::with_id(format!("{a:?}"), label, true, key)
+        };
+        let bar = Menu::new();
+        // The first menu carries the app's name.
+        let own = Submenu::new("Lichtwerk", true);
+        bar.append(&own).ok()?;
+        own.append_items(&[&PredefinedMenuItem::hide(None), &PredefinedMenuItem::hide_others(None), &PredefinedMenuItem::separator()]).ok()?;
+        for (name, items) in MENU {
+            let sub = Submenu::new(name, true);
+            for i in *items {
+                // macOS keeps Quit in the app's own menu.
+                if i.0 == Action::Quit { own.append(&item(i)) } else { sub.append(&item(i)) }.ok()?;
+            }
+            bar.append(&sub).ok()?;
+        }
+        bar.init_for_nsapp();
+        Some(Bar(bar))
+    }
+
+    pub fn chosen(&self) -> Option<Action> {
+        let id = muda::MenuEvent::receiver().try_recv().ok()?.id;
+        MENU.iter().flat_map(|m| m.1).map(|i| i.0).find(|a| id.0 == format!("{a:?}"))
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub struct Bar;
+
+#[cfg(not(target_os = "macos"))]
+impl Bar {
+    pub fn install() -> Option<Bar> {
+        None
+    }
+
+    pub fn chosen(&self) -> Option<Action> {
+        None
+    }
+}

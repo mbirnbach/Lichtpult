@@ -1,0 +1,921 @@
+//! The running show. UI, OSC and AI all send the same [`Command`]s.
+
+pub mod download;
+pub mod library;
+pub mod mcp;
+pub mod midi;
+pub mod osc;
+pub mod view;
+
+use library::Library;
+use lichtwerk_core::*;
+use lichtwerk_output::Output;
+use serde::Deserialize;
+use serde_json::{json, Value as Json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, MutexGuard},
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
+use uuid::Uuid;
+
+pub type BoxedOutput = Box<dyn Output + Send>;
+
+/// Names are matched without case. Cues and fixtures can be given by id or name.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Command {
+    Activate { cue: String, fade: Option<f64> },
+    Deactivate { cue: String, fade: Option<f64> },
+    Toggle { cue: String, fade: Option<f64> },
+    CueLevel { cue: String, level: f64 },
+    DeactivateAll { fade: Option<f64> },
+    /// Next or previous cue of a page's cuelist.
+    Go { page: Option<String>, #[serde(default)] back: bool, fade: Option<f64> },
+    /// Starts or stops the cuelist on show; switches if `on` is left out.
+    RunCuelist { on: Option<bool> },
+    /// Holds the time until the next cue.
+    PauseCuelist { on: Option<bool> },
+    Master { level: f64 },
+    Blackout { on: bool },
+    Freeze { on: bool },
+    Tempo { bpm: f64 },
+    Tap,
+    SetFixtures { fixtures: Vec<String>, values: BTreeMap<String, Json> },
+    /// Shows another page. Cues of the old page go out and return with it.
+    Page { page: String, fade: Option<f64> },
+    /// By id. Presets play on top of all cues.
+    TogglePreset { preset: Uuid },
+    PresetOn { preset: Uuid },
+    PresetOff { preset: Uuid },
+    /// All fixtures if none are named.
+    ClearFixtures { #[serde(default)] fixtures: Vec<String> },
+}
+
+/// How many edits can be undone.
+const STEPS: usize = 50;
+
+/// The show before an edit (or, in the redo list, after it).
+struct Step {
+    what: String,
+    show: Arc<Show>,
+    /// Values set by hand that the edit moved into the show.
+    by_hand: Look,
+}
+
+#[derive(Default)]
+struct Session {
+    taps: Vec<f64>,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
+    page: usize,
+    run: Option<Run>,
+    /// Cues that are on but belong to a page that is not shown.
+    waiting: BTreeSet<Uuid>,
+}
+
+/// The cue of a cuelist that is on.
+#[derive(Clone, Copy)]
+struct Run {
+    cue: Uuid,
+    /// When its hold time began.
+    from: f64,
+    paused: Option<f64>,
+}
+
+/// For showing how a cuelist runs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CuelistState {
+    pub cue: Uuid,
+    /// Seconds held so far and in all, if the cue moves on by itself.
+    pub hold: Option<(f64, f64)>,
+    pub paused: bool,
+}
+
+/// Beats in a bar, for finding the first beat together.
+pub const BAR: f64 = 4.0;
+
+/// Something that shares a tempo with other programs, as Ableton Link does.
+pub trait BeatSource: Send {
+    fn enable(&mut self, on: bool);
+    /// Other programs taking part.
+    fn peers(&self) -> usize;
+    /// Tempo, and the beat right now.
+    fn beat(&mut self) -> (f64, f64);
+    /// Sets the common tempo and beat.
+    fn offer(&mut self, bpm: f64, beat: f64);
+}
+
+#[derive(Default)]
+struct Shared {
+    source: Option<Box<dyn BeatSource>>,
+    on: bool,
+}
+
+impl Shared {
+    /// Joins or leaves as the show says, and keeps the engine in time.
+    fn follow(&mut self, e: &mut Engine, now: f64) {
+        let Some(source) = &mut self.source else { return };
+        let on = e.show().link;
+        if on != self.on {
+            if on {
+                // For the case that nobody else is there yet.
+                source.offer(e.bpm, e.beat(now));
+            }
+            source.enable(on);
+            self.on = on;
+        }
+        if on {
+            let (bpm, beat) = source.beat();
+            e.follow(bpm, beat, BAR, now);
+        }
+    }
+
+    fn offer(&mut self, e: &Engine, now: f64) {
+        if let Some(source) = self.source.as_mut().filter(|_| self.on) {
+            source.offer(e.bpm, e.beat(now));
+        }
+    }
+
+    /// Other programs in the same session.
+    fn peers(&self) -> usize {
+        self.source.as_ref().filter(|_| self.on).map_or(0, |s| s.peers())
+    }
+}
+
+struct Out {
+    name: String,
+    output: BoxedOutput,
+    problem: Option<String>,
+}
+
+pub struct Live {
+    engine: Mutex<Engine>,
+    session: Mutex<Session>,
+    library: Mutex<Library>,
+    /// Locked after the engine.
+    shared: Mutex<Shared>,
+    started: Instant,
+    outputs: Mutex<Vec<Out>>,
+    stop: AtomicBool,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    // A panic in one client must not take the lights down.
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn unit(v: f64, what: &str) -> Result<f64, String> {
+    if (0.0..=1.0).contains(&v) { Ok(v) } else { Err(format!("{what} must be between 0 and 1")) }
+}
+
+impl Live {
+    /// Light types for any show. Empty until a folder is opened.
+    pub fn library(&self) -> MutexGuard<'_, Library> {
+        lock(&self.library)
+    }
+
+    pub fn open_library(&self, dir: &std::path::Path) {
+        let l = Library::open(dir);
+        *lock(&self.library) = l;
+    }
+
+    /// Starts sending at 40 frames a second.
+    pub fn start(show: Arc<Show>) -> (Arc<Live>, JoinHandle<()>) {
+        let live = Arc::new(Live {
+            engine: Mutex::new(Engine::new(show)),
+            session: Mutex::default(),
+            library: Mutex::default(),
+            shared: Mutex::default(),
+            started: Instant::now(),
+            outputs: Mutex::default(),
+            stop: AtomicBool::new(false),
+        });
+        let l = live.clone();
+        let thread = std::thread::spawn(move || {
+            let period = Duration::from_millis(25);
+            let mut next = Instant::now();
+            let mut sent: Vec<u16> = vec![];
+            while !l.stop.load(Ordering::Relaxed) {
+                let mut frame = {
+                    let mut e = lock(&l.engine);
+                    let now = l.now();
+                    lock(&l.shared).follow(&mut e, now);
+                    follow_cuelist(&mut e, &mut lock(&l.session), now);
+                    e.tick(now)
+                };
+                // A universe that is gone from the show would keep its last look.
+                let now: Vec<u16> = frame.keys().copied().collect();
+                for u in &sent {
+                    frame.entry(*u).or_insert([0; 512]);
+                }
+                sent = now;
+                lock(&l.outputs).iter_mut().for_each(|o| o.send(&frame));
+                next = (next + period).max(Instant::now());
+                std::thread::sleep(next.saturating_duration_since(Instant::now()));
+            }
+            *lock(&l.shared) = Shared::default();
+            let dark = l.dark();
+            lock(&l.outputs).iter_mut().for_each(|o| o.send(&dark));
+        });
+        (live, thread)
+    }
+
+    /// All channels at 0, so a rig is not left holding its last look.
+    fn dark(&self) -> engine::DmxFrame {
+        lock(&self.engine).show().universes.iter().map(|u| (u.number, [0; 512])).collect()
+    }
+
+    pub fn add_output(&self, name: String, output: BoxedOutput) {
+        lock(&self.outputs).push(Out { name, output, problem: None });
+    }
+
+    pub fn remove_output(&self, index: usize) {
+        let dark = self.dark();
+        let mut outs = lock(&self.outputs);
+        if index < outs.len() {
+            outs.remove(index).send(&dark);
+        }
+    }
+
+    /// Name and last problem of every output.
+    pub fn outputs(&self) -> Vec<(String, Option<String>)> {
+        lock(&self.outputs).iter().map(|o| (o.name.clone(), o.problem.clone())).collect()
+    }
+
+    /// Opens another show. Outputs and tempo stay.
+    pub fn load(&self, show: Arc<Show>) {
+        let dark = self.dark();
+        let mut e = lock(&self.engine);
+        let mut new = Engine::new(show);
+        new.set_tempo(e.bpm, self.now(), true);
+        *e = new;
+        *lock(&self.session) = Session::default();
+        drop(e);
+        // Universes the new show does not use would keep their last look.
+        lock(&self.outputs).iter_mut().for_each(|o| o.send(&dark));
+    }
+
+    /// Changes the show between two frames. `what` names the step for undo.
+    /// Nothing changes if `change` fails.
+    pub fn edit<R>(&self, what: &str, change: impl FnOnce(&mut Show) -> Result<R, String>) -> Result<R, String> {
+        self.change(what, |show, _| change(show), |_, _, _, _| Ok(()))
+    }
+
+    /// `after` runs with the new show in place, before the next frame.
+    fn change<R>(
+        &self, what: &str,
+        change: impl FnOnce(&mut Show, &Engine) -> Result<R, String>,
+        after: impl FnOnce(&mut Engine, &Show, &R, f64) -> Result<(), String>,
+    ) -> Result<R, String> {
+        let now = self.now();
+        let mut e = lock(&self.engine);
+        let mut s = lock(&self.session);
+        let old = e.show_arc();
+        let mut show = Show::clone(&old);
+        let r = change(&mut show, &e)?;
+        let show = Arc::new(show);
+        let by_hand = e.overrides.clone();
+        swap(&mut e, &mut s, show.clone(), now);
+        after(&mut e, &show, &r, now)?;
+        let by_hand = if e.overrides.is_empty() { by_hand } else { Look::new() };
+        s.redo.clear();
+        s.undo.push(Step { what: what.into(), show: old, by_hand });
+        if s.undo.len() > STEPS {
+            s.undo.remove(0);
+        }
+        Ok(r)
+    }
+
+    /// Takes back the last edit, or with `redo` brings it back. Says which.
+    pub fn undo(&self, redo: bool) -> Result<String, String> {
+        let now = self.now();
+        let mut e = lock(&self.engine);
+        let mut s = lock(&self.session);
+        let step = if redo { s.redo.pop() } else { s.undo.pop() }
+            .ok_or(if redo { "nothing to redo" } else { "nothing to undo" })?;
+        let back = Step { what: step.what.clone(), show: e.show_arc(), by_hand: Look::new() };
+        if redo { &mut s.undo } else { &mut s.redo }.push(back);
+        swap(&mut e, &mut s, step.show, now);
+        // Values that had gone into the show would otherwise be lost.
+        if e.overrides.is_empty() {
+            e.overrides = step.by_hand;
+        }
+        Ok(step.what)
+    }
+
+    /// What undo and redo would do.
+    pub fn steps(&self) -> (Option<String>, Option<String>) {
+        let s = lock(&self.session);
+        let last = |v: &[Step]| v.last().map(|s| s.what.clone());
+        (last(&s.undo), last(&s.redo))
+    }
+
+    pub fn show(&self) -> Arc<Show> {
+        lock(&self.engine).show_arc()
+    }
+
+    /// Saves the values set by hand as a new preset at the top of the palette.
+    /// The preset takes over from them, so the light does not change.
+    pub fn save_preset(&self, name: &str) -> Result<Uuid, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("give the preset a name".into());
+        }
+        self.change("Save preset", |show, e| {
+            let id = Uuid::new_v4();
+            show.presets.insert(id, Preset { name: name.into(), body: PresetBody::Look { look: by_hand(e)?, effects: vec![] } });
+            show.palette.insert(0, PaletteNode::Preset(id));
+            Ok(id)
+        }, hand_over)
+    }
+
+    /// Writes the values set by hand into an existing preset.
+    pub fn update_preset(&self, id: Uuid) -> Result<Uuid, String> {
+        self.change("Update preset", |show, e| {
+            let preset = show.presets.get_mut(&id).ok_or("no such preset")?;
+            let new = by_hand(e)?;
+            let PresetBody::Look { look, effects } = &mut preset.body else {
+                return Err(format!("{} is a sequence; update the presets in it instead", preset.name));
+            };
+            // An effect would hide the new value.
+            if !effects.is_empty() {
+                return Err(format!("{} has effects; save a new preset instead", preset.name));
+            }
+            merge(look, &new);
+            Ok(id)
+        }, hand_over)
+    }
+
+    /// A new cue on a page, as a button at `at` (or where there is room) or in
+    /// the cuelist. Without `presets` it takes over what is on right now beside
+    /// the cues: palette presets and values set by hand.
+    pub fn new_cue(&self, page: usize, name: &str, presets: Option<Vec<Uuid>>, place: Place) -> Result<Uuid, String> {
+        let mut capture = presets.is_none();
+        let id = self.change("New cue", |show, e| {
+            let presets = presets.unwrap_or_else(|| {
+                let mut on = e.active_presets();
+                if !e.overrides.is_empty() {
+                    let own = Uuid::new_v4();
+                    show.presets.insert(own, Preset { name: edit::OWN.into(), body: PresetBody::Look { look: e.overrides.clone(), effects: vec![] } });
+                    on.push(own);
+                }
+                on
+            });
+            capture &= !presets.is_empty();
+            match place {
+                Place::Button(at) => show.add_button(page, name, presets, at),
+                Place::List(after) => show.add_to_cuelist(page, after, name, presets),
+            }
+        }, |_, _, _, _| Ok(()))?;
+        // The cue takes over what went into it, so the light stays.
+        if capture && self.page() == page {
+            let mut e = lock(&self.engine);
+            let now = self.now();
+            e.activate(id, now, Some(0.0));
+            e.active_presets().into_iter().for_each(|p| e.deactivate_preset(p, now, 0.0));
+            let by_hand = std::mem::take(&mut e.overrides);
+            if let Some(step) = lock(&self.session).undo.last_mut() {
+                step.by_hand = by_hand;
+            }
+        }
+        Ok(id)
+    }
+
+    /// Writes the values set by hand into a cue. They become its own values,
+    /// on top of its presets.
+    pub fn update_cue(&self, id: Uuid) -> Result<(), String> {
+        self.change("Update cue", |show, e| {
+            let new = by_hand(e)?;
+            let cue = show.cues.get_mut(&id).ok_or("no such cue")?;
+            let own = cue.presets.iter().copied()
+                .find(|p| show.presets.get(p).is_some_and(|x| x.name.starts_with(edit::OWN)));
+            let body = own.and_then(|p| show.presets.get_mut(&p)).map(|p| &mut p.body);
+            match body {
+                Some(PresetBody::Look { look, effects }) if effects.is_empty() => merge(look, &new),
+                _ => {
+                    let own = Uuid::new_v4();
+                    show.presets.insert(own, Preset { name: edit::OWN.into(), body: PresetBody::Look { look: new, effects: vec![] } });
+                    cue.presets.push(own);
+                }
+            }
+            Ok(())
+        }, |e, _, _, _| {
+            // Only a cue that is on can hold the light.
+            if e.active_cues().contains(&id) {
+                e.overrides.clear();
+            }
+            Ok(())
+        })
+    }
+
+    /// Looks at the engine between two frames. Keep it short.
+    pub fn read<R>(&self, f: impl FnOnce(&Engine) -> R) -> R {
+        f(&lock(&self.engine))
+    }
+
+    pub fn page(&self) -> usize {
+        lock(&self.session).page
+    }
+
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Tempo from outside, with a beat at `when`. Ableton Link comes first.
+    pub fn beat_at(&self, bpm: f64, when: f64) {
+        let mut e = lock(&self.engine);
+        if !lock(&self.shared).on {
+            e.set_tempo(bpm, when, true);
+        }
+    }
+
+    /// Where the beat comes from when a show follows Ableton Link.
+    pub fn share_beat(&self, source: Box<dyn BeatSource>) {
+        *lock(&self.shared) = Shared { source: Some(source), on: false };
+    }
+
+    /// How many other programs take part, if the show follows Ableton Link.
+    pub fn link_peers(&self) -> Option<usize> {
+        let s = lock(&self.shared);
+        s.on.then(|| s.peers())
+    }
+
+    /// Follows Ableton Link instead of MIDI clock, or neither.
+    pub fn set_link(&self, on: bool) -> Result<(), String> {
+        if on && lock(&self.shared).source.is_none() {
+            return Err("Ableton Link is not part of this version of Lichtwerk".into());
+        }
+        self.edit("Change Ableton Link", |s| {
+            s.link = on;
+            s.midi_clock &= !on;
+            Ok(())
+        })
+    }
+
+    /// The cuelist of the page on show, if it runs.
+    pub fn cuelist(&self) -> Option<CuelistState> {
+        let e = lock(&self.engine);
+        let r = lock(&self.session).run?;
+        let hold = e.show().cues.get(&r.cue)?.hold;
+        let now = r.paused.unwrap_or_else(|| self.now());
+        Some(CuelistState { cue: r.cue, hold: hold.map(|h| ((now - r.from).clamp(0.0, h), h)), paused: r.paused.is_some() })
+    }
+
+    pub fn now(&self) -> f64 {
+        self.started.elapsed().as_secs_f64()
+    }
+
+    pub fn state_json(&self) -> Json {
+        let outputs = self.outputs();
+        let e = lock(&self.engine);
+        let show = e.show();
+        let page = lock(&self.session).page;
+        let mut manual: Vec<_> = show.fixtures.iter().filter(|f| e.overrides.contains_key(&f.id)).map(|f| &f.name).collect();
+        manual.sort();
+        json!({
+            "show": show.name,
+            "page": show.pages.get(page).map(|p| &p.name),
+            "cues_on": e.active_cues().iter().filter_map(|c| show.cues.get(c)).map(|c| json!({ "id": c.id, "name": c.name })).collect::<Vec<_>>(),
+            "presets_on": e.active_presets().iter().filter_map(|p| show.presets.get(p)).map(|p| &p.name).collect::<Vec<_>>(),
+            "fixtures_set_by_hand": manual,
+            "master": e.master,
+            "blackout": e.blackout,
+            "frozen": e.is_frozen(),
+            "bpm": (e.bpm * 100.0).round() / 100.0,
+            "ableton_link": { "on": show.link, "other_programs": lock(&self.shared).peers() },
+            "outputs": outputs.iter().map(|(name, problem)| json!({ "name": name, "problem": problem })).collect::<Vec<_>>(),
+        })
+    }
+
+    pub fn cues_json(&self) -> Json {
+        view::cues(lock(&self.engine).show())
+    }
+
+    pub fn fixtures_json(&self) -> Json {
+        let mut e = lock(&self.engine);
+        // Include what was changed since the last frame.
+        e.tick(self.now());
+        view::fixtures(&e)
+    }
+
+    /// What a cue would look like after `seconds`, on its own and without sending it.
+    pub fn preview(&self, cue: &str, seconds: f64) -> Result<Json, String> {
+        let (show, bpm) = {
+            let e = lock(&self.engine);
+            (e.show_arc(), e.bpm)
+        };
+        let id = find_cue(&show, cue)?;
+        let mut e = Engine::new(show);
+        e.bpm = bpm;
+        e.activate(id, 0.0, Some(0.0));
+        e.tick(seconds.clamp(0.0, 3600.0));
+        Ok(view::fixtures(&e))
+    }
+
+    pub fn apply(&self, c: Command) -> Result<String, String> {
+        let now = self.now();
+        let mut e = lock(&self.engine);
+        let mut s = lock(&self.session);
+        let show = e.show_arc();
+        let name = |id: Uuid| show.cues.get(&id).map_or(String::new(), |c| c.name.clone());
+        let secs = |f: Option<f64>| match f {
+            Some(f) if !(0.0..=3600.0).contains(&f) => Err("fade must be between 0 and 3600 seconds".to_string()),
+            f => Ok(f),
+        };
+        Ok(match c {
+            Command::Activate { cue, fade } => {
+                let (id, fade) = (find_cue(&show, &cue)?, secs(fade)?);
+                if let Some(page) = elsewhere(&show, id, s.page) {
+                    s.waiting.insert(id);
+                    return Ok(format!("{} will come on when page \"{page}\" is shown", name(id)));
+                }
+                e.activate(id, now, fade);
+                format!("{} on", name(id))
+            }
+            Command::Deactivate { cue, fade } => {
+                let (id, fade) = (find_cue(&show, &cue)?, secs(fade)?);
+                s.waiting.remove(&id);
+                e.deactivate(id, now, fade);
+                if e.active_cues().contains(&id) {
+                    return Err(format!("{} can only be replaced by another cue of its group", name(id)));
+                }
+                format!("{} off", name(id))
+            }
+            Command::Toggle { cue, fade } => {
+                let (id, fade) = (find_cue(&show, &cue)?, secs(fade)?);
+                if let Some(page) = elsewhere(&show, id, s.page) {
+                    if s.waiting.remove(&id) {
+                        return Ok(format!("{} off", name(id)));
+                    }
+                    s.waiting.insert(id);
+                    return Ok(format!("{} will come on when page \"{page}\" is shown", name(id)));
+                }
+                if e.active_cues().contains(&id) {
+                    e.deactivate(id, now, fade);
+                } else {
+                    e.activate(id, now, fade);
+                }
+                format!("{} {}", name(id), if e.active_cues().contains(&id) { "on" } else { "off" })
+            }
+            Command::CueLevel { cue, level } => {
+                let id = find_cue(&show, &cue)?;
+                let level = unit(level, "level")?;
+                // A fader switches its cue on as soon as it leaves zero.
+                if elsewhere(&show, id, s.page).is_none() && is_fader(&show, id) {
+                    if level == 0.0 {
+                        e.release(id, now, 0.0);
+                    } else {
+                        e.activate(id, now, Some(0.0));
+                    }
+                }
+                e.set_level(id, level);
+                format!("{} at {:.0} %", name(id), level * 100.0)
+            }
+            Command::DeactivateAll { fade } => {
+                let fade = secs(fade)?;
+                s.waiting.clear();
+                e.active_cues().into_iter().for_each(|id| e.deactivate(id, now, fade));
+                e.active_presets().into_iter().for_each(|id| e.deactivate_preset(id, now, fade.unwrap_or(0.0)));
+                "all cues off".into()
+            }
+            Command::Go { page, back, fade } => {
+                let fade = secs(fade)?;
+                let list = match &page {
+                    Some(p) => show.pages.iter().find(|x| x.name.eq_ignore_ascii_case(p))
+                        .ok_or_else(|| format!("no page named \"{p}\""))?,
+                    None => show.pages.get(s.page).filter(|p| !p.cuelist.is_empty())
+                        .ok_or("the page on show has no cuelist")?,
+                };
+                if show.pages.get(s.page).is_none_or(|p| p.cuelist != list.cuelist) {
+                    return Err(format!("show page \"{}\" first", list.name));
+                }
+                if back && !e.active_cues().iter().any(|c| list.cuelist.contains(c)) {
+                    return Err("the cuelist has not started".into());
+                }
+                match step_cuelist(&mut e, &mut s, list, back, fade, now) {
+                    Some(id) => format!("{} on", name(id)),
+                    None => "the cuelist has ended".into(),
+                }
+            }
+            Command::RunCuelist { on } => {
+                let page = show.pages.get(s.page).filter(|p| !p.cuelist.is_empty()).ok_or("the page on show has no cuelist")?;
+                let active: Vec<Uuid> = e.active_cues().into_iter().filter(|c| page.cuelist.contains(c)).collect();
+                match (on.unwrap_or(active.is_empty()), active.is_empty()) {
+                    (true, true) => step_cuelist(&mut e, &mut s, page, false, None, now).map(|c| format!("{} on", name(c))).ok_or("every cue in the list is skipped")?,
+                    (true, false) => "cuelist runs already".into(),
+                    (false, _) => {
+                        active.into_iter().for_each(|c| e.deactivate(c, now, None));
+                        "cuelist stopped".into()
+                    }
+                }
+            }
+            Command::PauseCuelist { on } => {
+                let r = s.run.as_mut().ok_or("the cuelist is not running")?;
+                match (on.unwrap_or(r.paused.is_none()), r.paused) {
+                    (true, None) => r.paused = Some(now),
+                    (false, Some(since)) => {
+                        r.from += now - since;
+                        r.paused = None;
+                    }
+                    _ => {}
+                }
+                if r.paused.is_some() { "cuelist paused" } else { "cuelist runs" }.into()
+            }
+            Command::Master { level } => {
+                e.master = unit(level, "master")?;
+                format!("master at {:.0} %", level * 100.0)
+            }
+            Command::Blackout { on } => {
+                e.blackout = on;
+                if on { "blackout" } else { "blackout released" }.into()
+            }
+            Command::Freeze { on } => {
+                if on != e.is_frozen() {
+                    e.set_frozen(on, now);
+                }
+                if on { "output frozen" } else { "output running" }.into()
+            }
+            // The music sets the tempo then. A slip here must not change it for the band.
+            Command::Tempo { .. } | Command::Tap if lock(&self.shared).peers() > 0 => {
+                return Err("The tempo comes from Ableton Link. Change it in your music program.".into());
+            }
+            Command::Tempo { bpm } => {
+                if !(20.0..=400.0).contains(&bpm) {
+                    return Err("tempo must be between 20 and 400 bpm".into());
+                }
+                e.set_tempo(bpm, now, false);
+                lock(&self.shared).offer(&e, now);
+                format!("{bpm} bpm")
+            }
+            Command::Tap => {
+                if s.taps.last().is_some_and(|t| now - t > 2.0) {
+                    s.taps.clear();
+                }
+                s.taps.push(now);
+                let from = s.taps.len().saturating_sub(8);
+                s.taps.drain(..from);
+                let bpm = match s.taps[..] {
+                    [first, .., last] if last > first => (s.taps.len() - 1) as f64 * 60.0 / (last - first),
+                    _ => e.bpm,
+                };
+                e.set_tempo(bpm.min(400.0), now, true);
+                lock(&self.shared).offer(&e, now);
+                format!("{:.1} bpm", e.bpm)
+            }
+            Command::Page { page, fade } => {
+                let fade = secs(fade)?;
+                let i = show.pages.iter().position(|p| p.name.eq_ignore_ascii_case(page.trim()))
+                    .ok_or_else(|| format!("no page named \"{page}\""))?;
+                if i != s.page {
+                    let fade = fade.unwrap_or(show.pages[i].fade);
+                    show_page(&mut e, &mut s, &show, i, fade, now);
+                }
+                format!("page \"{}\"", show.pages[i].name)
+            }
+            Command::TogglePreset { preset } => {
+                if e.active_presets().contains(&preset) {
+                    e.deactivate_preset(preset, now, 0.0);
+                    "preset off".into()
+                } else {
+                    preset_on(&mut e, &show, preset, now)?
+                }
+            }
+            Command::PresetOn { preset } => preset_on(&mut e, &show, preset, now)?,
+            Command::PresetOff { preset } => {
+                e.deactivate_preset(preset, now, 0.0);
+                "preset off".into()
+            }
+            Command::SetFixtures { fixtures, values } => {
+                let ids = find_fixtures(&show, &fixtures)?;
+                if ids.is_empty() {
+                    return Err("name at least one fixture".into());
+                }
+                // Check everything before changing anything.
+                let mut set = vec![];
+                for id in &ids {
+                    let fx = show.fixtures.iter().find(|f| f.id == *id).ok_or("fixture is gone")?;
+                    set.push((*id, view::parse_values(&show, fx, &values)?));
+                }
+                for (id, props) in set {
+                    e.overrides.entry(id).or_default().all.extend(props);
+                }
+                format!("{} fixture(s) set", ids.len())
+            }
+            Command::ClearFixtures { fixtures } => {
+                let ids = find_fixtures(&show, &fixtures)?;
+                if fixtures.is_empty() {
+                    e.overrides.clear();
+                } else {
+                    ids.iter().for_each(|id| drop(e.overrides.remove(id)));
+                }
+                "manual values cleared".into()
+            }
+        })
+    }
+}
+
+/// Where a new cue goes.
+#[derive(Clone, Copy, Debug)]
+pub enum Place {
+    /// Top left corner on the page.
+    Button(Option<[f64; 2]>),
+    /// Below this cue, or at the end.
+    List(Option<Uuid>),
+}
+
+/// Moves on when a cue's hold time is over, or its sequences have ended.
+fn follow_cuelist(e: &mut Engine, s: &mut Session, now: f64) {
+    let show = e.show_arc();
+    let Some(page) = show.pages.get(s.page).filter(|p| !p.cuelist.is_empty()) else {
+        s.run = None;
+        return;
+    };
+    let active = e.active_cues();
+    let Some(cue) = page.cuelist.iter().copied().find(|c| active.contains(c)) else {
+        s.run = None;
+        return;
+    };
+    let run = *s.run.insert(match s.run {
+        Some(r) if r.cue == cue => r,
+        // The hold time begins once the cue is fully in.
+        _ => Run { cue, from: e.fade_end(cue).unwrap_or(now), paused: None },
+    });
+    if run.paused.is_some() {
+        return;
+    }
+    let held = show.cues[&cue].hold.map(|h| run.from + h);
+    let ended = e.sequences_end(cue);
+    if held.into_iter().chain(ended).any(|t| now >= t) {
+        step_cuelist(e, s, page, false, None, now);
+    }
+}
+
+/// Goes to the next or previous cue. Behind the last one the list ends.
+/// Returns the new cue.
+fn step_cuelist(e: &mut Engine, s: &mut Session, page: &Page, back: bool, fade: Option<f64>, now: f64) -> Option<Uuid> {
+    let show = e.show_arc();
+    let active = e.active_cues();
+    let at = page.cuelist.iter().position(|c| active.contains(c));
+    let n = page.cuelist.len();
+    let use_it = |i: &usize| show.cues.get(&page.cuelist[*i]).is_some_and(|c| !c.skip);
+    let next = match (at, back) {
+        (None, false) => (0..n).find(use_it),
+        (None, true) => (0..n).rev().find(use_it),
+        (Some(i), false) => (i + 1..n).find(use_it).or_else(|| if page.loops { (0..=i).find(use_it) } else { None }),
+        (Some(i), true) => (0..i).rev().find(use_it).or_else(|| if page.loops { (i..n).rev().find(use_it) } else { None }),
+    };
+    // A cue's fade time is for leaving it.
+    let current = at.map(|i| page.cuelist[i]);
+    let left = current.and_then(|c| show.cues.get(&c));
+    let fade = fade.or_else(|| left.map(|c| c.fade_out));
+    match (current, next.map(|i| page.cuelist[i])) {
+        (Some(c), Some(n)) if c == n => {
+            // The only cue of a loop starts its time again.
+            e.release(c, now, 0.0);
+            e.tick(now);
+            e.activate(c, now, Some(0.0));
+            s.run = None;
+            Some(n)
+        }
+        (_, Some(n)) => {
+            match left {
+                Some(c) => e.activate_with(n, now, fade, c.fade_out_curve.clone()),
+                None => e.activate(n, now, fade),
+            };
+            Some(n)
+        }
+        (Some(c), None) if !back => {
+            e.release(c, now, fade.unwrap_or(0.0));
+            None
+        }
+        _ => current,
+    }
+}
+
+fn by_hand(e: &Engine) -> Result<Look, String> {
+    if e.overrides.is_empty() { Err("set some lights by hand first".into()) } else { Ok(e.overrides.clone()) }
+}
+
+fn merge(look: &mut Look, new: &Look) {
+    for (fixture, new) in new {
+        let old = look.entry(*fixture).or_default();
+        for (p, v) in &new.all {
+            old.beams.values_mut().for_each(|b| drop(b.remove(p)));
+            old.all.insert(p.clone(), v.clone());
+        }
+    }
+}
+
+/// A preset takes over from the values set by hand.
+fn hand_over(e: &mut Engine, show: &Show, preset: &Uuid, now: f64) -> Result<(), String> {
+    e.overrides.clear();
+    preset_on(e, show, *preset, now).map(drop)
+}
+
+/// Puts another version of the show in place and keeps the same page on show.
+fn swap(e: &mut Engine, s: &mut Session, show: Arc<Show>, now: f64) {
+    let old = e.show_arc();
+    e.set_show(show.clone());
+    let same = old.pages.get(s.page).and_then(|p| show.pages.iter().position(|n| n.name == p.name));
+    let page = same.unwrap_or(s.page).min(show.pages.len().saturating_sub(1));
+    s.waiting.retain(|c| show.cues.contains_key(c));
+    show_page(e, s, &show, page, 0.0, now);
+}
+
+/// Cues of other pages go out and wait; those of this page return.
+fn show_page(e: &mut Engine, s: &mut Session, show: &Show, page: usize, fade: f64, now: f64) {
+    for id in e.active_cues() {
+        if elsewhere(show, id, page).is_some() {
+            e.release(id, now, fade);
+            s.waiting.insert(id);
+        }
+    }
+    s.page = page;
+    let back: Vec<Uuid> = s.waiting.iter().copied().filter(|id| elsewhere(show, *id, page).is_none()).collect();
+    for id in back {
+        s.waiting.remove(&id);
+        e.activate(id, now, Some(fade));
+    }
+}
+
+impl Out {
+    fn send(&mut self, frame: &engine::DmxFrame) {
+        self.problem = frame.iter().try_for_each(|(u, d)| self.output.send(*u, d)).err().map(|e| e.to_string());
+    }
+}
+
+/// The page a cue is on, if that is not the one shown.
+fn elsewhere(show: &Show, cue: Uuid, page: usize) -> Option<&str> {
+    let i = show.pages.iter().position(|p| p.cues.contains(&cue) || p.cuelist.contains(&cue))?;
+    (i != page).then(|| show.pages[i].name.as_str())
+}
+
+fn is_fader(show: &Show, cue: Uuid) -> bool {
+    show.pages.iter().flat_map(|p| &p.buttons).any(|b| b.cue == cue && b.fader)
+}
+
+fn preset_on(e: &mut Engine, show: &Show, id: Uuid, now: f64) -> Result<String, String> {
+    let name = &show.presets.get(&id).ok_or("no such preset")?.name;
+    // In an exclusive group only one can be on.
+    fn rivals(nodes: &[PaletteNode], id: Uuid) -> Option<Vec<Uuid>> {
+        nodes.iter().find_map(|n| match n {
+            PaletteNode::Group { exclusive, children, .. } => {
+                let own: Vec<Uuid> = children.iter().filter_map(|c| match c { PaletteNode::Preset(p) => Some(*p), _ => None }).collect();
+                if *exclusive && own.contains(&id) { Some(own) } else { rivals(children, id) }
+            }
+            PaletteNode::Preset(_) => None,
+        })
+    }
+    for r in rivals(&show.palette, id).unwrap_or_default().into_iter().filter(|r| *r != id) {
+        e.deactivate_preset(r, now, 0.0);
+    }
+    e.activate_preset(id, now, 0.0);
+    Ok(format!("{name} on"))
+}
+
+pub fn find_cue(show: &Show, key: &str) -> Result<Uuid, String> {
+    if let Some(c) = Uuid::parse_str(key).ok().and_then(|id| show.cues.get(&id)) {
+        return Ok(c.id);
+    }
+    let hits: Vec<_> = show.cues.values().filter(|c| c.name.eq_ignore_ascii_case(key.trim())).collect();
+    match hits[..] {
+        [c] => Ok(c.id),
+        [] => Err(format!("no cue named \"{key}\"")),
+        _ => {
+            let ids: Vec<_> = hits.iter().map(|c| format!("{} ({})", c.id, view::cue_place(show, c.id))).collect();
+            Err(format!("{} cues are named \"{key}\"; use an id: {}", hits.len(), ids.join(", ")))
+        }
+    }
+}
+
+pub fn find_fixtures(show: &Show, keys: &[String]) -> Result<Vec<Uuid>, String> {
+    keys.iter().map(|k| {
+        show.fixtures.iter()
+            .find(|f| f.name.eq_ignore_ascii_case(k.trim()) || f.id.to_string() == *k)
+            .map(|f| f.id)
+            .ok_or_else(|| format!("no fixture named \"{k}\""))
+    }).collect()
+}
+
+/// Presets of the palette, by id or name.
+pub fn find_preset(show: &Show, key: &str) -> Result<Uuid, String> {
+    if let Some(id) = Uuid::parse_str(key).ok().filter(|id| show.presets.contains_key(id)) {
+        return Ok(id);
+    }
+    let all = view::palette(show);
+    let hits: Vec<_> = all.iter().filter(|(_, p)| show.presets[p].name.eq_ignore_ascii_case(key.trim())).collect();
+    match hits[..] {
+        [(_, id)] => Ok(*id),
+        [] => Err(format!("no preset named \"{key}\"")),
+        _ => {
+            let ids: Vec<_> = hits.iter().map(|(folder, id)| format!("{id} ({folder})")).collect();
+            Err(format!("{} presets are named \"{key}\"; use an id: {}", hits.len(), ids.join(", ")))
+        }
+    }
+}

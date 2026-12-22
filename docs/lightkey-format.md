@@ -1,0 +1,171 @@
+# Lightkey project format
+
+Notes from reading files saved by Lightkey 6.0.2 and its public user guide. The
+application itself was not decompiled or modified.
+
+A `.lightkeyproj` is a binary property list in `NSKeyedArchiver` layout: a flat
+`$objects` table with entries that reference each other by index.
+
+## Confirmed by the files
+
+- Addresses and channel offsets start at 0.
+- DMX range bounds are pairs of signed bytes, so `-1` is 255.
+- Packed colours are `0xRRRRGGGGBBBB`.
+- Pan, tilt and home angles are radians.
+- Preset values live in `fpStore`, a second property list inside the archive.
+  `fixtureContainer` holds fixture values, `segmentContainers` one entry per beam group.
+- Whole-fixture values can appear in the first segment with the others empty.
+- Buttons in a frame are listed twice: in the frame and on the page.
+- Fixture profiles are embedded, so projects open without a fixture library.
+- For flexible profiles (LED strips) the channel layout repeats per pixel.
+
+## Measured from Lightkey's output
+
+Lightkey 6.0.2 sent Art-Net to this machine while cues and property overrides were
+triggered over its documented OSC interface. Measured on one moving head and two
+blinders. 13 cues of the demo project were compared.
+
+- Universe 1 goes out as Art-Net port address 1 (not 0).
+- A 16-bit value is `value * 65535`, truncated. Without a fine channel the high byte is sent.
+- Selectable ranges (wheels, open, closed) use the middle of the range, truncated.
+- Pan and tilt: `0.5 + angle / range`. Unset, pan is 0° and tilt is 90°. After a cue
+  ends, the head stays where it was.
+- Idle defaults: dimmer 0, shutter closed, colour and gobo open, focus 50 %, iris open,
+  zoom at the top of its range.
+- Shutter modes: 0 closed, 1 open, 2 strobe, 3 pulse opening, 4 pulse closing,
+  5 pulse alternating, 10 random strobe, 20 lightning.
+- Scales when the profile gives none: strobe 0-20 Hz, pulse 1-10 Hz, gobo and prism
+  rotation 0-2 rev/s, endless pan 0-1 rev/s, gobo and prism angle 0-360°. Random strobe
+  takes 0-1.
+- A preset lists a property in `definedFeatures` but leaves the value out when it is zero,
+  closed, open or centred.
+- Presets of one cue that set the same dimmer are averaged. An open shutter in one of them
+  beat a closed one in another (seen in one cue, so the rule may be a different one).
+- Only the dimmer fades in from nothing; position, colour and the rest apply at once.
+- `smoothesFixtureMovements` is a curve through all steps. With
+  `usesConstantFixtureMovementVelocity` it is timed like a smooth movement path (below).
+- With `clusterRequiresSelection` the active button of a group cannot be switched off.
+
+## Effects
+
+Stored in `fpStore` under `effects`; parameters are another nested archive.
+
+- `effectClass` 3000 is a curve: `wrappedCurve0` (pan or the level) and `wrappedCurve1`
+  (tilt), control points 0-1 over the whole range, segments `curved` or `straight`.
+- 2000 is a movement path. `movementPathIdentifier` names a built-in path or one of the
+  project's `movementPaths`, whose `interpolationMethod` is 0 line, 1 smooth, 2 points.
+- Smooth paths are cubic splines with non-uniform Catmull-Rom tangents. Each segment lasts
+  in proportion to the square root of the distance *before* it, and the first segment
+  assumes its predecessor was as long as itself. Matches recordings to about 0.1°.
+- A timed effect starts with its cue. With `beatControlled` it follows the beat grid, one
+  round per beat unless `beatMultiplier` (24ths) says otherwise.
+- `shift0`, `shift1` and `phasing` delay each fixture by that share of a round per place.
+- `pixelOrder.type`: 65536 left to right, 65537 the reverse, 65538 bottom to top, 65539 top
+  to bottom. 0x20400 by name, 0x30400 by address; with 0x800 instead of 0x400 they run
+  backwards, pixels included. Names sort by number (L8 before L10). 524288 lists the places
+  in `orderedPixelRefs`, 524289 draws a new order at each start.
+- With `pixelOrderGranularity` 1 every group of beams that can change by itself is a pixel,
+  else the whole fixture is. Pixels in the same place share a number.
+- `options` 256 runs from the centre, 512 to the centre, both sides sharing numbers. With 3
+  added (seen in movement effects) places count from the middle (0.5, 1.5, …) and
+  `mirrorPan` flips the left side. `blockSize` groups neighbours, `repeatInterval` starts
+  the numbers over.
+- `extent` names the fixtures: `all`, or `specific` ranges of beam groups.
+- An effect replaces the preset's own value for that property. Several on one property add
+  up; colours use the "screen" blend (manual, not measured).
+- 3000 on `Color`: three curves in the `colorModel` (0 is HSB), each with its own shift.
+  Without a stored duration a round takes 10 s.
+- 6000 is a standing gradient; `stops` maps places in the order to values, linear in RGB.
+
+### Patterns (`effectClass` 1000)
+
+`values` are the samples; in all but the chase the first one is the background and the rest
+take turns. `duration` is one round (8 s if missing), `phase` a share of it. `i` is the
+pixel's place, `n` the number of places. Recorded on a strip of 8 pixels and reproduced
+frame by frame, except where noted.
+
+| `pattern` | Rule |
+| --- | --- |
+| 1000 chase (or missing) | A round shows all samples. Pixel `i` lags by `chaseShift`/`chaseStepsPerValue` of a sample, and starts `chaseDelay` later. A new sample blends in over `chaseSmoothness` of its time along a cosine. |
+| 1050 scanner | A round is there and back, in whole pixels, `n - length` steps each way; the colour changes at every turn. |
+| 1070 yo-yo | Lit pixels are `round(n * x^(1 + 4 * steepness))`, rising until `yoYoCenter`, then falling. |
+| 1100 fill | A round is `n(n+1)/2` equal steps: drops run to the far end and pile up. |
+| 3000 rain | A round moves the streaks by length + distance, entering at place 0. `rainSmoothness` is the share of the streak that fades, along a quarter cosine. |
+| 3005 meteor | As rain; the trail loses a fixed share at random moments (0.64, 0.8 and 0.9 are kept at `meteorTrail` 0.2, 0.5 and 0.9). |
+| 5000 snakes | 25.9 pixels/s at `snakesSpeed` 0.25, 39.9 at 0.5. |
+| 4000 fire, 4500 jellyfish | Random; ours only look alike. |
+
+- The fringe of scanner and snakes: brightness is sin(90° * (r - d) / (r * smoothness)),
+  `d` pixels from the middle, with r = floor(length / 2) + 1.
+- On the beat, one beat (times `beatMultiplier`/24) moves the chase by one pixel, whatever
+  its shift, turns the scanner, launches a streak or runs one yo-yo. Colours count beats of the grid,
+  not from the start of the cue. Rain stays dark until the first beat.
+
+Built-in paths are only named in a project. We know 042, 070 and 080, the ones in the demo
+files; Lightkey has 14. Others are reported on import.
+
+## MIDI bindings
+
+`MIDIBindingsCategory.configurations` holds sets of bindings, each with a `trigger` and an
+`action`. Live Triggers, the clips for Ableton Live, are a set of their own on channel 16.
+
+- `commandType` is the status byte; `channel` counts from 0. `endpointName` is empty for any
+  input. For control changes only `controllerValue` triggers.
+- Live Triggers use control 1 with value 1 to 5 for start/stop, pause, next, previous and all
+  cues off, program changes for pages, and notes for cues.
+- Pages reuse the same notes, so a note only reaches the page on show.
+- `activationBehavior` 1 (buttons) is on while the note is held, 2 (cuelists) switches on
+  only. 0 as toggle and 3 as off are inferred.
+- `triggerType` 0 is a button. No file at hand has faders or wheels; they are reported.
+
+## Cuelists
+
+- `loops` starts the list again after its last cue; `ticked` false skips a cue.
+- `holdDuration` -1 means the cue stays. Sequences with a fixed number of rounds end the cue
+  too, whichever comes first.
+
+## Known differences
+
+- Fire, jellyfish, noise and the crumbling of meteor trails are random, so they look alike
+  but never match pixel by pixel. Their speed and size were matched by eye or not at all.
+- Defaults of snakes, fire and jellyfish that a file leaves out are guesses.
+- The sparkle pattern is reported on import; no file at hand uses it.
+- Beams of round lamps: the first beam of each ring is taken to be at the top, clockwise.
+
+Follow the manual but were not measured: pan and tilt offsets, `mirrorTilt`, colour curves in
+RGB or CMY, `scannerOvershoot` (the name is a guess).
+
+The free edition only sends whole fixtures that fit into the first 24 channels.
+
+## Fade curves
+
+A cue's `fadeInConfigurationData` and `fadeOutConfigurationData` are nested plists: `items`, each with
+`criteria` (`features`, `fixtureIDs`; both empty means everything) and a `curve` of `controlPoints` and
+`segmentTypes`, as in curve effects. Fade-in curves go from 0 to 1, fade-out curves from 1 to 0. How
+Lightkey bends the first and last curved segment was not measured; we let them go on in their direction.
+
+## Drawings on the stage
+
+`LXStage.items` also holds the drawings, from back to front, each with `center`, `unrotatedSize` and
+`angleCCW` (read as degrees, always 0 so far).
+
+- `SplineCanvasItem`: `splineKnots` are the points of a line.
+- `ArcCanvasItem`: `startAngle` and `endAngle` in degrees, counter-clockwise from the right.
+- `strokeType` 1 is a truss, 0 a plain line; `strokeWidth` is its width.
+- `LXTextCanvasItem`: the words are in `contents.NSString`.
+- `ImageCanvasItem`: `imageData` is a PNG or a JPEG 2000 file.
+- Rectangles and ovals have not been seen in a file yet; the import goes by the class name.
+
+## Inferred, still to be checked against real output
+
+- `beatMultiplier` counts 24ths of a beat.
+- What `panInverted` does.
+- `direction` 0 on a universe means input.
+- Segments are ordered by their first beam.
+- White emitters follow the smallest of R, G and B.
+- Unit of a stage item's `angle` (always 0 so far).
+
+## Not decoded yet
+
+Fade curves of sequences (no sample yet), key and DMX bindings, MIDI faders and wheels, JPEG 2000 images on the stage and the
+colours of its shapes.

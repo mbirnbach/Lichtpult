@@ -1,0 +1,1150 @@
+//! Drives the real window contents without opening a window.
+
+use crate::app::App;
+use eframe::egui::{vec2, Key, Modifiers, Pos2, Role, Vec2};
+use egui_kittest::{kittest::Queryable, Harness};
+use lichtwerk_core::*;
+use std::{sync::Arc, time::{Duration, Instant}};
+use uuid::Uuid;
+
+fn harness(show: Show) -> (Harness<'static, Option<App>>, Arc<lichtwerk_live::Live>) {
+    let mut show = Some(show);
+    let mut h = Harness::builder().with_size(Vec2::new(1380.0, 860.0)).wgpu().allow_missing_glyphs().build_ui_state(
+        move |ui, app: &mut Option<App>| {
+            let app = app.get_or_insert_with(|| App::new(ui.ctx(), show.take().unwrap_or_default(), vec![], false));
+            app.draw(ui);
+        },
+        None,
+    );
+    h.run_steps(3);
+    let live = h.state().as_ref().unwrap().live();
+    (h, live)
+}
+
+fn wait(what: &str, mut ok: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !ok() {
+        assert!(start.elapsed() < Duration::from_secs(3), "{what} did not happen");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn click(h: &mut Harness<'static, Option<App>>, label: &str) {
+    h.get_by_label(label).click();
+    h.run_steps(3);
+}
+
+/// Two dimmers, a page with a button and a fader, one preset.
+fn small() -> Show {
+    let id = Uuid::from_u128;
+    let ch = Channel { offset: 0, function: Function::Dimmer, beams: vec![], ranges: vec![DmxRange { from: 0, to: 255, ..Default::default() }] };
+    let mode = Mode { name: None, footprint: 1, channels: vec![ch] };
+    let profile = Profile { id: id(1), manufacturer: "Test".into(), name: "Dimmer".into(), comments: None, pan_range: 0.0, tilt_range: 0.0, per_pixel: false, columns: 0, rings: vec![], modes: vec![mode] };
+    let mut s = Show { name: "Small".into(), ..Show::default() };
+    s.profiles.insert(id(1), profile);
+    s.universes.push(Universe { number: 1, label: Default::default(), priority: 100, refresh_hz: Default::default() });
+    for (n, x) in [(10, 0.0), (11, 50.0)] {
+        s.fixtures.push(Fixture {
+            id: id(n), name: format!("L{n}"), profile: id(1), mode: 0, universe: 1, address: n as u16 - 10, pixels: 1, columns: 0, ignores_master: false,
+            pan_limits: (None, None), tilt_limits: (None, None),
+            placement: Some(Placement { x, y: 0.0, height_m: None, home_deg: 0.0, rotation_deg: 0.0, pan_inverted: false, size: (0.0, 0.0), line: vec![] }),
+        });
+    }
+    let look = |n: u128, v: f64| {
+        let f = FixtureLook { all: [(Prop::Dimmer, Value::Num(v))].into(), ..Default::default() };
+        Preset { name: format!("Preset {n}"), body: PresetBody::Look { look: [(id(n), f)].into(), effects: vec![] } }
+    };
+    s.presets.insert(id(20), look(10, 0.5));
+    s.palette.push(PaletteNode::Preset(id(20)));
+    s.presets.insert(id(21), look(11, 1.0));
+    for (n, name, preset) in [(30, "Half", 20), (31, "Fade", 21)] {
+        s.cues.insert(id(n), Cue {
+            id: id(n), name: name.into(), presets: vec![id(preset)], fade_in: 0.0, fade_out: 0.0, fade_in_curve: None, fade_out_curve: None, hold: None,
+            priority: [0; 3], group: None, flash: false, sticky: false, level: 1.0, skip: false,
+        });
+    }
+    let button = |n, x, fader| Button { cue: id(n), rect: [x, 10.0, 110.0, 120.0], fader, vertical: fader };
+    s.pages.push(Page { name: "Main".into(), cues: vec![id(30), id(31)], frames: vec![], buttons: vec![button(30, 10.0, false), button(31, 140.0, true)], fade: 0.0, cuelist: vec![], loops: false, priority: 5 });
+    s
+}
+
+fn level(live: &lichtwerk_live::Live, n: u128) -> f64 {
+    live.read(|e| e.resolved().get(&Uuid::from_u128(n)).and_then(|b| b[0].get(&Prop::Dimmer)?.num())).unwrap_or(0.0)
+}
+
+#[test]
+fn buttons_faders_presets_and_hand_control() {
+    let (mut h, live) = harness(small());
+    click(&mut h, "Half");
+    wait("cue", || level(&live, 10) == 0.5);
+    click(&mut h, "Half");
+    wait("cue off", || level(&live, 10) == 0.0);
+    click(&mut h, "Preset 10");
+    wait("preset", || level(&live, 10) == 0.5);
+    click(&mut h, "Preset 10");
+
+    // A click in the middle of a fader sets it to half.
+    click(&mut h, "Fade");
+    wait("fader", || (level(&live, 11) - 0.5).abs() < 0.03);
+
+    // Picking a light opens its controls.
+    click(&mut h, "L10");
+    h.get_by_role_and_label(Role::Slider, "Dimmer").click();
+    h.run_steps(3);
+    wait("dimmer by hand", || (level(&live, 10) - 0.5).abs() < 0.05);
+    h.get_by_label("1 light set by hand");
+    click(&mut h, "Clear");
+    wait("clear", || level(&live, 10) == 0.0);
+
+    h.key_press(Key::B);
+    h.run_steps(3);
+    assert!(live.read(|e| e.blackout));
+}
+
+#[test]
+fn starts_without_a_show() {
+    let (mut h, _) = harness(Show::default());
+    h.get_by_label("No show open");
+    h.get_by_label("Open a show");
+    if let Ok(shots) = std::env::var("LICHTWERK_SHOTS") {
+        h.render().unwrap().save(format!("{shots}/start.png")).unwrap();
+    }
+}
+
+/// Pictures of edit mode, as below.
+#[test]
+fn draws_edit_mode() {
+    let (Ok(dir), Ok(shots)) = (std::env::var("LIGHTKEY_PROJECTS"), std::env::var("LICHTWERK_SHOTS")) else { return };
+    let path = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).find(|p| p.to_string_lossy().contains("Demo Project")).unwrap();
+    let (mut h, live) = harness(crate::app::load(&path).unwrap().0);
+    click(&mut h, "Edit page");
+    h.render().unwrap().save(format!("{shots}/edit_page.png")).unwrap();
+    click(&mut h, "Violet Dream");
+    h.render().unwrap().save(format!("{shots}/edit_cue.png")).unwrap();
+    let from = h.get_by_label("Zoom 10°").rect().center();
+    h.hover_at(from);
+    h.run_steps(1);
+    h.drag_at(from);
+    h.run_steps(1);
+    let to = h.get_by_label("White Flash").rect().center();
+    h.hover_at(to - vec2(20.0, 0.0));
+    h.run_steps(2);
+    h.hover_at(to);
+    h.run_steps(2);
+    h.render().unwrap().save(format!("{shots}/edit_drop.png")).unwrap();
+    // Opening edit mode and looking around changes nothing.
+    assert!(live.steps().0.is_none());
+}
+
+/// Set LIGHTKEY_PROJECTS to a folder of projects, LICHTWERK_SHOTS to one for pictures.
+#[test]
+fn draws_local_projects() {
+    let (Ok(dir), Ok(shots)) = (std::env::var("LIGHTKEY_PROJECTS"), std::env::var("LICHTWERK_SHOTS")) else { return };
+    for f in std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "lightkeyproj")) {
+        let (show, _) = crate::app::load(&f).unwrap();
+        let first: Vec<String> = show.pages[0].frames.iter().filter_map(|f| show.cues.get(f.cues.first()?)).map(|c| c.id.to_string()).collect();
+        let lamp = show.fixtures[0].name.clone();
+        let (mut h, live) = harness(show);
+        for c in first {
+            live.apply(lichtwerk_live::Command::Activate { cue: c, fade: Some(0.0) }).unwrap();
+        }
+        if let Ok(cue) = std::env::var("LICHTWERK_CUE") {
+            let _ = live.apply(lichtwerk_live::Command::Activate { cue, fade: Some(0.0) });
+        }
+        std::thread::sleep(Duration::from_millis(400));
+        h.run_steps(3);
+        let stem = f.file_stem().unwrap().to_string_lossy().replace(' ', "_");
+        h.render().unwrap().save(format!("{shots}/{stem}_live.png")).unwrap();
+        h.get_all_by_label(&lamp).next().unwrap().click();
+        h.run_steps(4);
+        h.render().unwrap().save(format!("{shots}/{stem}_design.png")).unwrap();
+    }
+}
+
+#[test]
+fn save_a_preset_and_the_show() {
+    let (mut h, live) = harness(small());
+    let set = |v: f64| {
+        let values = [("dimmer".to_string(), v.into())].into();
+        live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec!["L10".into()], values }).unwrap();
+    };
+    set(0.8);
+    h.run_steps(3);
+    click(&mut h, "Save as preset");
+    h.get_by_role(Role::TextInput).type_text("Warm");
+    h.run_steps(3);
+    click(&mut h, "Save preset");
+    // The new preset takes over, so the light stays as it was.
+    assert!(live.read(|e| e.overrides.is_empty()));
+    wait("preset holds the light", || level(&live, 10) == 0.8);
+    h.get_by_label("Small (not saved)");
+
+    // Update it through its context menu.
+    set(0.3);
+    h.run_steps(2);
+    h.get_by_label("Warm").click_secondary();
+    h.run_steps(3);
+    click(&mut h, "Update with values set by hand");
+    assert!(live.read(|e| e.overrides.is_empty()));
+    wait("updated", || level(&live, 10) == 0.3);
+
+    let file = std::env::temp_dir().join(format!("lichtwerk-test-{}.json", Uuid::new_v4()));
+    h.state_mut().as_mut().unwrap().save_to(&file);
+    let (show, _) = crate::app::load(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    let PaletteNode::Preset(id) = &show.palette[0] else { panic!("preset is not first") };
+    assert_eq!(show.presets[id].name, "Warm");
+    h.run_steps(2);
+    h.get_by_label("Small");
+}
+
+#[test]
+fn unsaved_changes_are_not_lost_silently() {
+    let (mut h, live) = harness(small());
+    live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec!["L10".into()], values: [("dimmer".to_string(), 1.into())].into() }).unwrap();
+    h.run_steps(2);
+    click(&mut h, "Save as preset");
+    h.get_by_role(Role::TextInput).type_text("Keep");
+    h.run_steps(3);
+    click(&mut h, "Save preset");
+    click(&mut h, "File");
+    h.get_by_label_contains("Quit").click();
+    h.run_steps(3);
+    h.get_by_label("Save your changes first?");
+    click(&mut h, "Cancel");
+    assert!(h.query_by_label("Save your changes first?").is_none());
+    h.get_by_label("Small (not saved)");
+}
+
+fn drag(h: &mut Harness<'static, Option<App>>, from: Pos2, to: Pos2) {
+    h.hover_at(from);
+    h.run_steps(1);
+    h.drag_at(from);
+    h.run_steps(1);
+    h.hover_at(from + (to - from) / 2.0);
+    h.run_steps(2);
+    h.hover_at(to);
+    h.run_steps(2);
+    h.drop_at(to);
+    h.run_steps(4);
+}
+
+fn rect_of(live: &lichtwerk_live::Live, name: &str) -> [f64; 4] {
+    let s = live.show();
+    let id = s.cues.values().find(|c| c.name == name).unwrap_or_else(|| panic!("no cue {name}")).id;
+    s.pages[0].buttons.iter().find(|b| b.cue == id).unwrap().rect
+}
+
+#[test]
+fn build_a_cue_from_a_preset() {
+    let (mut h, live) = harness(small());
+    let from = h.get_by_label("Preset 10").rect().center();
+    let half = h.get_by_label("Half").rect();
+    // Onto the empty page: a new button, open in the inspector.
+    drag(&mut h, from, half.center() + vec2(420.0, 0.0));
+    assert_eq!(live.show().cues.len(), 3);
+    let place = rect_of(&live, "Preset 10");
+    assert!((place[0] - 5.0) % 12.0 == 0.0 && place[2] == 120.0, "{place:?}");
+    h.get_by_label("Small (not saved)");
+
+    // Typing a name is one step, however many letters.
+    h.get_by_role_and_label(Role::TextInput, "Cue name").click();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(1);
+    h.get_by_role_and_label(Role::TextInput, "Cue name").type_text("Warm wash");
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    rect_of(&live, "Warm wash");
+
+    // Onto a button: into that cue. Fader "Fade" gets a second preset.
+    let fade = h.get_by_role_and_label(Role::Button, "Fade").rect().center();
+    drag(&mut h, from, fade);
+    let count = |n: &str| live.show().cues.values().find(|c| c.name == n).unwrap().presets.len();
+    assert_eq!(count("Fade"), 2);
+    click(&mut h, "Remove Preset 10 from cue");
+    assert_eq!(count("Fade"), 1);
+
+    // Undo walks back through all of it, to nothing to save.
+    for left in [2, 1] {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        h.run_steps(3);
+        assert_eq!(count("Fade"), left);
+    }
+    for _ in 0..2 {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        h.run_steps(3);
+    }
+    assert_eq!(live.show().cues.len(), 2);
+    h.get_by_label("Small");
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    h.run_steps(3);
+    assert_eq!(live.show().cues.len(), 3);
+}
+
+#[test]
+fn arrange_buttons() {
+    let (mut h, live) = harness(small());
+    click(&mut h, "Edit page");
+    click(&mut h, "New button");
+    let new = h.get_by_label("New cue").rect();
+    let half = h.get_by_label("Half").rect();
+    let before = rect_of(&live, "Half");
+    // Dropped a little off, it snaps on and attaches.
+    let below = half.left_bottom() + new.size() / 2.0 + vec2(3.0, 2.0);
+    drag(&mut h, new.center(), below);
+    let r = rect_of(&live, "New cue");
+    assert!((r[1] - before[1] - before[3]).abs() < 12.0, "{r:?} {before:?}");
+    // A click selects and does not switch the cue on.
+    let steps = live.steps();
+    click(&mut h, "Half");
+    assert!(live.read(|e| e.active_cues().is_empty()));
+    assert_eq!(live.steps(), steps, "looking at a cue must not change it");
+    h.key_press(Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(rect_of(&live, "Half")[0], before[0] + 12.0);
+    h.key_press(Key::Delete);
+    h.run_steps(3);
+    assert!(h.query_by_label("Half").is_none());
+    click(&mut h, "Done");
+    click(&mut h, "New cue");
+    assert_eq!(live.read(|e| e.active_cues().len()), 1);
+}
+
+#[test]
+fn a_page_from_nothing() {
+    let (mut h, live) = harness(Show::default());
+    click(&mut h, "Add a page");
+    click(&mut h, "New list cue");
+    click(&mut h, "New list cue");
+    click(&mut h, "New button");
+    click(&mut h, "New frame");
+    let s = live.show();
+    assert_eq!((s.pages[0].cuelist.len(), s.pages[0].buttons.len(), s.pages[0].frames.len()), (2, 1, 1));
+    click(&mut h, "Remove frame");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    click(&mut h, "Delete page");
+    assert!(live.show().pages.is_empty() && live.show().cues.is_empty());
+    h.get_by_label("Add a page");
+}
+
+#[test]
+fn assign_midi_controls() {
+    let (mut h, live) = harness(small());
+    let midi = h.state().as_ref().unwrap().midi();
+    let assign = |h: &mut Harness<'static, Option<App>>, what: &str, messages: &[[u8; 3]]| {
+        let sliders = h.query_all_by_role_and_label(Role::Slider, what).next().is_some();
+        let role = if sliders { Role::Slider } else { Role::Button };
+        h.get_by_role_and_label(role, what).click_secondary();
+        h.run_steps(3);
+        click(h, "Assign MIDI control");
+        h.get_by_label("Press a button or move a fader on your MIDI controller.");
+        messages.iter().for_each(|m| midi.receive("Pad", m));
+        std::thread::sleep(Duration::from_millis(400));
+        h.run_steps(4);
+        assert!(h.query_by_label("Press a button or move a fader on your MIDI controller.").is_none());
+    };
+    assign(&mut h, "Half", &[[0x90, 36, 100], [0x80, 36, 0]]);
+    assign(&mut h, "Master", &[[0xb0, 7, 90], [0xb0, 7, 80]]);
+    // The right click itself must not move the fader.
+    assert_eq!(live.read(|e| e.master), 1.0);
+    assign(&mut h, "Fade", &[[0xb0, 8, 9], [0xb0, 8, 10]]);
+    assert!(live.read(|e| e.active_cues().is_empty()));
+    assert_eq!(live.show().midi.len(), 3);
+    midi.receive("Pad", &[0x90, 36, 100]);
+    wait("cue from the pad", || level(&live, 10) == 0.5);
+    midi.receive("Pad", &[0xb0, 7, 0]);
+    assert_eq!(live.read(|e| e.master), 0.0);
+    midi.receive("Pad", &[0xb0, 8, 127]);
+    wait("fader from the pad", || level(&live, 11) == 1.0);
+
+    // A button cannot be the master; the assignments stay as they are.
+    assign(&mut h, "Master", &[[0x90, 50, 100]]);
+    assert_eq!(live.show().midi.len(), 3);
+
+    h.get_by_label("Half").click_secondary();
+    h.run_steps(3);
+    click(&mut h, "Remove Note 36, channel 1");
+    assert_eq!(live.show().midi.len(), 2);
+    live.undo(false).unwrap();
+    assert_eq!(live.show().midi.len(), 3);
+
+    // Its shortcut opens the list.
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::M);
+    h.run_steps(3);
+    click(&mut h, "Remove Control 7, channel 1");
+    assert_eq!(live.show().midi.len(), 2);
+}
+
+#[test]
+fn cuelist_transport() {
+    let mut s = small();
+    let ids = ["Intro", "Verse"].map(|n| s.add_to_cuelist(0, None, n, vec![]).unwrap());
+    s.cues.get_mut(&ids[0]).unwrap().hold = Some(30.0);
+    s.cues.get_mut(&ids[0]).unwrap().fade_in = 0.0;
+    let (mut h, live) = harness(s);
+    let on = |id| live.read(|e| e.active_cues().contains(&id));
+    click(&mut h, "Start");
+    assert!(on(ids[0]));
+    wait("the hold time", || live.cuelist().is_some());
+    h.run_steps(2);
+    click(&mut h, "Pause");
+    assert!(live.cuelist().unwrap().paused);
+    click(&mut h, "Resume");
+    assert!(!live.cuelist().unwrap().paused);
+    click(&mut h, "Go");
+    assert!(on(ids[1]) && live.cuelist().is_none_or(|c| !c.paused));
+    wait("the second cue", || live.cuelist().is_some_and(|c| c.cue == ids[1]));
+    h.run_steps(2);
+    click(&mut h, "Stop");
+    assert!(!on(ids[0]) && !on(ids[1]));
+}
+
+/// Pictures of the cuelist and the MIDI window, as above.
+#[test]
+fn draws_midi() {
+    let (Ok(dir), Ok(shots)) = (std::env::var("LIGHTKEY_PROJECTS"), std::env::var("LICHTWERK_SHOTS")) else { return };
+    let path = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).find(|p| p.to_string_lossy().contains("Demo Project")).unwrap();
+    let (mut h, live) = harness(crate::app::load(&path).unwrap().0);
+    let midi = h.state().as_ref().unwrap().midi();
+    live.apply(lichtwerk_live::Command::Page { page: "Cuelist".into(), fade: None }).unwrap();
+    let first = live.show().pages.iter().find(|p| p.name == "Cuelist").unwrap().cuelist[0];
+    live.edit("Hold", |s| { s.cues.get_mut(&first).unwrap().hold = Some(4.0); Ok(()) }).unwrap();
+    h.run_steps(3);
+    click(&mut h, "Start");
+    std::thread::sleep(Duration::from_millis(1500));
+    h.run_steps(3);
+    h.render().unwrap().save(format!("{shots}/cuelist.png")).unwrap();
+    h.get_by_role_and_label(Role::Slider, "Master").click_secondary();
+    h.run_steps(3);
+    click(&mut h, "Assign MIDI control");
+    h.render().unwrap().save(format!("{shots}/midi_learn.png")).unwrap();
+    [70, 80].iter().for_each(|v| midi.receive("Launch Control", &[0xb0, 7, *v]));
+    std::thread::sleep(Duration::from_millis(400));
+    h.run_steps(3);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::M);
+    h.run_steps(3);
+    h.get_by_label_contains("Live Triggers for Ableton Live (").click();
+    h.run_steps(20);
+    h.render().unwrap().save(format!("{shots}/midi_window.png")).unwrap();
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::M);
+    h.run_steps(2);
+    click(&mut h, "Edit page");
+    click(&mut h, "001 Intro");
+    h.render().unwrap().save(format!("{shots}/cuelist_edit.png")).unwrap();
+}
+
+fn shot(h: &mut Harness<'static, Option<App>>, name: &str) {
+    if let Ok(shots) = std::env::var("LICHTWERK_SHOTS") {
+        h.render().unwrap().save(format!("{shots}/{name}.png")).unwrap();
+    }
+}
+
+#[test]
+fn patch_lights_from_nothing() {
+    let (mut h, live) = harness(Show::default());
+    click(&mut h, "Add lights");
+    click(&mut h, "LED PAR");
+    shot(&mut h, "patch_add");
+    h.get_by_label("Channels 1 to 3");
+    click(&mut h, "Add light");
+    click(&mut h, "Moving head");
+    // Behind the first light, by itself.
+    h.get_by_label("Channels 4 to 10");
+    click(&mut h, "Add light");
+    let show = live.show();
+    assert_eq!(show.fixtures.iter().map(|f| (f.name.as_str(), f.address)).collect::<Vec<_>>(), [("LP1", 0), ("MH1", 3)]);
+    assert!(show.patch_problems().is_empty());
+
+    // Drag it to the right; the other one stays.
+    let place = |n: usize| live.show().fixtures[n].placement.clone().map(|p| (p.x, p.y)).unwrap();
+    let (first, before) = (place(0), place(1));
+    let from = h.get_by_role_and_label(Role::Button, "MH1").rect().center();
+    drag(&mut h, from, from + vec2(90.0, 0.0));
+    let after = place(1);
+    assert!(after.0 > before.0 && after.1 == before.1 && after.0 % 5.0 == 0.0, "{before:?} {after:?}");
+    assert_eq!(place(0), first);
+    h.key_press(Key::ArrowUp);
+    h.run_steps(3);
+    assert_eq!(place(1), (after.0, after.1 + 5.0));
+    shot(&mut h, "patch_light");
+
+    // One undo step each.
+    live.undo(false).unwrap();
+    live.undo(false).unwrap();
+    assert_eq!(place(1), before);
+    h.run_steps(3);
+    h.key_press(Key::Delete);
+    h.run_steps(3);
+    assert_eq!(live.show().fixtures.len(), 1);
+    live.undo(false).unwrap();
+    h.run_steps(3);
+
+    // The new light can be used straight away.
+    click(&mut h, "Design");
+    click(&mut h, "LP1");
+    h.get_by_role_and_label(Role::Slider, "Dimmer").click();
+    h.run_steps(3);
+    let id = live.show().fixtures[0].id;
+    wait("light", || live.read(|e| e.resolved()[&id][0].get(&Prop::Dimmer).and_then(Value::num)).is_some_and(|v| (v - 0.5).abs() < 0.05));
+}
+
+#[test]
+fn describe_a_light_type() {
+    let (mut h, live) = harness(small());
+    click(&mut h, "Patch");
+    click(&mut h, "Describe your own");
+    click(&mut h, "Add channel");
+    click(&mut h, "Add channel");
+    click(&mut h, "Use this light");
+    h.get_by_label("Give the light type a name");
+    h.get_by_role_and_label(Role::TextInput, "Light type name").type_text("Old Lamp");
+    h.run_steps(3);
+    shot(&mut h, "patch_own");
+    click(&mut h, "Use this light");
+    click(&mut h, "Add light");
+    let show = live.show();
+    let f = show.fixtures.last().unwrap();
+    assert_eq!((show.profiles[&f.profile].name.as_str(), show.footprint(f), f.address), ("Old Lamp", 3, 2));
+}
+
+#[test]
+fn draws_patch() {
+    let (Ok(dir), Ok(_)) = (std::env::var("LIGHTKEY_PROJECTS"), std::env::var("LICHTWERK_SHOTS")) else { return };
+    let path = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).find(|p| p.to_string_lossy().contains("Demo Project")).unwrap();
+    let (mut h, live) = harness(crate::app::load(&path).unwrap().0);
+    click(&mut h, "Patch");
+    click(&mut h, "MH3");
+    shot(&mut h, "patch_demo");
+    h.get_by_role_and_label(Role::TextInput, "Find a light type").focus();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::TextInput, "Find a light type").type_text("strip");
+    h.run_steps(3);
+    click(&mut h, "LED strip");
+    h.get_by_label("Add light");
+    shot(&mut h, "patch_demo_add");
+    assert!(live.steps().0.is_none(), "looking around changes nothing");
+}
+
+#[test]
+fn import_light_types() {
+    let (mut h, live) = harness(small());
+    let file = |n: &str| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ofl/tests/files").join(n);
+    let app = |h: &mut Harness<'static, Option<App>>, f: &dyn Fn(&mut App)| {
+        f(h.state_mut().as_mut().unwrap());
+        h.run_steps(3);
+    };
+    // Opening one goes straight on to adding that light; the show stays.
+    app(&mut h, &|a| a.open(&file("panel.json")));
+    h.get_by_label("Added 1 light type");
+    let before = live.show().fixtures.len();
+    shot(&mut h, "import_one");
+    click(&mut h, "Add light");
+    assert_eq!(live.show().fixtures.len(), before + 1);
+    shot(&mut h, "import_panel");
+    app(&mut h, &|a| a.take_types(&[file("panel.json"), file("spot.json"), file("missing.json")]));
+    assert_eq!(live.library().types().len(), 2);
+    h.get_by_label_contains("Added 1 light type. Could not read missing.json");
+
+    // The maker's file, straight from its website.
+    let gdtf = std::env::temp_dir().join(format!("lichtwerk-{}.gdtf", std::process::id()));
+    let mut z = zip::ZipWriter::new(std::fs::File::create(&gdtf).unwrap());
+    z.start_file("description.xml", zip::write::SimpleFileOptions::default()).unwrap();
+    std::io::Write::write_all(&mut z, &std::fs::read(file("beam.xml")).unwrap()).unwrap();
+    z.finish().unwrap();
+    app(&mut h, &|a| a.open(&gdtf));
+    std::fs::remove_file(&gdtf).unwrap();
+    h.get_by_label("Added 1 light type");
+    shot(&mut h, "import_gdtf");
+    click(&mut h, "Add light");
+    assert_eq!(live.show().fixtures.len(), before + 2);
+    // One from the download does not replace it.
+    let maker = live.library().types().iter().find(|p| p.name == "Test Beam 7").unwrap().clone();
+    let download = |v| Profile { id: uuid::Builder::from_bytes([v; 16]).with_version(uuid::Version::Sha1).into_uuid(), ..(*maker).clone() };
+    assert_eq!(live.library().add(vec![download(1)]), Ok(0));
+    live.library().remove(maker.id).unwrap();
+    live.library().add(vec![download(1)]).unwrap();
+    live.library().add(vec![(*maker).clone()]).unwrap();
+    assert_eq!(live.library().types().iter().filter(|p| p.name == "Test Beam 7").map(|p| p.id).collect::<Vec<_>>(), [maker.id]);
+
+    // A whole library stays quick to use.
+    let one = live.library().types()[0].clone();
+    let many = (0..700).map(|n| Profile { id: Uuid::from_u128(5000 + n), manufacturer: format!("Maker {}", n % 40), name: format!("Light {n}"), ..(*one).clone() }).collect();
+    live.library().add(many).unwrap();
+    h.run_steps(3);
+    let start = Instant::now();
+    h.run_steps(20);
+    println!("a frame with 700 light types: {:?}", start.elapsed() / 20);
+    h.get_by_role_and_label(Role::TextInput, "Find a light type").click();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::TextInput, "Find a light type").type_text("maker 7 light 687");
+    h.run_steps(3);
+    shot(&mut h, "import_find");
+    click(&mut h, "Maker 7 Light 687");
+    h.get_by_label("Add light");
+}
+
+/// Hands out one light, in two halves, to whoever asks.
+fn site() -> String {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", l.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let file = include_bytes!("../../ofl/tests/files/panel.json");
+        for s in l.incoming() {
+            let mut s = s.unwrap();
+            let _ = s.read(&mut [0; 4096]);
+            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", file.len());
+            let _ = s.write_all(&file[..900]);
+            std::thread::sleep(Duration::from_millis(1500));
+            let _ = s.write_all(&file[900..]);
+        }
+    });
+    url
+}
+
+#[test]
+fn first_start_offers_lights() {
+    let dir = std::env::temp_dir().join(format!("lichtwerk-test-{}", Uuid::new_v4()));
+    let settings = dir.join("settings.json");
+    let fresh = |show: Show| {
+        let (mut h, live) = harness(show);
+        let app = h.state_mut().as_mut().unwrap();
+        app.download_from(site());
+        app.welcome(Some(settings.clone()));
+        h.run_steps(3);
+        (h, live)
+    };
+    let offered = |h: &Harness<'static, Option<App>>| h.query_by_label("Welcome to Lichtwerk").is_some();
+
+    let (mut h, live) = fresh(Show::default());
+    assert!(offered(&h));
+    shot(&mut h, "more_welcome");
+    click(&mut h, "Download lights");
+    wait("progress", || { h.run_steps(1); h.query_by_label("Downloading lights").is_some() });
+    std::thread::sleep(Duration::from_millis(200));
+    h.run_steps(2);
+    shot(&mut h, "more_progress");
+    wait("lights", || { h.run_steps(1); h.query_by_label("Your lights are ready").is_some() });
+    shot(&mut h, "more_ready");
+    click(&mut h, "Add my lights");
+    // The cursor is in the search field already.
+    h.input_mut().events.push(eframe::egui::Event::Text("panel".into()));
+    h.run_steps(3);
+    shot(&mut h, "more_found");
+    click(&mut h, "Test Panel");
+    h.get_by_label("Add light");
+    assert_eq!(live.library().types().len(), 1);
+    // Answered for good, also without the lights.
+    assert!(!offered(&fresh(Show::default()).0));
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    // Someone who opens a show wants to get on with it.
+    assert!(!offered(&fresh(small()).0));
+
+    // "Not now" counts too, and the menu still has it.
+    let (mut h, _) = fresh(Show::default());
+    click(&mut h, "Not now");
+    assert!(!offered(&h) && !offered(&fresh(Show::default()).0));
+    click(&mut h, "Patch");
+    shot(&mut h, "more_patch");
+    click(&mut h, "Get more lights");
+    h.get_by_role_and_label(Role::Button, "Download lights");
+
+    // In the background, with word when it is done.
+    click(&mut h, "Download lights");
+    wait("progress", || { h.run_steps(1); h.query_by_label("Downloading lights").is_some() });
+    click(&mut h, "Continue in the background");
+    wait("word", || { h.run_steps(1); h.query_by_label("1 lights are ready in the Patch tab").is_some() });
+
+    // No internet.
+    h.state_mut().as_mut().unwrap().download_from("http://127.0.0.1:1/".into());
+    click(&mut h, "Lights");
+    click(&mut h, "Get more lights…");
+    click(&mut h, "Download lights");
+    wait("trouble", || { h.run_steps(1); h.query_by_label("That didn't work").is_some() });
+    shot(&mut h, "more_failed");
+    click(&mut h, "Try again");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn stage_show() -> Show {
+    let mut s = Show { name: "Band".into(), ..Show::default() };
+    for (what, mode, name, count) in [("LED PAR", 7, "Par 1", 8), ("Moving head", 1, "Head 1", 4)] {
+        let profile = lichtwerk_core::patch::generic().into_iter().find(|p| p.name == what).unwrap();
+        let (universe, address) = s.free_address(128);
+        s.add_lights(lichtwerk_core::patch::NewLights { profile, mode, name: name.into(), count, pixels: 1, universe, address }).unwrap();
+    }
+    s.add_page("Main");
+    s
+}
+
+fn preset(live: &lichtwerk_live::Live, name: &str) -> Preset {
+    live.show().presets.values().find(|p| p.name == name).cloned().unwrap_or_else(|| panic!("no preset {name}"))
+}
+
+fn type_in(h: &mut Harness<'static, Option<App>>, role: Role, label: &str, text: &str) {
+    h.get_by_role_and_label(role, label).click();
+    h.run_steps(3);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(1);
+    let nodes = h.query_all_by_role(Role::TextInput).find(|n| n.is_focused()).or_else(|| h.query_all_by_role(Role::MultilineTextInput).find(|n| n.is_focused())).or_else(|| h.get_all_by_role(Role::SpinButton).find(|n| n.is_focused())).expect("a field with the cursor");
+    nodes.type_text(text);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(4);
+}
+
+#[test]
+fn make_and_change_an_effect() {
+    let (mut h, live) = harness(stage_show());
+    click(&mut h, "New effect");
+    shot(&mut h, "effect_choose");
+    click(&mut h, "Rainbow");
+    // It runs at once, with the lights on, on all lights that have colours.
+    let PresetBody::Look { effects, look } = preset(&live, "Rainbow").body else { panic!() };
+    assert_eq!(look.len(), effects[0].lights().len());
+    assert_eq!(live.read(|e| e.active_presets().len()), 1);
+    let show = live.show();
+    let colors = |live: &lichtwerk_live::Live| live.read(|e| show.fixtures[..8].iter().map(|f| format!("{:?}", e.resolved()[&f.id][0].get(&Prop::Color))).collect::<std::collections::BTreeSet<_>>().len());
+    wait("a rainbow", || colors(&live) == 8);
+    let bright = live.read(|e| crate::stage::lamps(e).iter().filter(|l| l.beams[0].0 > 0.99).count());
+    assert_eq!(bright, 12);
+    h.run_steps(2);
+    shot(&mut h, "effect_rainbow");
+
+    // Order, own name, one undo step each.
+    h.get_by_value("Left to right").click();
+    h.run_steps(3);
+    click(&mut h, "Right to left");
+    h.run_steps(3);
+    let PresetBody::Look { effects, .. } = preset(&live, "Rainbow").body else { panic!() };
+    assert_eq!(effects[0].order.map(|o| o.by), Some(lichtwerk_core::effect::By::RightToLeft));
+    type_in(&mut h, Role::TextInput, "Preset name", "Big rainbow");
+    preset(&live, "Big rainbow");
+    type_in(&mut h, Role::SpinButton, "per round", "2.5");
+    let PresetBody::Look { effects, .. } = preset(&live, "Big rainbow").body else { panic!() };
+    assert_eq!(effects[0].length, EffectLength::Seconds(2.5));
+    click(&mut h, "New button");
+    assert_eq!(live.show().cues.len(), 1);
+    live.undo(false).unwrap();
+    assert_eq!(live.undo(false).unwrap(), "Change preset");
+    h.run_steps(3);
+    let PresetBody::Look { effects, .. } = preset(&live, "Big rainbow").body else { panic!() };
+    assert_eq!(effects[0].length, EffectLength::Seconds(8.0));
+
+    // The new button is shown on its page; the palette leads back.
+    let entry = h.get_all_by_role_and_label(Role::Button, "Big rainbow").max_by(|a, b| a.rect().left().total_cmp(&b.rect().left())).unwrap();
+    entry.click_secondary();
+    h.run_steps(3);
+    click(&mut h, "Edit preset");
+    // A second effect goes into the same preset.
+    click(&mut h, "Add another effect");
+    click(&mut h, "Figure eight");
+    let PresetBody::Look { effects, .. } = preset(&live, "Big rainbow").body else { panic!() };
+    assert_eq!((effects.len(), effects[1].fixtures.len()), (2, 4));
+    shot(&mut h, "effect_eight");
+    click(&mut h, "Mirror left and right");
+    h.run_steps(2);
+    let PresetBody::Look { effects, .. } = preset(&live, "Big rainbow").body else { panic!() };
+    assert!(matches!(effects[1].shape, EffectShape::Path { mirror_pan: true, .. }));
+    click(&mut h, "Delete");
+    assert!(live.show().presets.is_empty() && live.show().palette.is_empty());
+    assert!(live.read(|e| e.active_presets().is_empty()));
+    assert!(h.query_by_label("Add another effect").is_none());
+}
+
+#[test]
+fn make_a_sequence() {
+    let mut s = stage_show();
+    let ids: Vec<Uuid> = s.fixtures.iter().map(|f| f.id).collect();
+    for (name, rgb) in [("Red", [1.0, 0.0, 0.0]), ("Green", [0.0, 1.0, 0.0]), ("Blue", [0.0, 0.0, 1.0])] {
+        let look = ids.iter().map(|id| (*id, FixtureLook { all: [(Prop::Dimmer, Value::Num(1.0)), (Prop::Color, Value::Rgb(rgb))].into(), ..Default::default() })).collect();
+        s.add_preset(name, PresetBody::Look { look, effects: vec![] }, None).unwrap();
+    }
+    let (mut h, live) = harness(s);
+    click(&mut h, "New sequence");
+    let steps = |live: &lichtwerk_live::Live| {
+        let show = live.show();
+        let PresetBody::Sequence(q) = preset(live, "New sequence").body else { panic!() };
+        (q.steps.iter().map(|s| show.presets[&s.preset].name.clone()).collect::<Vec<_>>().join(" "), q)
+    };
+    // Presets come from the palette, wherever they are dropped.
+    let empty = h.get_by_role_and_label(Role::Button, "Add what is set by hand").rect().left_bottom() + vec2(60.0, 40.0);
+    for name in ["Red", "Green"] {
+        let from = h.get_by_role_and_label(Role::Button, name).rect().center();
+        let to = empty + if name == "Red" { vec2(0.0, 0.0) } else { vec2(0.0, 30.0) };
+        drag(&mut h, from, to);
+        h.run_steps(3);
+    }
+    assert_eq!(steps(&live).0, "Red Green");
+    let (from, to) = (h.get_by_role_and_label(Role::Button, "Blue").rect().center(), h.get_by_label("Step 1: Red").rect());
+    drag(&mut h, from, to.center_top() + vec2(0.0, 3.0));
+    h.run_steps(3);
+    assert_eq!(steps(&live).0, "Blue Red Green");
+    let (a, b) = (h.get_by_label("Step 1: Blue").rect().center(), h.get_by_label("Step 3: Green").rect());
+    drag(&mut h, a, b.center_bottom() - vec2(0.0, 3.0));
+    h.run_steps(3);
+    assert_eq!(steps(&live).0, "Red Green Blue");
+
+    // Own times, options, playing.
+    type_in(&mut h, Role::SpinButton, "Hold of step 2", "3");
+    let q = steps(&live).1;
+    assert_eq!((q.steps[0].hold, q.steps[1].hold), (None, Some(3.0)));
+    h.get_by_value("Forwards").click();
+    h.run_steps(3);
+    click(&mut h, "Forwards and back");
+    h.run_steps(2);
+    assert!(steps(&live).1.autoreverse);
+    click(&mut h, "Play");
+    let on = live.read(|e| e.active_presets());
+    assert_eq!(live.show().presets[&on[0]].name, "New sequence");
+    shot(&mut h, "sequence");
+    click(&mut h, "On the beat");
+    h.run_steps(2);
+    assert_eq!(steps(&live).1.beat_multiplier, Some(1.0));
+    shot(&mut h, "sequence_beat");
+    h.get_all_by_label("Remove").next().unwrap().click();
+    h.run_steps(4);
+    assert_eq!(steps(&live).0, "Green Blue");
+
+    // What is set by hand becomes a step.
+    let id = live.show().fixtures[0].name.clone();
+    live.apply(serde_json::from_value(serde_json::json!({ "do": "set_fixtures", "fixtures": [id], "values": { "dimmer": 0.2 } })).unwrap()).unwrap();
+    h.run_steps(2);
+    click(&mut h, "Add what is set by hand");
+    assert_eq!(steps(&live).0, "Green Blue New sequence 3");
+    assert!(live.read(|e| e.overrides.is_empty() && e.active_presets() == on));
+    click(&mut h, "Done");
+    assert!(h.query_by_label("Add what is set by hand").is_none());
+}
+
+#[test]
+fn draws_imported_effects() {
+    let (Ok(dir), Ok(_)) = (std::env::var("LIGHTKEY_PROJECTS"), std::env::var("LICHTWERK_SHOTS")) else { return };
+    let path = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).find(|p| p.to_string_lossy().contains("Demo Project")).unwrap();
+    let (mut h, live) = harness(crate::app::load(&path).unwrap().0);
+    let all: Vec<Uuid> = live.show().presets.keys().copied().collect();
+    for id in &all {
+        h.state_mut().as_mut().unwrap().edit_preset(*id);
+        h.run_steps(3);
+    }
+    let show = live.show();
+    for (i, name) in ["Confetti", "White Chase", "Fast Movement"].iter().enumerate() {
+        let Some(id) = show.presets.iter().find(|p| p.1.name == *name).map(|p| *p.0) else { continue };
+        h.state_mut().as_mut().unwrap().edit_preset(id);
+        h.run_steps(3);
+        shot(&mut h, &format!("imported_{i}"));
+    }
+    assert!(live.steps().0.is_none(), "looking at presets changes nothing");
+}
+
+#[test]
+fn choose_gobos_and_prisms() {
+    let import = |f: &[u8]| lichtwerk_ofl::import(f, None).unwrap();
+    let mut s = Show::default();
+    for (name, profile, address) in [("Turner 1", import(include_bytes!("../../ofl/tests/files/turner.json")), 0), ("Spot 1", import(include_bytes!("../../ofl/tests/files/spot.json")), 100)] {
+        s.add_lights(lichtwerk_core::patch::NewLights { profile, mode: 0, name: name.into(), count: 1, pixels: 1, universe: 1, address }).unwrap();
+    }
+    let ids: Vec<Uuid> = s.fixtures.iter().map(|f| f.id).collect();
+    let (mut h, live) = harness(s);
+    let hand = |id: Uuid, k: &str| live.read(|e| e.overrides.get(&id).and_then(|l| l.all.get(&Prop::from(k.to_string())).cloned()));
+    let state = |s: &str| Some(Value::State(s.into()));
+    click(&mut h, "Turner 1");
+    // Nothing turns while the wheel is open.
+    click(&mut h, "2 Star");
+    assert_eq!(hand(ids[0], "gobo2"), state("2 Star"));
+    click(&mut h, "3-facet");
+    assert_eq!(hand(ids[0], "prismType1"), state("3-facet"));
+    wait("the gobo", || live.read(|e| crate::stage::lamps(e)[0].gobo.is_some()));
+    h.run_steps(3);
+    let spins: Vec<_> = h.get_all_by_role_and_label(Role::Slider, "Turns per second").map(|n| n.rect()).collect();
+    assert_eq!(spins.len(), 2, "one for the gobo, one for the prism");
+    let r = spins[0];
+    drag(&mut h, r.center(), r.right_center() - vec2(12.0, 0.0));
+    h.run_steps(3);
+    assert_eq!(hand(ids[0], "goboRotationMode2"), state("rotatingCW"));
+    shot(&mut h, "gobo_turner");
+
+    // Two lights with different gobos: each takes what it has.
+    h.get_by_label("Spot 1").click_modifiers(Modifiers::SHIFT);
+    h.run_steps(3);
+    click(&mut h, "Gobo 3");
+    assert_eq!((hand(ids[0], "gobo1"), hand(ids[1], "gobo1")), (None, state("Gobo 3")));
+    click(&mut h, "Gobo 2");
+    assert_eq!((hand(ids[0], "gobo1"), hand(ids[1], "gobo1")), (state("Gobo 2"), state("Gobo 3")));
+    shot(&mut h, "gobo_two");
+}
+
+#[test]
+fn draws_gobos() {
+    let (Ok(dir), Ok(_)) = (std::env::var("LIGHTKEY_PROJECTS"), std::env::var("LICHTWERK_SHOTS")) else { return };
+    let path = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).find(|p| p.to_string_lossy().contains("Demo Project")).unwrap();
+    let (mut h, live) = harness(crate::app::load(&path).unwrap().0);
+    let f = live.show().fixtures.iter().filter(|f| f.name.starts_with("MH")).map(|f| f.name.clone()).collect::<Vec<_>>();
+    let gobos = ["builtin.symbol_40_heart2", "builtin.spiral_50", "builtin.flower_60", "builtin.circles_50_biohazard", "builtin.triangle_nested", "builtin.beams_08_circle"];
+    for (f, g) in f.iter().zip(gobos) {
+        live.apply(serde_json::from_value(serde_json::json!({ "do": "set_fixtures", "fixtures": [f], "values": { "dimmer": 1, "color": "#ffc040", "gobo": g } })).unwrap()).unwrap();
+    }
+    click(&mut h, "MH1");
+    std::thread::sleep(Duration::from_millis(100));
+    h.run_steps(3);
+    shot(&mut h, "gobo_demo");
+}
+
+/// Where a place on the plan is on screen, going by the two lights of `small`.
+fn on_screen(h: &Harness<'static, Option<App>>, x: f64, y: f64) -> Pos2 {
+    let light = |n: &str| h.get_by_role_and_label(Role::Button, n).rect().center();
+    let (a, b) = (light("L10"), light("L11"));
+    let k = (b.x - a.x) / 50.0;
+    Pos2::new(a.x + x as f32 * k, a.y - y as f32 * k)
+}
+
+#[test]
+fn build_a_stage() {
+    use lichtwerk_core::stage::Thing;
+    let (mut h, live) = harness(small());
+    click(&mut h, "Patch");
+    click(&mut h, "Add to the stage");
+    click(&mut h, "Riser");
+    let riser = || live.show().stage[0].clone();
+    assert_eq!((riser().kind, riser().name.as_str(), riser().x, riser().y), (Thing::Riser, "Riser", 25.0, 0.0));
+    type_in(&mut h, Role::TextInput, "Thing name", "Drum riser");
+    assert_eq!(riser().name, "Drum riser");
+
+    // Move it, next to the lights that are in front of it.
+    let (from, to) = (on_screen(&h, 25.0, 10.0), on_screen(&h, 45.0, 40.0));
+    drag(&mut h, from, to);
+    assert_eq!((riser().x, riser().y), (45.0, 30.0));
+    // Pull the bottom right corner; the top left one stays.
+    let o = riser();
+    let (c, fixed) = (o.corners()[1], o.corners()[3]);
+    let (from, to) = (on_screen(&h, c.0, c.1), on_screen(&h, c.0 + 20.0, c.1 - 10.0));
+    drag(&mut h, from, to);
+    let o = riser();
+    assert_eq!((o.size.0 % 5.0, o.size.1 % 5.0, o.size.0 > 80.0, o.size.1 > 50.0), (0.0, 0.0, true, true), "{o:?}");
+    assert!((o.corners()[3].0 - fixed.0).abs() < 1e-6 && (o.corners()[3].1 - fixed.1).abs() < 1e-6);
+    click(&mut h, "Turn left");
+    assert_eq!(riser().rotation_deg, 15.0);
+    h.key_press(Key::ArrowUp);
+    h.run_steps(3);
+    assert_eq!(riser().y, o.y + 5.0);
+    shot(&mut h, "stage_riser");
+    let undone = |n: usize| (0..n).for_each(|_| { live.undo(false).unwrap(); });
+    undone(2);
+    h.run_steps(3);
+    assert_eq!(riser(), o);
+
+    // Lights lie on top, so they can still be picked, and moved.
+    click(&mut h, "L11");
+    h.get_by_role_and_label(Role::TextInput, "Light name");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+
+    // The ends of a truss go where they are pulled.
+    click(&mut h, "Add to the stage");
+    click(&mut h, "Truss");
+    let truss = || live.show().stage.iter().find(|o| o.kind == Thing::Truss).cloned().unwrap();
+    let start = truss().place((-0.5, 0.0));
+    let end = truss().place((0.5, 0.0));
+    let (from, to) = (on_screen(&h, end.0, end.1), on_screen(&h, end.0, end.1 + 40.0));
+    drag(&mut h, from, to);
+    let (a, b) = (truss().place((-0.5, 0.0)), truss().place((0.5, 0.0)));
+    assert!((a.0 - start.0).abs() < 1e-6 && (b.1 - end.1 - 40.0).abs() < 1e-6, "{a:?} {b:?}");
+    h.key_press(Key::Delete);
+    h.run_steps(3);
+    assert_eq!(live.show().stage.len(), 1);
+
+    // The list picks things too, even those below others.
+    click(&mut h, "Drum riser");
+    h.get_by_role_and_label(Role::TextInput, "Thing name");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+
+    click(&mut h, "Add to the stage");
+    click(&mut h, "Text");
+    type_in(&mut h, Role::MultilineTextInput, "Words", "Bar");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    let text = live.show().stage.last().cloned().unwrap();
+    assert_eq!((text.kind, text.name.as_str()), (Thing::Text, "Bar"));
+
+    // On the live page a click on the stage changes nothing.
+    let steps = live.steps();
+    click(&mut h, "Live");
+    let at = on_screen(&h, 60.0, 30.0);
+    drag(&mut h, at, at + vec2(60.0, 60.0));
+    assert_eq!(live.steps(), steps);
+}
+
+/// Everything there is, around some lights.
+#[test]
+fn draws_a_stage() {
+    use lichtwerk_core::stage::Thing::*;
+    let mut s = stage_show();
+    let (x0, x1) = s.fixtures.iter().filter_map(|f| f.placement.as_ref()).fold((f64::MAX, f64::MIN), |r, p| (r.0.min(p.x), r.1.max(p.x)));
+    let c = (x0 + x1) / 2.0;
+    for f in &mut s.fixtures {
+        f.placement.as_mut().unwrap().y += 60.0;
+    }
+    for (kind, x, y) in [(Stage, 0.0, 10.0), (Riser, 0.0, 25.0), (Drums, 0.0, 25.0), (Curtain, 0.0, 80.0), (Truss, 0.0, 60.0), (Screen, 0.0, 72.0), (Audience, 0.0, -90.0),
+        (Person, 0.0, -25.0), (Person, -50.0, -15.0), (Keyboard, 65.0, 10.0), (Speaker, -115.0, -45.0), (Speaker, 115.0, -45.0), (Desk, 0.0, -130.0), (Table, 90.0, -10.0), (Round, -90.0, 20.0), (Box, -90.0, -15.0), (Text, -70.0, 45.0)] {
+        s.add_object(kind, "", Some((c + x, y))).unwrap();
+    }
+    let (mut h, _) = harness(s);
+    shot(&mut h, "stage_live");
+    click(&mut h, "Patch");
+    shot(&mut h, "stage_patch");
+}
+
+#[test]
+fn pictures_are_checked_and_made_small() {
+    assert!(crate::things::picture(vec![1, 2, 3]).is_err());
+    let mut noise = image::RgbImage::new(2600, 1300);
+    let mut n = 1u32;
+    noise.pixels_mut().for_each(|p| { n = n.wrapping_mul(1664525).wrapping_add(1013904223); p.0 = n.to_le_bytes()[1..].try_into().unwrap(); });
+    let mut png = std::io::Cursor::new(vec![]);
+    noise.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let (small, w, h) = crate::things::picture(png.into_inner()).unwrap();
+    assert_eq!((w, h), (1600.0, 800.0));
+    assert!(small.starts_with(&[0xff, 0xd8]));
+}
+
+fn double_click(h: &mut Harness<'static, Option<App>>, at: Pos2) {
+    // Time runs in large steps here.
+    h.ctx.options_mut(|o| o.input_options.max_double_click_delay = 1.5);
+    h.hover_at(at);
+    h.run_steps(20);
+    for _ in 0..2 {
+        h.drag_at(at);
+        h.drop_at(at);
+    }
+    h.run_steps(8);
+}
+
+#[test]
+fn draw_a_curve_and_a_path() {
+    use lichtwerk_core::motion::{Curve, Path, PathKind};
+    let (mut h, live) = harness(stage_show());
+    click(&mut h, "New effect");
+    click(&mut h, "My own curve");
+    let shape = |n: usize| {
+        let show = live.show();
+        let p = show.presets.values().next().unwrap();
+        let PresetBody::Look { effects, .. } = &p.body else { panic!() };
+        effects[n].shape.clone()
+    };
+    let curve = || match shape(0) { EffectShape::Level { curve, .. } => curve, _ => panic!() };
+    let path = || match shape(1) { EffectShape::Path { path, .. } => path, _ => panic!() };
+    let spot = |h: &Harness<'static, Option<App>>, n: &str| h.get_by_label(n).rect().center();
+    let start = curve();
+    shot(&mut h, "draw_curve");
+    // A point goes where it is dragged, as one step to undo.
+    let steps = live.steps();
+    let (a, b) = (spot(&h, "Curve, point 2"), spot(&h, "Curve, point 3"));
+    drag(&mut h, a, a + vec2(15.0, 30.0));
+    let c = curve();
+    assert!(c.points[1].0 > 0.25 && c.points[1].1 < 1.0 && c.points[2] == start.points[2], "{c:?}");
+    live.undo(false).unwrap();
+    assert_eq!((curve(), live.steps().0), (start.clone(), steps.0));
+    h.run_steps(3);
+    // The line gives a new one.
+    let mid = a + (b - a) / 2.0;
+    drag(&mut h, mid, mid + vec2(0.0, -20.0));
+    let c = curve();
+    assert_eq!((c.points.len(), c.curved.len()), (6, 5));
+    assert!(c.points[2].0 > 0.25 && c.points[2].0 < 0.5 && c.points[2].1 > 0.65, "{c:?}");
+    let at = spot(&h, "Curve, point 3");
+    double_click(&mut h, at);
+    assert_eq!(curve().points, start.points);
+    double_click(&mut h, mid);
+    assert_eq!(curve().curved, [false, true, false, false]);
+    click(&mut h, "Ready-made");
+    click(&mut h, "Short flash");
+    assert_eq!(curve(), Curve::shape("flash").unwrap());
+
+    click(&mut h, "Add another effect");
+    click(&mut h, "My own path");
+    let start = path();
+    let at = spot(&h, "Path, point 2");
+    drag(&mut h, at, at + vec2(30.0, 0.0));
+    assert!(path().points[1].0 > start.points[1].0 && path().points[1].1 == start.points[1].1, "{:?}", path());
+    let on = {
+        let (p, i) = (path(), 1);
+        let (a, b) = (spot(&h, "Path, point 2"), spot(&h, "Path, point 3"));
+        let k = (b.x - a.x) as f64 / (p.points[2].0 - p.points[i].0);
+        let n = 400;
+        let q = (0..n).map(|i| p.at(i as f64 / n as f64).unwrap())
+            .min_by(|x, y| { let d = |q: &(f64, f64)| (q.0 - (p.points[1].0 + p.points[2].0) / 2.0).abs() + if q.1 < 38.0 { 99.0 } else { 0.0 }; d(x).total_cmp(&d(y)) }).unwrap();
+        Pos2::new(a.x + ((q.0 - p.points[1].0) * k) as f32, a.y - ((q.1 - p.points[1].1) * k) as f32)
+    };
+    drag(&mut h, on, on + vec2(20.0, -20.0));
+    assert_eq!(path().points.len(), 5);
+    shot(&mut h, "draw_path");
+    h.get_by_value("Smooth curves").click();
+    h.run_steps(3);
+    click(&mut h, "Straight lines");
+    assert_eq!(path().kind, PathKind::Line);
+    click(&mut h, "Ready-made");
+    click(&mut h, "Star");
+    assert_eq!(path().points.len(), Path::shape("star").unwrap().points.len());
+    shot(&mut h, "draw_star");
+}
+
+#[test]
+fn choose_how_a_cue_fades() {
+    use lichtwerk_core::motion::Curve;
+    let (mut h, live) = harness(small());
+    let cue = || live.show().cues[&Uuid::from_u128(30)].clone();
+    click(&mut h, "Edit page");
+    click(&mut h, "Half");
+    let out = h.get_by_label("How it fades out").rect();
+    assert!(out.right() < 1120.0, "not cut off");
+    click(&mut h, "How it fades in");
+    shot(&mut h, "fade_open");
+    click(&mut h, "Slow start");
+    assert_eq!((cue().fade_in_curve, cue().fade_out_curve), (Curve::fade("slow_start"), None));
+    // The list stays open to draw on; the ends of a fade stay.
+    let at = h.get_by_label("Fade, point 3").rect().center();
+    drag(&mut h, at, at - vec2(0.0, 30.0));
+    let drawn = cue().fade_in_curve.unwrap();
+    assert!(drawn.points[2].1 > 0.3, "{drawn:?}");
+    let at = h.get_by_label("Fade, point 1").rect().center();
+    drag(&mut h, at, at - vec2(0.0, 50.0));
+    assert_eq!(cue().fade_in_curve, Some(drawn));
+    click(&mut h, "Straight");
+    assert_eq!(cue().fade_in_curve, None);
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(h.query_by_label("Slow start").is_none());
+}
+
+#[test]
+fn follow_ableton_link() {
+    /// Says the same as a music program at 128 bpm would, without a network.
+    struct Song(bool);
+    impl lichtwerk_live::BeatSource for Song {
+        fn enable(&mut self, on: bool) { self.0 = on; }
+        fn peers(&self) -> usize { self.0 as usize }
+        fn beat(&mut self) -> (f64, f64) { (128.0, 1.0) }
+        fn offer(&mut self, _: f64, _: f64) {}
+    }
+    let (mut h, live) = harness(small());
+    live.share_beat(Box::new(Song(false)));
+    live.edit("", |s| { s.midi_clock = true; Ok(()) }).unwrap();
+    click(&mut h, "Connections");
+    click(&mut h, "Follow Ableton Link");
+    assert!(live.show().link && !live.show().midi_clock);
+    wait("the song", || live.link_peers() == Some(1) && live.read(|e| e.bpm) == 128.0);
+    h.run_steps(3);
+    assert!(h.query_by_label("Connected to 1 program at 128 bpm.").is_some());
+    shot(&mut h, "link");
+    click(&mut h, "Tap tempo");
+    assert_eq!(live.read(|e| e.bpm), 128.0);
+    click(&mut h, "Follow Ableton Link");
+    assert!(!live.show().link);
+}

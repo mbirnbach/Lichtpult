@@ -1,0 +1,12 @@
+{
+  "name": "Test Panel", "categories": ["Matrix"],
+  "matrix": { "pixelCount": [3, 2, 1], "pixelGroups": { "Left": { "x": ["=1"] }, "Rest": { "x": [">=2"] }, "Top": { "name": ["1\\)$"] } } },
+  "availableChannels": { "Dimmer": { "capability": { "type": "Intensity" } } },
+  "templateChannels": {
+    "Red $pixelKey": { "capability": { "type": "ColorIntensity", "color": "Red" } },
+    "Green $pixelKey": { "capability": { "type": "ColorIntensity", "color": "Green" } } },
+  "modes": [
+    { "name": "Pixels", "channels": ["Dimmer", { "insert": "matrixChannels", "repeatFor": "eachPixelXYZ", "channelOrder": "perPixel", "templateChannels": ["Red $pixelKey", "Green $pixelKey"] }] },
+    { "name": "By color", "channels": [{ "insert": "matrixChannels", "repeatFor": "eachPixelYXZ", "channelOrder": "perChannel", "templateChannels": ["Red $pixelKey", "Green $pixelKey"] }] },
+    { "name": "Groups", "channels": [{ "insert": "matrixChannels", "repeatFor": "eachPixelGroup", "channelOrder": "perPixel", "templateChannels": ["Red $pixelKey"] }] }
+  ] }

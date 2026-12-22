@@ -1,0 +1,29 @@
+[package]
+name = "lichtwerk-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lichtwerk-core.workspace = true
+lichtwerk-lightkey.workspace = true
+lichtwerk-link.workspace = true
+lichtwerk-live.workspace = true
+lichtwerk-ofl.workspace = true
+lichtwerk-output.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+eframe = "0.38"
+rfd = "0.18"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "0.17", default-features = false }
+
+[dev-dependencies]
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
+
+[[bin]]
+name = "lichtwerk-app"
+path = "src/main.rs"

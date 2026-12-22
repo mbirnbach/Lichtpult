@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<title>Lichtwerk app icon</title>
+<defs><clipPath id="frame"><rect width="1024" height="1024" rx="208"/></clipPath></defs>
+<g clip-path="url(#frame)">
+<path fill="#211033" d="M0 0H1024V1024H0Z"/>
+<path fill="#48236D" d="M34 962 1024 596V861Z"/>
+<path fill="#8550B8" d="M34 962 1024 252V596Z"/>
+<path fill="#D0A7F7" d="M34 962 796 0H1024V252Z"/>
+</g></svg>

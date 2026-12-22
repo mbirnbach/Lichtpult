@@ -1,0 +1,501 @@
+//! MIDI controllers and programs such as Ableton Live. Listens to every
+//! input, and to a port of its own that other programs can send to.
+
+use crate::{elsewhere, Command, Live};
+use lichtwerk_core::{midi::*, Show};
+use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
+use std::{
+    collections::{BTreeMap, HashMap, VecDeque},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+/// Our own ports, which other programs see. Not on Windows, which has none.
+pub const OWN_INPUT: &str = "Lichtwerk Input";
+const OWN_OUTPUT: &str = "Lichtwerk Output";
+
+/// How long to watch a control to tell a button from a fader.
+const LEARN_SECS: f64 = 0.35;
+/// MIDI clock sends this many ticks per beat.
+const TICKS: usize = 24;
+
+/// A control the user operated for a new binding.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Learned {
+    pub input: String,
+    pub control: Control,
+    pub fader: bool,
+}
+
+#[derive(Default)]
+struct Clock {
+    input: String,
+    ticks: VecDeque<f64>,
+    count: usize,
+    bpm: Option<f64>,
+}
+
+#[derive(Default)]
+struct State {
+    inputs: Vec<String>,
+    problem: Option<String>,
+    last: Option<(String, Event, f64)>,
+    learning: Option<Vec<(String, Event, f64)>>,
+    /// Buttons that send control changes, while they are down.
+    down: HashMap<(String, Control), bool>,
+    /// What each controller shows now.
+    shown: HashMap<(String, Control), Vec<u8>>,
+    clock: Clock,
+}
+
+pub struct Midi {
+    live: Arc<Live>,
+    state: Mutex<State>,
+}
+
+/// For the settings window.
+#[derive(Clone, Debug, Default)]
+pub struct Status {
+    pub inputs: Vec<String>,
+    pub problem: Option<String>,
+    /// Last message: input, what, and how many seconds ago.
+    pub last: Option<(String, String, f64)>,
+    /// Tempo of a clock that is coming in.
+    pub clock: Option<f64>,
+}
+
+/// "Note 36, channel 1"
+pub fn describe(c: &Control) -> String {
+    let what = match c {
+        Control::Note { note, .. } => format!("Note {note}"),
+        Control::Cc { cc, value: None, .. } => format!("Control {cc}"),
+        Control::Cc { cc, value: Some(v), .. } => format!("Control {cc} at {v}"),
+        Control::Program { program, .. } => format!("Program {program}"),
+        Control::Pitch { .. } => "Pitch wheel".into(),
+    };
+    format!("{what}, channel {}", c.channel())
+}
+
+/// Fits what was operated to what it should control.
+pub fn binding(show: &Show, action: Action, with: Learned) -> Result<Binding, String> {
+    let action = match (action, with.fader) {
+        (Action::Cue { cue, .. }, true) => Action::CueLevel { cue },
+        (a, true) if !a.is_level() => return Err("that is a fader or knob; use a button for this".into()),
+        (Action::Master, false) => return Err("that is a button; use a fader or knob for the master".into()),
+        (Action::CueLevel { cue }, false) => Action::Cue { cue, how: How::Toggle },
+        (Action::Cue { cue, .. }, false) if show.cues.get(&cue).is_some_and(|c| c.flash) => Action::Cue { cue, how: How::Hold },
+        (a, _) => a,
+    };
+    Ok(Binding { input: Some(with.input), control: with.control, steps: false, feedback: true, action })
+}
+
+impl Midi {
+    /// Without ports; messages can be passed to [`Midi::receive`].
+    pub fn new(live: Arc<Live>) -> Arc<Midi> {
+        Arc::new(Midi { live, state: Mutex::default() })
+    }
+
+    /// Opens all ports and keeps looking for new ones in the background. Call
+    /// it on the main thread: macOS reports new devices to the first caller.
+    pub fn serve(live: Arc<Live>) -> Arc<Midi> {
+        let midi = Midi::new(live);
+        let _first = MidiInput::new("Lichtwerk");
+        let m = midi.clone();
+        std::thread::spawn(move || {
+            let mut ports = Ports::default();
+            let mut turn = 0u32;
+            while !m.live.stopped() {
+                if turn % 40 == 0 {
+                    ports.scan(&m);
+                }
+                turn = turn.wrapping_add(1);
+                m.feedback(|port, bytes| ports.send(port, bytes));
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            m.dark(|port, bytes| ports.send(port, bytes));
+        });
+        midi
+    }
+
+    pub fn status(&self) -> Status {
+        let now = self.live.now();
+        let s = crate::lock(&self.state);
+        Status {
+            inputs: s.inputs.clone(),
+            problem: s.problem.clone(),
+            last: s.last.as_ref().map(|(p, e, t)| (p.clone(), describe(&e.control), now - t)),
+            clock: s.clock.bpm.filter(|_| s.clock.ticks.back().is_some_and(|t| now - t < 1.0)),
+        }
+    }
+
+    /// The next control operated is for a new binding and does nothing else.
+    pub fn learn(&self, on: bool) {
+        crate::lock(&self.state).learning = on.then(Vec::new);
+    }
+
+    /// What was operated since `learn(true)`, once it is clear.
+    pub fn learned(&self) -> Option<Learned> {
+        let now = self.live.now();
+        let mut s = crate::lock(&self.state);
+        let seen = s.learning.as_ref()?;
+        let (input, first, start) = seen.first()?;
+        if now - start < LEARN_SECS {
+            return None;
+        }
+        let values: Vec<u16> = seen.iter().filter(|(i, e, _)| i == input && e.control == first.control).map(|e| e.1.raw).collect();
+        let fader = match first.control {
+            Control::Pitch { .. } => true,
+            // Buttons send the ends only.
+            Control::Cc { .. } => values.iter().any(|v| !matches!(v, 0 | 127)),
+            _ => false,
+        };
+        let r = Learned { input: input.clone(), control: first.control, fader };
+        s.learning = None;
+        Some(r)
+    }
+
+    pub fn receive(&self, input: &str, bytes: &[u8]) {
+        let now = self.live.now();
+        if let [b @ 0xf8..=0xff] = bytes {
+            return self.clock(input, *b, now);
+        }
+        let Some(e) = Event::read(bytes) else { return };
+        let key = (input.to_string(), e.control);
+        {
+            let mut s = crate::lock(&self.state);
+            s.last = Some((input.into(), e, now));
+            if let Some(l) = &mut s.learning {
+                // A release alone comes from the button used before.
+                if !l.is_empty() || e.raw > 0 || !matches!(e.control, Control::Note { .. }) {
+                    l.push((input.into(), e, now));
+                }
+                return;
+            }
+        }
+        let show = self.live.show();
+        let page = self.live.page();
+        let hits: Vec<&Binding> = show.midi.iter()
+            .filter(|b| b.input.as_ref().is_none_or(|i| i == input) && b.control.hears(&e)).collect();
+        if hits.is_empty() {
+            return;
+        }
+        let mut pressed = e.control.pressed(&e);
+        if let (Control::Cc { .. }, Some(p)) = (e.control, pressed) {
+            // A moving fader on a button must not press it again and again.
+            if crate::lock(&self.state).down.insert(key.clone(), p) == Some(p) {
+                pressed = None;
+            }
+        }
+        for b in hits {
+            let hidden = b.action.cue().is_some_and(|c| elsewhere(&show, c, page).is_some());
+            let press = if matches!(b.control, Control::Cc { value: Some(_), .. }) { Some(true) } else { pressed };
+            let r = if b.action.is_level() {
+                if hidden { continue }
+                let level = self.level(b, &e);
+                // The control is where it should be, so nothing to send back.
+                let sent = if b.steps { None } else { e.control.feedback(level) };
+                if let Some(m) = sent {
+                    crate::lock(&self.state).shown.insert(key.clone(), m);
+                }
+                self.set(&b.action, level)
+            } else {
+                match press {
+                    Some(true) if !hidden => self.press(&show, &b.action),
+                    Some(false) => self.let_go(&b.action),
+                    _ => continue,
+                }
+            };
+            if let (Err(e), Some(last)) = (r, bytes.last()) {
+                eprintln!("MIDI {} {last}: {e}", describe(&b.control));
+            }
+        }
+        if !matches!(e.control, Control::Pitch { .. }) && pressed.is_some() && !show.midi.iter().any(|b| b.control == e.control && b.action.is_level()) {
+            // Some controllers switch their own light, so send ours again.
+            crate::lock(&self.state).shown.remove(&key);
+        }
+    }
+
+    fn level(&self, b: &Binding, e: &Event) -> f64 {
+        if !b.steps {
+            return e.level;
+        }
+        let turn = if e.raw < 64 { e.raw as f64 } else { e.raw as f64 - 128.0 };
+        (self.now(b, usize::MAX) + turn / 100.0).clamp(0.0, 1.0)
+    }
+
+    fn set(&self, a: &Action, level: f64) -> Result<String, String> {
+        self.live.apply(match a {
+            Action::CueLevel { cue } => Command::CueLevel { cue: cue.to_string(), level },
+            _ => Command::Master { level },
+        })
+    }
+
+    fn press(&self, show: &Show, a: &Action) -> Result<String, String> {
+        let run = |c| self.live.apply(c);
+        match a {
+            Action::Cue { cue, how } => {
+                let cue = cue.to_string();
+                run(match how {
+                    How::Toggle => Command::Toggle { cue, fade: None },
+                    How::Hold | How::On => Command::Activate { cue, fade: None },
+                    How::Off => Command::Deactivate { cue, fade: None },
+                })
+            }
+            Action::Preset { preset, how } => run(match how {
+                How::Toggle => Command::TogglePreset { preset: *preset },
+                How::Hold | How::On => Command::PresetOn { preset: *preset },
+                How::Off => Command::PresetOff { preset: *preset },
+            }),
+            Action::Page { page } if show.pages.iter().any(|p| p.name == *page) => run(Command::Page { page: page.clone(), fade: None }),
+            Action::Page { .. } => Err("the page is gone".into()),
+            Action::CuelistNext => run(Command::Go { page: None, back: false, fade: None }),
+            Action::CuelistBack => run(Command::Go { page: None, back: true, fade: None }),
+            Action::CuelistStartStop => run(Command::RunCuelist { on: None }),
+            Action::CuelistPause => run(Command::PauseCuelist { on: None }),
+            Action::CuesOff => run(Command::DeactivateAll { fade: None }),
+            Action::Blackout => run(Command::Blackout { on: !self.live.read(|e| e.blackout) }),
+            Action::Freeze => run(Command::Freeze { on: !self.live.read(|e| e.is_frozen()) }),
+            Action::Tap => run(Command::Tap),
+            Action::CueLevel { .. } | Action::Master => Ok(String::new()),
+        }
+    }
+
+    /// Works on every page, so no light hangs when the page changes meanwhile.
+    fn let_go(&self, a: &Action) -> Result<String, String> {
+        match a {
+            // In a group that always keeps one on, the last one stays.
+            Action::Cue { cue, how: How::Hold } => Ok(self.live.apply(Command::Deactivate { cue: cue.to_string(), fade: None }).unwrap_or_default()),
+            Action::Preset { preset, how: How::Hold } => self.live.apply(Command::PresetOff { preset: *preset }),
+            _ => Ok(String::new()),
+        }
+    }
+
+    /// Where the thing a binding controls stands, 0..1.
+    fn now(&self, b: &Binding, page: usize) -> f64 {
+        let on = |v: bool| if v { 1.0 } else { 0.0 };
+        self.live.read(|e| match &b.action {
+            Action::Cue { cue, .. } => on(e.active_cues().contains(cue)),
+            Action::Preset { preset, .. } => on(e.active_presets().contains(preset)),
+            Action::Page { page: name } => on(e.show().pages.get(page).is_some_and(|p| p.name == *name)),
+            Action::CuelistStartStop => {
+                let active = e.active_cues();
+                on(e.show().pages.get(page).is_some_and(|p| p.cuelist.iter().any(|c| active.contains(c))))
+            }
+            Action::Blackout => on(e.blackout),
+            Action::Freeze => on(e.is_frozen()),
+            Action::Master => e.master,
+            Action::CueLevel { cue } => e.cue_level(*cue).unwrap_or(0.0),
+            _ => 0.0,
+        })
+    }
+
+    /// Lights buttons and moves motor faders. Sends changes only.
+    fn feedback(&self, mut send: impl FnMut(Option<&str>, &[u8])) {
+        let (show, page) = (self.live.show(), self.live.page());
+        let mut want: BTreeMap<(Option<String>, String), (Control, f64)> = BTreeMap::new();
+        for b in show.midi.iter().filter(|b| b.feedback) {
+            // One button can have a job on each page.
+            let hidden = b.action.cue().is_some_and(|c| elsewhere(&show, c, page).is_some());
+            let level = if hidden { 0.0 } else { self.now(b, page) };
+            let w = want.entry((b.input.clone(), describe(&b.control))).or_insert((b.control, 0.0));
+            w.1 = w.1.max(level);
+        }
+        let mut out = vec![];
+        {
+            let mut s = crate::lock(&self.state);
+            for ((input, _), (control, level)) in want {
+                let Some(m) = control.feedback(level) else { continue };
+                let key = (input.clone().unwrap_or_default(), control);
+                if s.shown.get(&key) != Some(&m) {
+                    s.shown.insert(key, m.clone());
+                    out.push((input, m));
+                }
+            }
+        }
+        for (input, m) in out {
+            send(input.as_deref(), &m);
+        }
+    }
+
+    /// Everything lit goes dark, except faders, which stay where they are.
+    fn dark(&self, mut send: impl FnMut(Option<&str>, &[u8])) {
+        for b in self.live.show().midi.iter().filter(|b| b.feedback && !b.action.is_level()) {
+            if let Some(m) = b.control.feedback(0.0) {
+                send(b.input.as_deref(), &m);
+            }
+        }
+    }
+
+    fn clock(&self, input: &str, byte: u8, now: f64) {
+        let mut s = crate::lock(&self.state);
+        let c = &mut s.clock;
+        let quiet = c.ticks.back().is_none_or(|t| now - t > 1.0);
+        if c.input != input && !quiet {
+            // Two clocks at once would fight.
+            return;
+        }
+        if c.input != input || quiet {
+            *c = Clock { input: input.into(), ..Clock::default() };
+        }
+        match byte {
+            // Start: the next tick is a beat.
+            0xfa => c.count = 0,
+            0xf8 => {
+                c.ticks.push_back(now);
+                if c.ticks.len() > 4 * TICKS + 1 {
+                    c.ticks.pop_front();
+                }
+                let beat = c.count % TICKS == 0;
+                c.count += 1;
+                let n = c.ticks.len() - 1;
+                if !beat || n < TICKS {
+                    return;
+                }
+                let bpm = 60.0 * n as f64 / TICKS as f64 / (now - c.ticks[0]);
+                if !(20.0..=400.0).contains(&bpm) {
+                    return;
+                }
+                c.bpm = Some(bpm);
+                drop(s);
+                if self.live.show().midi_clock {
+                    self.live.beat_at(bpm, now);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Passes time on the main thread of a program without a window. macOS only
+/// reports new MIDI devices while that thread listens; a window does it anyway.
+pub fn idle(time: Duration) {
+    let start = std::time::Instant::now();
+    #[cfg(target_os = "macos")]
+    {
+        use core_foundation::runloop::{kCFRunLoopDefaultMode, CFRunLoop};
+        CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, time, false);
+    }
+    // Returns at once if there is nothing to listen to.
+    std::thread::sleep(time.saturating_sub(start.elapsed()));
+}
+
+/// ALSA adds port numbers that change every time.
+fn tidy(name: &str) -> String {
+    match name.rsplit_once(' ') {
+        Some((n, tail)) if tail.contains(':') && tail.chars().all(|c| c.is_ascii_digit() || c == ':') => n.into(),
+        _ => name.into(),
+    }
+}
+
+/// Names of the ports in a list, made unique, without our own.
+fn names(all: impl Iterator<Item = String>) -> Vec<Option<String>> {
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    all.map(|n| {
+        let n = tidy(&n);
+        if n.contains(OWN_INPUT) || n.contains(OWN_OUTPUT) {
+            return None;
+        }
+        let count = seen.entry(n.clone()).or_insert(0);
+        *count += 1;
+        Some(if *count > 1 { format!("{n} ({count})") } else { n })
+    }).collect()
+}
+
+#[derive(Default)]
+struct Ports {
+    inputs: BTreeMap<String, MidiInputConnection<()>>,
+    outputs: BTreeMap<String, MidiOutputConnection>,
+    own_input: Option<MidiInputConnection<()>>,
+    own_output: Option<MidiOutputConnection>,
+}
+
+impl Ports {
+    fn listen(midi: &Arc<Midi>, name: &str) -> impl FnMut(u64, &[u8], &mut ()) + Send + 'static {
+        let (m, name) = (midi.clone(), name.to_string());
+        move |_, bytes, _| m.receive(&name, bytes)
+    }
+
+    /// The system's MIDI service can refuse while it starts, so this is tried
+    /// with every scan until both ports are there.
+    #[cfg(unix)]
+    fn open_own(&mut self, midi: &Arc<Midi>) {
+        use midir::os::unix::{VirtualInput, VirtualOutput};
+        if self.own_input.is_none() {
+            if let Ok(mut i) = MidiInput::new("Lichtwerk") {
+                i.ignore(Ignore::SysexAndActiveSense);
+                self.own_input = i.create_virtual(OWN_INPUT, Ports::listen(midi, OWN_INPUT), ()).ok();
+            }
+        }
+        if self.own_output.is_none() {
+            self.own_output = MidiOutput::new("Lichtwerk").ok().and_then(|o| o.create_virtual(OWN_OUTPUT).ok());
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn open_own(&mut self, _: &Arc<Midi>) {}
+
+    /// Connects what is new and lets go of what was unplugged.
+    fn scan(&mut self, midi: &Arc<Midi>) {
+        let list = match MidiInput::new("Lichtwerk") {
+            Ok(l) => l,
+            Err(e) => {
+                crate::lock(&midi.state).problem = Some(e.to_string());
+                return;
+            }
+        };
+        self.open_own(midi);
+        let ports = list.ports();
+        let found = names(ports.iter().map(|p| list.port_name(p).unwrap_or_default()));
+        self.inputs.retain(|n, _| found.iter().flatten().any(|f| f == n));
+        for (port, name) in ports.iter().zip(&found) {
+            let Some(name) = name.as_ref().filter(|n| !self.inputs.contains_key(*n)) else { continue };
+            let Ok(mut i) = MidiInput::new("Lichtwerk") else { continue };
+            i.ignore(Ignore::SysexAndActiveSense);
+            if let Ok(c) = i.connect(port, "in", Ports::listen(midi, name), ()) {
+                self.inputs.insert(name.clone(), c);
+            }
+        }
+        if let Ok(list) = MidiOutput::new("Lichtwerk") {
+            let ports = list.ports();
+            let found = names(ports.iter().map(|p| list.port_name(p).unwrap_or_default()));
+            self.outputs.retain(|n, _| found.iter().flatten().any(|f| f == n));
+            for (port, name) in ports.iter().zip(&found) {
+                let Some(name) = name.as_ref().filter(|n| !self.outputs.contains_key(*n)) else { continue };
+                if let Some(c) = MidiOutput::new("Lichtwerk").ok().and_then(|o| o.connect(port, "out").ok()) {
+                    self.outputs.insert(name.clone(), c);
+                    // It was dark when it was plugged in.
+                    crate::lock(&midi.state).shown.retain(|(i, _), _| i != name);
+                }
+            }
+        }
+        let mut s = crate::lock(&midi.state);
+        s.problem = None;
+        s.inputs = self.inputs.keys().cloned().collect();
+        s.inputs.extend(self.own_input.is_some().then(|| OWN_INPUT.to_string()));
+    }
+
+    /// To the controller a binding belongs to, or to all.
+    fn send(&mut self, input: Option<&str>, bytes: &[u8]) {
+        if input.is_none_or(|i| i == OWN_INPUT) {
+            if let Some(o) = &mut self.own_output {
+                let _ = o.send(bytes);
+            }
+        }
+        for (name, o) in &mut self.outputs {
+            if input.is_none_or(|i| i == name) {
+                let _ = o.send(bytes);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn port_names() {
+        let n = names(["Pad:Pad MIDI 1 20:0", "Mix", "Mix", "Lichtwerk Output", "K 1:2x"].iter().map(|s| s.to_string()));
+        assert_eq!(n, [Some("Pad:Pad MIDI 1".into()), Some("Mix".into()), Some("Mix (2)".into()), None, Some("K 1:2x".into())]);
+    }
+}

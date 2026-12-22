@@ -1,0 +1,10 @@
+[package]
+name = "lichtwerk-output"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lichtwerk-core.workspace = true
+serialport = "4.10"
+uuid.workspace = true

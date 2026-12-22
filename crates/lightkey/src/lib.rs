@@ -1,0 +1,1288 @@
+//! Imports Lightkey projects (`.lightkeyproj`).
+//!
+//! Written by looking at saved project files and the public user guide. See
+//! docs/lightkey-format.md for what is known and what is inferred.
+
+mod archive;
+
+use archive::{number, Archive, Node};
+use lichtwerk_core::{midi::{Action, Binding, Control, How}, motion::{Curve, Path, PathKind}, pattern::{ColorModel, Pattern}, stage::{Picture, StageObject, Thing}, *};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use serde_json::Value as J;
+use uuid::Uuid;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("not a readable Lightkey project: {0}")]
+    Format(String),
+}
+
+pub struct Import {
+    pub show: Show,
+    pub app_version: Option<String>,
+    /// Everything that was dropped or only partly understood.
+    pub warnings: Vec<String>,
+}
+
+/// Nesting limit, so a damaged file with a reference cycle cannot recurse forever.
+const MAX_DEPTH: usize = 32;
+
+pub fn import(name: &str, bytes: &[u8]) -> Result<Import, Error> {
+    let archive = Archive::parse(bytes).map_err(Error::Format)?;
+    if archive.top("universes").is_none() || archive.top("fixtureProfiles").is_none() {
+        return Err(Error::Format("no fixtures or universes section".into()));
+    }
+    let mut r = Reader { show: Show { name: name.into(), ..Show::default() }, warn: BTreeMap::new(), groups: 0, paths: HashMap::new() };
+    r.profiles(&archive);
+    r.universes(&archive);
+    r.placements(&archive);
+    r.paths(&archive);
+    if let Some(d) = archive.top("defaultsPreset") {
+        r.show.defaults = r.store(d).0;
+    }
+    if let Some(root) = archive.top("rootPresetGroup") {
+        r.show.palette = r.palette(root, 0);
+    }
+    r.pages(&archive);
+    r.bindings(&archive);
+    Ok(Import {
+        show: r.show,
+        app_version: archive.top("appVersion").and_then(|v| v.str()).map(str::to_string),
+        warnings: r.warn.into_iter()
+            .map(|(m, n)| if n > 1 { format!("{m} ({n}x)") } else { m })
+            .collect(),
+    })
+}
+
+struct Reader {
+    show: Show,
+    warn: BTreeMap<String, usize>,
+    groups: u32,
+    /// Movement paths by identifier.
+    paths: HashMap<String, Path>,
+}
+
+fn text(n: Node, key: &str) -> String {
+    n.get(key).and_then(Node::str).unwrap_or("").to_string()
+}
+fn num(n: Node, key: &str) -> f64 {
+    n.get(key).and_then(Node::f64).unwrap_or(0.0)
+}
+fn int(n: Node, key: &str) -> i64 {
+    n.get(key).and_then(Node::i64).unwrap_or(0)
+}
+fn flag(n: Node, key: &str) -> bool {
+    n.get(key).and_then(Node::bool).unwrap_or(false)
+}
+fn id(n: Node, key: &str) -> Option<Uuid> {
+    n.get(key)?.uuid()
+}
+/// Negative durations mean "use the default".
+fn duration(n: Node, key: &str) -> Option<f64> {
+    n.get(key).and_then(Node::f64).filter(|v| *v >= 0.0)
+}
+
+/// Colours are packed as 0xRRRRGGGGBBBB.
+fn unpack_rgb(v: u64) -> [f64; 3] {
+    [32, 16, 0].map(|s| ((v >> s) & 0xffff) as f64 / 65535.0)
+}
+
+impl Reader {
+    fn warn(&mut self, m: impl Into<String>) {
+        *self.warn.entry(m.into()).or_default() += 1;
+    }
+
+    fn profiles(&mut self, a: &Archive) {
+        for p in a.top("fixtureProfiles").map(Node::list).unwrap_or_default() {
+            let Some(pid) = id(p, "UUID") else { continue };
+            let name = text(p, "name");
+            let modes = p.get("personalities").map(Node::list).unwrap_or_default().into_iter()
+                .map(|m| Mode {
+                    name: m.get("customName").and_then(Node::str).map(str::to_string),
+                    footprint: int(m, "footprint").clamp(0, 512) as u16,
+                    channels: self.channels(&name, m),
+                })
+                .collect();
+            self.show.profiles.insert(pid, Profile {
+                id: pid,
+                manufacturer: text(p, "manufacturer"),
+                name,
+                comments: p.get("comments").and_then(Node::str).map(str::to_string),
+                pan_range: num(p, "panRange"),
+                tilt_range: num(p, "tiltRange"),
+                per_pixel: flag(p, "flexible"),
+                columns: 0,
+                rings: p.get("beamLayout").and_then(|l| l.get("beamsByRing")).map(Node::list).unwrap_or_default()
+                    .into_iter().filter_map(Node::f64).map(|n| n.clamp(0.0, 512.0) as u16).collect(),
+                modes,
+            });
+        }
+    }
+
+    fn channels(&mut self, profile: &str, mode: Node) -> Vec<Channel> {
+        let mut out = vec![];
+        for c in mode.get("capabilities").map(Node::list).unwrap_or_default() {
+            let kind = c.class().trim_start_matches("LX").trim_end_matches("Capability");
+            if c.get("condition").is_some() {
+                self.warn(format!("{profile}: conditional {kind} channel ignored"));
+                continue;
+            }
+            let settings = c.get("settings").map(Node::list).unwrap_or_default();
+            let params = |s: Node| -> HashMap<String, f64> {
+                s.get("params").map(Node::entries).unwrap_or_default().into_iter()
+                    .filter_map(|(k, v)| Some((k, v.f64()?)))
+                    .collect()
+            };
+            let function = match kind {
+                "Intensity" => Function::Dimmer,
+                "IntensityFine" => Function::DimmerFine,
+                "ColorComponent" => Function::Color(
+                    settings.first()
+                        .and_then(|s| s.get("params")?.entry("componentName")?.str())
+                        .unwrap_or("").to_string(),
+                ),
+                "Pan" => Function::Pan,
+                "PanFine" => Function::PanFine,
+                "Tilt" => Function::Tilt,
+                "TiltFine" => Function::TiltFine,
+                "Zoom" => Function::Zoom,
+                "ZoomFine" => Function::ZoomFine,
+                "Focus" => Function::Focus,
+                "FocusFine" => Function::FocusFine,
+                "Iris" => Function::Iris,
+                "IrisFine" => Function::IrisFine,
+                "Frost" => Function::Frost,
+                "Fog" => Function::Fog,
+                "ShutterStrobe" => Function::Shutter,
+                "ColorWheel" => Function::ColorWheel(int(c, "colorWheelIndex").clamp(0, 9) as u8),
+                "GoboRotation" => Function::GoboRotation(int(c, "goboWheelIndex").clamp(0, 9) as u8),
+                "GoboAngle" => Function::GoboAngle(int(c, "goboWheelIndex").clamp(0, 9) as u8),
+                "Prism" => Function::Prism(int(c, "prismWheelIndex").clamp(0, 9) as u8),
+                "PrismRotation" => Function::PrismRotation(int(c, "prismWheelIndex").clamp(0, 9) as u8),
+                "PrismAngle" => Function::PrismAngle(int(c, "prismWheelIndex").clamp(0, 9) as u8),
+                "InfinitePan" => Function::InfinitePan,
+                "InfiniteTilt" => Function::InfiniteTilt,
+                "PanTiltSpeed" => Function::MoveSpeed,
+                "Gobo" => Function::Gobo(int(c, "goboWheelIndex").clamp(0, 9) as u8),
+                other => {
+                    self.warn(format!("{profile}: {other} channel is not controllable yet"));
+                    Function::Unsupported(other.to_string())
+                }
+            };
+            let ranges = settings.iter().map(|s| {
+                // Bounds are archived as a pair of signed bytes.
+                let bound = |k| s.get("$0").and_then(|b| b.get(k)).and_then(Node::i64).unwrap_or(0) as u8;
+                let p = params(*s);
+                let raw = |k| s.get("params").and_then(|d| d.entry(k));
+                let turn = |d: f64| if d == 0.0 { "rotatingCW" } else { "rotatingCCW" }.to_string();
+                let state = match function {
+                    Function::GoboRotation(_) | Function::PrismRotation(_) => p.get("direction").map(|d| turn(*d)),
+                    Function::Prism(_) => p.get("type").map(|t| format!("prism{t}")),
+                    Function::InfinitePan | Function::InfiniteTilt => p.get("mode").map(|m| rotation(*m as i64)),
+                    Function::MoveSpeed => p.get("mode").map(|m| match *m as i64 {
+                        0 => "tracking".into(),
+                        1 => "vector".into(),
+                        n => format!("mode{n}"),
+                    }),
+                    Function::ColorWheel(_) if p.get("mode") == Some(&1.0) => p.get("direction")
+                        .map(|d| if *d == 0.0 { "rainbowCW" } else { "rainbowCCW" }.into()),
+                    Function::ColorWheel(_) => raw("color").and_then(slot_color),
+                    Function::Shutter => p.get("mode").map(|m| shutter(*m as i64)),
+                    Function::Gobo(_) => raw("goboIdentifier").and_then(Node::str).map(str::to_string),
+                    _ => None,
+                };
+                DmxRange {
+                    from: bound("$0"),
+                    to: bound("$1"),
+                    state,
+                    physical: p.get("minAngle").copied().zip(p.get("maxAngle").copied())
+                        .or_else(|| p.get("minSpeed").copied().zip(p.get("maxSpeed").copied())),
+                }
+            }).collect();
+            out.push(Channel {
+                offset: int(c, "channel").clamp(0, 511) as u16,
+                function,
+                beams: c.get("beamIndexes").map(Node::indexes).unwrap_or_default(),
+                ranges,
+            });
+        }
+        out.sort_by_key(|c| c.offset);
+        out
+    }
+
+    fn universes(&mut self, a: &Archive) {
+        for u in a.top("universes").map(Node::list).unwrap_or_default() {
+            // Input universes carry incoming DMX; they are not part of the rig.
+            if u.get("direction").and_then(Node::i64) == Some(0) {
+                self.warn("input universe skipped");
+                continue;
+            }
+            let number = int(u, "index").clamp(0, 63999) as u16;
+            self.show.universes.push(Universe {
+                number,
+                label: text(u, "label"),
+                refresh_hz: num(u, "refreshRate"),
+                priority: int(u, "priority").clamp(0, 200) as u8,
+            });
+            for f in u.get("fixtures").map(Node::list).unwrap_or_default() {
+                let (Some(fid), Some(profile)) = (id(f, "UUID"), id(f, "fixtureProfileUUID")) else {
+                    self.warn("fixture without an id skipped");
+                    continue;
+                };
+                let limit = |k| f.get(k).and_then(Node::f64).map(f64::to_degrees);
+                let pixels = int(f, "flexWidth").clamp(1, 512) * int(f, "flexHeight").clamp(1, 512);
+                self.show.fixtures.push(Fixture {
+                    id: fid,
+                    name: text(f, "shortName"),
+                    profile,
+                    mode: int(f, "personalityIndex").max(0) as usize,
+                    universe: number,
+                    address: int(f, "address").clamp(0, 511) as u16,
+                    pixels: pixels.min(512) as u16,
+                    columns: if int(f, "flexHeight") > 1 { int(f, "flexWidth").clamp(1, 512) as u16 } else { 0 },
+                    ignores_master: flag(f, "ignoresMasterIntensity"),
+                    pan_limits: (limit("panLowerLimit"), limit("panUpperLimit")),
+                    tilt_limits: (limit("tiltLowerLimit"), limit("tiltUpperLimit")),
+                    placement: None,
+                });
+            }
+        }
+        self.show.fixtures.sort_by_key(|f| (f.universe, f.address));
+    }
+
+    fn placements(&mut self, a: &Archive) {
+        for stage in a.top("stages").map(Node::list).unwrap_or_default() {
+            for item in stage.get("items").map(Node::list).unwrap_or_default() {
+                if item.class() != "LXFixtureStageItem" {
+                    self.drawing(item);
+                    continue;
+                }
+                let Some(fid) = item.get("fixture").and_then(|f| id(f, "UUID")) else { continue };
+                let xy = item.get("center").map(Node::numbers).unwrap_or_default();
+                let [x, y] = xy[..] else { continue };
+                let pan_inverted = flag(item, "panInverted");
+                if pan_inverted {
+                    self.warn("inverted pan found; its direction is unverified, check it on the rig");
+                }
+                if let Some(f) = self.show.fixtures.iter_mut().find(|f| f.id == fid && f.placement.is_none()) {
+                    f.placement = Some(Placement {
+                        x,
+                        y,
+                        height_m: None,
+                        home_deg: num(item, "panHomeAngle").to_degrees(),
+                        rotation_deg: num(item, "angle"),
+                        pan_inverted,
+                        size: match item.get("unrotatedSize").map(Node::numbers).unwrap_or_default()[..] {
+                            [w, h] => (w, h),
+                            _ => (0.0, 0.0),
+                        },
+                        line: item.get("splineKnots").map(Node::list).unwrap_or_default().into_iter()
+                            .filter_map(|k| match k.get("NS.pointval").map(Node::numbers).unwrap_or_default()[..] {
+                                [x, y] => Some((x, y)),
+                                _ => None,
+                            }).collect(),
+                    });
+                }
+            }
+        }
+    }
+
+    /// Shapes, text and pictures of the plan.
+    fn drawing(&mut self, item: Node) {
+        let pair = |k: &str| match item.get(k).map(Node::numbers).unwrap_or_default()[..] {
+            [a, b] => Some((a, b)),
+            _ => None,
+        };
+        let (Some((x, y)), Some((w, h))) = (pair("center"), pair("unrotatedSize")) else { return };
+        let thick = num(item, "strokeWidth");
+        let stroke = if num(item, "strokeType") > 0.0 { Thing::Truss } else { Thing::Line };
+        let mut o = StageObject {
+            id: Uuid::new_v4(), kind: Thing::Box, name: String::new(), x, y, size: (w.max(1.0), h.max(1.0)), rotation_deg: num(item, "angleCCW"),
+            height_m: None, line: vec![], thick: 0.0, picture: None,
+        };
+        let class = item.class().rsplit('.').next().unwrap_or("").trim_start_matches("LX").to_string();
+        match class.as_str() {
+            "CanvasItemGroup" => return,
+            "ArcCanvasItem" => {
+                let (a, b) = (num(item, "startAngle").to_radians(), num(item, "endAngle").to_radians());
+                let b = if b <= a { b + std::f64::consts::TAU } else { b };
+                (o.kind, o.thick) = (stroke, thick.max(1.0));
+                o.line = (0..=32).map(|i| a + (b - a) * i as f64 / 32.0).map(|t| (t.cos() / 2.0, t.sin() / 2.0)).collect();
+            }
+            "SplineCanvasItem" => {
+                let knots: Vec<(f64, f64)> = item.get("splineKnots").map(Node::list).unwrap_or_default().into_iter()
+                    .filter_map(|k| match k.get("NS.pointval").map(Node::numbers).unwrap_or_default()[..] { [x, y] => Some((x, y)), _ => None }).collect();
+                o.kind = stroke;
+                match knots[..] {
+                    [a, b] => {
+                        // A straight one is as long as it is, and turned.
+                        o.size = ((b.0 - a.0).hypot(b.1 - a.1).max(1.0), thick.max(1.0));
+                        o.rotation_deg += (b.1 - a.1).atan2(b.0 - a.0).to_degrees();
+                    }
+                    [_, _, ..] => {
+                        o.thick = thick.max(1.0);
+                        o.line = knots.iter().map(|k| ((k.0 - x) / o.size.0, (k.1 - y) / o.size.1)).collect();
+                    }
+                    _ => return,
+                }
+            }
+            "TextCanvasItem" => {
+                let words = item.get("contents").and_then(|c| c.get("NSString")).and_then(|s| s.str().or_else(|| s.get("NS.string").and_then(Node::str))).unwrap_or("");
+                (o.kind, o.name) = (Thing::Text, words.trim().into());
+                if o.name.is_empty() {
+                    return;
+                }
+            }
+            "ImageCanvasItem" => {
+                let data = item.get("imageData").and_then(Node::data).unwrap_or(&[]);
+                if !(data.starts_with(b"\x89PNG") || data.starts_with(&[0xff, 0xd8])) {
+                    self.warn("a picture on the plan has a format that cannot be shown yet; left out");
+                    return;
+                }
+                (o.kind, o.picture) = (Thing::Picture, Some(Picture(std::sync::Arc::new(data.to_vec()))));
+            }
+            c if c.contains("Oval") || c.contains("Ellipse") => o.kind = Thing::Round,
+            c if c.contains("Rect") || c.contains("Triangle") => {}
+            _ => {
+                self.warn(format!("a {class} on the plan is unknown; left out"));
+                return;
+            }
+        }
+        if o.name.is_empty() {
+            let n = self.show.stage.iter().filter(|p| p.kind == o.kind).count() + 1;
+            o.name = if n == 1 { o.kind.name().into() } else { format!("{} {n}", o.kind.name()) };
+        }
+        self.show.stage.push(o);
+    }
+
+    /// Reads a preset's property store: a plist nested inside the archive.
+    fn store(&mut self, preset: Node) -> (Look, Vec<Effect>) {
+        let mut look = Look::new();
+        let Some(bytes) = preset.get("fpStore").and_then(Node::data) else { return (look, vec![]) };
+        let root = match plist::from_bytes::<plist::Value>(bytes) {
+            Ok(plist::Value::Dictionary(d)) => d,
+            _ => {
+                self.warn("unreadable preset contents skipped");
+                return (look, vec![]);
+            }
+        };
+        let driven: BTreeSet<&str> = root.get("effects").and_then(|v| v.as_array())
+            .into_iter().flatten()
+            .filter_map(|e| e.as_dictionary()?.get("feature")?.as_string())
+            .collect();
+        let fixtures = root.get("umbrellaContainers").and_then(|v| v.as_dictionary());
+        for (key, c) in fixtures.into_iter().flatten() {
+            let (Ok(fid), Some(c)) = (Uuid::parse_str(key), c.as_dictionary()) else { continue };
+            let mut f = FixtureLook::default();
+            if let Some(d) = c.get("fixtureContainer").and_then(|v| v.as_dictionary()) {
+                f.all = self.props(d);
+            }
+            let segments: Vec<Props> = c.get("segmentContainers").and_then(|v| v.as_array())
+                .into_iter().flatten()
+                .map(|s| s.as_dictionary().map(|d| self.props(d)).unwrap_or_default())
+                .collect();
+            self.segments(fid, segments, &mut f);
+            for feature in c.get("definedFeatures").and_then(|v| v.as_array()).into_iter().flatten() {
+                if let Some(name) = feature.as_string() {
+                    fill_defaults(name, driven.contains(name), &mut f);
+                }
+            }
+            if f != FixtureLook::default() {
+                look.insert(fid, f);
+            }
+        }
+        let effects: Vec<Effect> = root.get("effects").and_then(|v| v.as_array())
+            .into_iter().flatten()
+            .filter_map(|e| {
+                let e = e.as_dictionary()?;
+                let class = e.get("effectClass").and_then(number)? as i64;
+                let feature = e.get("feature").and_then(|v| v.as_string()).unwrap_or("");
+                let single = e.get("pixelOrderGranularity").and_then(number) == Some(1.0);
+                let pixels = self.extent(e.get("extent")?.as_dictionary()?, single);
+                Some(self.effect(class, feature, &json(e.get("pixelOrder")?, 0), pixels, &unarchive(&json(e.get("parameters")?, 0))))
+            })
+            .collect();
+        (look, effects)
+    }
+
+    fn paths(&mut self, a: &Archive) {
+        // Built-in paths are only named in a project. These three were worked
+        // out from recorded output.
+        let builtin = [
+            ("builtin.042", PathKind::Line, vec![(0.0, 45.0), (0.0, -45.0)]),
+            ("builtin.070", PathKind::Smooth, vec![(-45.0, 30.0), (-30.0, 80.0), (45.0, 30.0), (30.0, 80.0)]),
+            ("builtin.080", PathKind::Smooth, vec![(45.0, 90.0), (45.0, -90.0), (-45.0, 90.0), (-45.0, -90.0)]),
+        ];
+        self.paths.extend(builtin.map(|(id, kind, points)| (id.to_string(), Path { kind, points })));
+        for p in a.top("movementPaths").map(Node::list).unwrap_or_default() {
+            let kind = match int(p, "interpolationMethod") {
+                0 => PathKind::Line,
+                2 => PathKind::Points,
+                _ => PathKind::Smooth,
+            };
+            let points = p.get("keyPositions").map(Node::list).unwrap_or_default().into_iter()
+                .map(|k| (num(k, "panAngle").to_degrees(), num(k, "tiltAngle").to_degrees()))
+                .collect();
+            self.paths.insert(text(p, "identifier"), Path { kind, points });
+        }
+    }
+
+    /// The fixtures or, with `single`, the groups of beams an effect runs over.
+    fn extent(&mut self, extent: &plist::Dictionary, single: bool) -> Vec<(Uuid, Vec<u16>)> {
+        let mut out = vec![];
+        for (key, part) in extent {
+            let Ok(fid) = Uuid::parse_str(key) else { continue };
+            let Some(fx) = self.show.fixtures.iter().find(|f| f.id == fid) else { continue };
+            let mut groups = self.show.pixels(fx);
+            let ranges = part.as_dictionary().and_then(|p| p.get("specific")?.as_dictionary()?.values().next()?.as_dictionary()?.get("indexes")?.as_array());
+            if let Some(ranges) = ranges {
+                let ranges: Vec<(usize, usize)> = ranges.iter().filter_map(|r| {
+                    let get = |k: &str| r.as_dictionary()?.get(k).and_then(number).map(|n| n.max(0.0) as usize);
+                    Some((get("location")?, get("length")?))
+                }).collect();
+                let mut i = 0;
+                groups.retain(|_| {
+                    i += 1;
+                    ranges.iter().any(|(at, n)| i > *at && i - 1 - at < *n)
+                });
+                if groups.is_empty() {
+                    continue;
+                }
+            }
+            if single && groups.len() > 1 {
+                out.extend(groups.into_iter().map(|g| (fid, g)));
+            } else if ranges.is_some() {
+                out.push((fid, groups.concat()));
+            } else {
+                out.push((fid, vec![]));
+            }
+        }
+        out
+    }
+
+    fn effect(&mut self, class: i64, feature: &str, order: &J, pixels: Vec<(Uuid, Vec<u16>)>, params: &J) -> Effect {
+        // Numbers are sometimes saved as text.
+        let known = |k: &str| params[k].as_f64().or_else(|| params[k].as_str()?.parse().ok());
+        let or = |k: &str, default: f64| known(k).unwrap_or(default);
+        let num = |k: &str| or(k, 0.0);
+        let on = |k: &str| params[k].as_bool().unwrap_or(false);
+        let level = match feature {
+            "Intensity" => Some(Prop::Dimmer),
+            "Iris" => Some(Prop::Iris),
+            "Focus" => Some(Prop::Focus),
+            "Frost" => Some(Prop::Frost),
+            _ => None,
+        };
+        let sampled = if feature == "Color" { Some(Prop::Color) } else { level.clone() };
+        let (mirror_pan, mirror_tilt) = (on("mirrorPan"), on("mirrorTilt"));
+        let shape = match (class, feature) {
+            (1000, _) => sampled.zip(pattern(params)).map(|(prop, pattern)| {
+                let mut values: Vec<Value> = params["values"].as_array().into_iter().flatten().filter_map(sample).collect();
+                if values.is_empty() {
+                    values = if prop == Prop::Color { vec![Value::Rgb([0.0; 3]), Value::Rgb([1.0; 3])] } else { vec![Value::Num(0.0), Value::Num(1.0)] };
+                }
+                EffectShape::Pattern { prop, values, pattern, phase: num("phase") }
+            }),
+            (2000, "PanTilt") => {
+                let id = params["movementPathIdentifier"].as_str().unwrap_or("");
+                let path = self.paths.get(id).cloned();
+                if path.is_none() {
+                    self.warn(format!("movement path \"{id}\" is not known; these heads stand still"));
+                }
+                path.map(|path| EffectShape::Path {
+                    path, shift: num("phasing"), pan_offset: num("panOffset"), tilt_offset: num("tiltOffset"),
+                    mirror_pan, mirror_tilt,
+                })
+            }
+            (3000, "PanTilt") => curve(&params["wrappedCurve0"]).zip(curve(&params["wrappedCurve1"]))
+                .map(|(pan, tilt)| EffectShape::Position {
+                    pan: (pan, num("shift0")), tilt: (tilt, num("shift1")), mirror_pan, mirror_tilt,
+                }),
+            (3000, "Color") => {
+                let model = match num("colorModel") as i64 {
+                    0 => ColorModel::Hsb,
+                    1 => ColorModel::Rgb,
+                    _ => ColorModel::Cmy,
+                };
+                if model != ColorModel::Hsb {
+                    self.warn("colour curves in RGB or CMY are untested; compare them with Lightkey");
+                }
+                let part = |i: usize| Some((curve(&params[format!("wrappedCurve{i}")])?, num(&format!("shift{i}"))));
+                part(0).zip(part(1)).zip(part(2)).map(|((a, b), c)| EffectShape::ColorCurve { model, curves: [a, b, c] })
+            }
+            (3000, _) => level.zip(curve(&params["wrappedCurve0"]))
+                .map(|(prop, curve)| EffectShape::Level { prop, curve, shift: num("shift0") }),
+            (6000, _) => sampled.and_then(|prop| {
+                let mut stops: Vec<(f64, Value)> = params["stops"].as_object()?.iter()
+                    .filter_map(|(k, v)| Some((k.parse().ok()?, sample(v)?)))
+                    .collect();
+                stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+                (!stops.is_empty()).then_some(EffectShape::Gradient { prop, stops })
+            }),
+            _ => None,
+        };
+        let seconds = known("duration").filter(|d| *d > 0.0);
+        let length = if on("beatControlled") {
+            EffectLength::Beats(or("beatMultiplier", 24.0).max(1.0) / 24.0)
+        } else {
+            // What Lightkey uses when the file does not say.
+            EffectLength::Seconds(seconds.unwrap_or(if class == 1000 { 8.0 } else { 10.0 }))
+        };
+        let Some(shape) = shape else {
+            self.warn(format!("{feature} effect kept but not played yet"));
+            return Effect {
+                fixtures: pixels.into_iter().map(|(id, beams)| EffectFixture { id, beams, index: 0.0, mirrored: false }).collect(),
+                length,
+                shape: EffectShape::Unknown { class, property: feature.into(), params: params.clone() },
+                shuffle: false,
+                order: None,
+            };
+        };
+        if ["relative", "isRelative"].iter().any(|k| on(k)) {
+            self.warn("relative effect played as an absolute one");
+        }
+        Effect { fixtures: self.order(order, pixels), length, shape, shuffle: order["type"].as_f64() == Some(524289.0), order: None }
+    }
+
+    /// Numbers the pixels of an effect in its running order. Pixels in the
+    /// same place share a number.
+    fn order(&mut self, order: &J, pixels: Vec<(Uuid, Vec<u16>)>) -> Vec<EffectFixture> {
+        let int = |k: &str| order[k].as_f64().unwrap_or(0.0) as i64;
+        let kind = int("type");
+        let mut custom: HashMap<(Uuid, Option<usize>), f64> = HashMap::new();
+        // Alternating: position, pixels at that position.
+        for pair in order["orderedPixelRefs"].as_array().into_iter().flat_map(|a| a.chunks(2)) {
+            let [at, refs] = pair else { continue };
+            for r in refs.as_array().into_iter().flatten() {
+                if let Some(id) = r["fixtureID"].as_str().and_then(|s| Uuid::parse_str(s).ok()) {
+                    let beam = r["beamGroupIndex"].as_f64().map(|b| b as usize);
+                    let at = at.as_f64().unwrap_or(0.0);
+                    custom.entry((id, beam)).and_modify(|v| *v = v.min(at)).or_insert(at);
+                }
+            }
+        }
+        if !matches!(kind >> 16, 1 | 2 | 3 | 8) {
+            self.warn("effect with a custom direction runs from left to right");
+        }
+        // Names sort like people count: L2 before L10.
+        let mut names: Vec<(Vec<(String, u64)>, usize)> = self.show.fixtures.iter().enumerate()
+            .map(|(i, f)| (natural(&f.name), i)).collect();
+        names.sort();
+        let place = |id: Uuid, beams: &[u16]| -> f64 {
+            // Fixtures are kept sorted by address.
+            let Some(i) = self.show.fixtures.iter().position(|f| f.id == id) else { return f64::MAX };
+            let f = &self.show.fixtures[i];
+            let group = beams.first().and_then(|b| self.show.pixels(f).iter().position(|g| g.contains(b)));
+            let of: Vec<_> = beams.iter().filter_map(|b| self.show.beam_position(f, *b)).collect();
+            let (x, y) = if of.is_empty() {
+                f.placement.as_ref().map_or((0.0, 0.0), |p| (p.x, p.y))
+            } else {
+                let n = of.len() as f64;
+                (of.iter().map(|p| p.0).sum::<f64>() / n, of.iter().map(|p| p.1).sum::<f64>() / n)
+            };
+            let listed = |at: usize| (at * 1024 + group.unwrap_or(0)) as f64;
+            let by = |at: usize| if kind & 0x400 != 0 { listed(at) } else { -listed(at) };
+            match kind {
+                _ if !custom.is_empty() => custom.get(&(id, group)).or_else(|| custom.get(&(id, None))).copied()
+                    .or_else(|| custom.iter().filter(|(k, _)| k.0 == id).map(|(_, v)| *v).reduce(f64::min))
+                    .unwrap_or(f64::MAX),
+                65537 => -x,
+                65538 => y,
+                65539 => -y,
+                _ if kind >> 16 == 2 => by(names.iter().position(|n| n.1 == i).unwrap_or(0)),
+                _ if kind >> 16 == 3 => by(i),
+                _ if kind >> 16 == 8 => listed(i),
+                _ => x,
+            }
+        };
+        let mut sorted: Vec<(f64, Uuid, Vec<u16>)> = pixels.into_iter().map(|(id, b)| (place(id, &b), id, b)).collect();
+        sorted.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| (a.1, &a.2).cmp(&(b.1, &b.2))));
+        let mut ranks = vec![0.0f64; sorted.len()];
+        for i in 1..sorted.len() {
+            ranks[i] = ranks[i - 1] + if sorted[i].0 - sorted[i - 1].0 > 1e-3 { 1.0 } else { 0.0 };
+        }
+        let middle = ranks.last().copied().unwrap_or(0.0) / 2.0;
+        let options = int("options");
+        let spaced = options & 3 == 3;
+        let (from_center, to_center) = (options & 256 != 0 || spaced, options & 512 != 0);
+        let (block, repeat) = (int("blockSize").max(1) as f64, int("repeatInterval") as f64);
+        sorted.into_iter().zip(ranks).map(|((key, id, beams), rank)| {
+            let away = (rank - middle).abs();
+            let index = match () {
+                // Places in a custom order can leave gaps.
+                _ if !custom.is_empty() => if key == f64::MAX { rank } else { key },
+                _ if spaced => away,
+                _ if from_center => away.floor(),
+                _ if to_center => middle.floor() - away.floor(),
+                _ => rank,
+            };
+            let index = if custom.is_empty() && !spaced { (index / block).floor() } else { index };
+            let index = if custom.is_empty() && repeat > 0.0 { index % repeat } else { index };
+            EffectFixture { id, beams, index, mirrored: from_center && rank < middle }
+        }).collect()
+    }
+
+    /// Spreads per-segment values over beams. A segment is a set of beams that
+    /// share channels, in order of their first beam.
+    fn segments(&mut self, fid: Uuid, segments: Vec<Props>, out: &mut FixtureLook) {
+        let Some(first) = segments.first() else { return };
+        // Whole-fixture values sit in the first segment with the rest empty.
+        if segments.iter().skip(1).all(|s| s == first || s.is_empty()) {
+            out.all.extend(first.clone());
+            return;
+        }
+        let Some(fx) = self.show.fixtures.iter().find(|f| f.id == fid) else { return };
+        let Some((profile, _)) = self.show.mode(fx) else { return };
+        let groups = self.show.pixels(fx);
+        if groups.len() != segments.len() {
+            let m = format!("{}: beam values for {} segments, but the mode has {}; skipped",
+                profile.name, segments.len(), groups.len());
+            self.warn(m);
+            return;
+        }
+        for (beams, props) in groups.into_iter().zip(segments) {
+            for b in beams {
+                out.beams.insert(b, props.clone());
+            }
+        }
+    }
+
+    fn props(&mut self, d: &plist::Dictionary) -> Props {
+        let mut out = Props::new();
+        for (key, v) in d {
+            let n = number(v);
+            let entry = match key.as_str() {
+                "intensity" => n.map(|n| (Prop::Dimmer, Value::Num(n))),
+                "color" => {
+                    let list = v.as_array().map(Vec::as_slice).unwrap_or(&[]);
+                    if list.len() > 1 {
+                        self.warn("multi-part colour reduced to its first part");
+                    }
+                    list.first().and_then(|c| c.as_unsigned_integer())
+                        .map(|c| (Prop::Color, Value::Rgb(unpack_rgb(c))))
+                }
+                "panAngle" => n.map(|n| (Prop::Pan, Value::Num(n.to_degrees()))),
+                "tiltAngle" => n.map(|n| (Prop::Tilt, Value::Num(n.to_degrees()))),
+                "zoomAngle" => n.map(|n| (Prop::Zoom, Value::Num(n))),
+                "focus" => n.map(|n| (Prop::Focus, Value::Num(n))),
+                "irisSize" => n.map(|n| (Prop::Iris, Value::Num(n))),
+                "frostAmount" => n.map(|n| (Prop::Frost, Value::Num(n))),
+                "fogAmount" => n.map(|n| (Prop::Fog, Value::Num(n))),
+                "warmWhite" => n.map(|n| (Prop::WarmWhite, Value::Num(n))),
+                "coolWhite" => n.map(|n| (Prop::CoolWhite, Value::Num(n))),
+                "amber" => n.map(|n| (Prop::Amber, Value::Num(n))),
+                "lime" => n.map(|n| (Prop::Lime, Value::Num(n))),
+                "ultraviolet" => n.map(|n| (Prop::Ultraviolet, Value::Num(n))),
+                "shutterState" => n.map(|n| (Prop::Shutter, Value::State(shutter(n as i64)))),
+                "strobeSpeed" => n.map(|n| (Prop::StrobeSpeed, Value::Num(n))),
+                k if wheel(k, "color").is_some() => {
+                    let c = wheel_color(v);
+                    if c.is_none() {
+                        self.warn("unknown colour wheel setting skipped");
+                    }
+                    wheel(k, "color").zip(c).map(|(i, c)| (Prop::ColorWheel(i), Value::State(c)))
+                }
+                "infinitePanMode" | "infiniteTiltMode" => {
+                    n.map(|n| (Prop::Other(key.clone()), Value::State(rotation(n as i64))))
+                }
+                "infinitePanSpeed" | "infiniteTiltSpeed" => n.map(|n| (Prop::Other(key.clone()), Value::Num(n))),
+                k if indexed(k).is_some() => indexed(k).zip(n).map(|((base, p), n)| {
+                    let v = match base {
+                        "prismType" => Value::State(format!("prism{n}")),
+                        "goboRotationMode" | "prismRotationMode" => Value::State(rotation(n as i64)),
+                        _ => Value::Num(n),
+                    };
+                    (p, v)
+                }),
+                k if wheel(k, "gobo").is_some() => wheel(k, "gobo")
+                    .zip(v.as_dictionary().and_then(|d| d.get("identifier")?.as_string()))
+                    .map(|(i, g)| (Prop::Gobo(i), Value::State(g.into()))),
+                k => {
+                    self.warn(format!("property '{k}' kept but not output yet"));
+                    n.map(|n| (Prop::Other(k.into()), Value::Num(n)))
+                }
+            };
+            out.extend(entry);
+        }
+        out
+    }
+
+    /// Registers a preset or sequence and returns its id.
+    fn preset(&mut self, n: Node) -> Option<Uuid> {
+        let pid = id(n, "UUID")?;
+        if self.show.presets.contains_key(&pid) {
+            return Some(pid);
+        }
+        let body = if n.class() == "LXSequence" {
+            let steps = n.get("childNodes").map(Node::list).unwrap_or_default().into_iter()
+                .filter(|c| c.class() == "LXPreset")
+                .filter_map(|c| Some(Step {
+                    preset: self.preset(c)?,
+                    hold: duration(c, "duration"),
+                    fade: duration(c, "fadeDuration"),
+                    beats: num(c, "length").max(1.0),
+                }))
+                .collect();
+            let variable = flag(n, "hasVariableFadeTimes");
+            let mut seq = Sequence {
+                steps,
+                hold: num(n, "holdDuration").max(0.0),
+                fade: num(n, "crossfadeDuration").max(0.0),
+                time_scale: num(n, "speed").max(0.01),
+                // Stored in 24ths of a beat, like MIDI clock.
+                beat_multiplier: flag(n, "beatControlled").then(|| num(n, "beatMultiplier").max(1.0) / 24.0),
+                repeat: int(n, "repeatCount").max(0) as u32,
+                reversed: flag(n, "reversed"),
+                autoreverse: flag(n, "autoreverses"),
+                random: flag(n, "random"),
+                freeze_at_end: flag(n, "freezesAtEnd"),
+                smooth_moves: flag(n, "smoothesFixtureMovements"),
+                even_speed: flag(n, "usesConstantFixtureMovementVelocity"),
+                fade_curve: None,
+            };
+            if !variable {
+                seq.steps.iter_mut().for_each(|s| s.fade = None);
+            }
+            PresetBody::Sequence(seq)
+        } else {
+            let (look, effects) = self.store(n);
+            PresetBody::Look { look, effects }
+        };
+        self.show.presets.insert(pid, Preset { name: text(n, "name"), body });
+        Some(pid)
+    }
+
+    fn palette(&mut self, group: Node, depth: usize) -> Vec<PaletteNode> {
+        if depth > MAX_DEPTH {
+            return vec![];
+        }
+        let mut out = vec![];
+        for c in group.get("childNodes").map(Node::list).unwrap_or_default() {
+            match c.class() {
+                "LXPresetGroup" => out.push(PaletteNode::Group {
+                    name: text(c, "name"),
+                    exclusive: flag(c, "presetsAreMutuallyExclusive"),
+                    children: self.palette(c, depth + 1),
+                }),
+                "LXPreset" | "LXSequence" => out.extend(self.preset(c).map(PaletteNode::Preset)),
+                other => self.warn(format!("unknown palette item {other} skipped")),
+            }
+        }
+        out
+    }
+
+    fn pages(&mut self, a: &Archive) {
+        for page in a.top("livePanels").map(Node::list).unwrap_or_default() {
+            let prio = int(page, "priority") as i32;
+            let mut p = Page { name: text(page, "name"), cues: vec![], frames: vec![], buttons: vec![], cuelist: vec![], loops: false, fade: num(page, "fadeDuration").max(0.0), priority: prio };
+            // Buttons inside a frame are listed again at page level. Frames go
+            // first so the second mention cannot replace the frame's priority.
+            let mut items = page.get("items").map(Node::list).unwrap_or_default();
+            items.sort_by_key(|i| i.class() != "LXCpanFrame");
+            let framed: BTreeSet<Uuid> = items.iter()
+                .filter_map(|i| i.get("members"))
+                .flat_map(Node::list)
+                .filter_map(button_cue)
+                .collect();
+            // Loose buttons can be attached to each other, so take them together.
+            let loose: Vec<_> = items.iter().copied()
+                .filter(|i| button_cue(*i).is_some_and(|c| !framed.contains(&c)))
+                .collect();
+            self.buttons(&loose, prio, 0, &mut p);
+            for item in items {
+                match item.class() {
+                    "LXCpanFrame" => {
+                        let members = item.get("members").map(Node::list).unwrap_or_default();
+                        let from = p.cues.len();
+                        self.buttons(&members, prio, int(item, "priority") as i32, &mut p);
+                        p.frames.push(Frame { name: text(item, "name"), cues: p.cues[from..].to_vec(), rect: rect(item), priority: int(item, "priority") as i32 });
+                    }
+                    "LXCpanCuelist" => {
+                        self.groups += 1;
+                        let group = self.groups;
+                        p.loops = flag(item, "loops");
+                        if let Some(root) = item.get("rootCueGroup") {
+                            self.cuelist(root, [prio, int(item, "priority") as i32, 0], group, &mut p.cuelist, 0);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            self.show.pages.push(p);
+        }
+    }
+
+    /// MIDI bindings, among them the Live Triggers for Ableton Live.
+    fn bindings(&mut self, a: &Archive) {
+        for k in ["keyBindingsCategory", "DMXBindingsCategory"] {
+            let n: usize = a.top(k).and_then(|c| c.get("currentConfiguration")).and_then(|c| c.get("bindings")).map_or(0, |b| b.list().len());
+            for _ in 0..n {
+                self.warn(if k.starts_with("key") { "keyboard shortcut skipped" } else { "DMX input binding skipped" });
+            }
+        }
+        let Some(all) = a.top("MIDIBindingsCategory") else { return };
+        // Live Triggers sit in a configuration of their own beside the chosen one.
+        let chosen = all.get("currentConfiguration").and_then(|c| id(c, "UUID"));
+        let live = |c: Node| c.get("bindings").map(Node::list).unwrap_or_default().first()
+            .and_then(|b| b.get("trigger")).is_some_and(|t| int(t, "channel") == 15);
+        for c in all.get("configurations").map(Node::list).unwrap_or_default() {
+            if id(c, "UUID") != chosen && !live(c) {
+                continue;
+            }
+            for b in c.get("bindings").map(Node::list).unwrap_or_default() {
+                match self.binding(b, a) {
+                    Ok(b) => self.show.midi.push(b),
+                    Err(e) => self.warn(format!("MIDI binding skipped: {e}")),
+                }
+            }
+        }
+    }
+
+    fn binding(&self, b: Node, a: &Archive) -> Result<Binding, String> {
+        let (t, p) = (b.get("trigger").ok_or("no trigger")?, b.get("action").and_then(|x| x.get("params")).ok_or("no action")?);
+        let param = |k: &str| p.entry(k);
+        // No project at hand has faders, wheels or shift, so their codes are unknown.
+        if int(t, "triggerType") != 0 || int(t, "shift") != 0 {
+            return Err("only plain buttons can be imported".into());
+        }
+        let small = |k: &str| u8::try_from(int(t, k)).ok().filter(|v| *v < 128).ok_or(format!("odd {k}"));
+        let channel = small("channel")?.min(15) + 1;
+        let control = match int(t, "commandType") & 0xf0 {
+            0x90 => Control::Note { channel, note: small("note")? },
+            0xb0 => Control::Cc { channel, cc: small("controllerNumber")?, value: Some(small("controllerValue")?) },
+            0xc0 => Control::Program { channel, program: small("programNumber")? },
+            c => return Err(format!("message {c:#x} is unknown")),
+        };
+        let kind = param("type").and_then(Node::str).unwrap_or("").to_string();
+        let action = match kind.as_str() {
+            "ToggleCue" => {
+                let cue = param("cueUUID").and_then(Node::uuid).filter(|c| self.show.cues.contains_key(c)).ok_or("its cue is gone")?;
+                // 1 and 2 follow from the triggers for buttons and cuelists; 0 and 3 from the guide's order.
+                let how = match param("activationBehavior").and_then(Node::i64).unwrap_or(0) {
+                    0 => How::Toggle,
+                    1 => How::Hold,
+                    2 => How::On,
+                    3 => How::Off,
+                    _ => return Err("odd behaviour".into()),
+                };
+                Action::Cue { cue, how }
+            }
+            "SelectLivePage" => {
+                let page = param("livePageUUID").and_then(Node::uuid).ok_or("no page")?;
+                let page = a.top("livePanels").map(Node::list).unwrap_or_default().into_iter().find(|n| id(*n, "UUID") == Some(page)).ok_or("its page is gone")?;
+                Action::Page { page: text(page, "name") }
+            }
+            "StartStopCuelist" => Action::CuelistStartStop,
+            "PauseResumeCuelist" => Action::CuelistPause,
+            "NextCue" => Action::CuelistNext,
+            "PreviousCue" => Action::CuelistBack,
+            "DeactivateAllCues" => Action::CuesOff,
+            other => return Err(format!("{other} is not supported yet")),
+        };
+        let input = Some(text(t, "endpointName")).filter(|n| !n.is_empty());
+        Ok(Binding { input, control, steps: false, feedback: int(t, "feedbackType") != 0, action })
+    }
+
+    /// Buttons that touch each other are "attached": only one can be active.
+    fn buttons(&mut self, items: &[Node], page: i32, frame: i32, out: &mut Page) {
+        let items: Vec<_> = items.iter().copied().filter(|n| n.class() == "LXCpanButton").collect();
+        let cluster = lichtwerk_core::edit::clusters(&items.iter().map(|n| rect(*n)).collect::<Vec<_>>());
+        let mut ids = HashMap::new();
+        for (i, b) in items.iter().enumerate() {
+            let Some(cue) = b.get("cue") else { continue };
+            let shared = cluster.iter().filter(|c| **c == cluster[i]).count() > 1;
+            let group = shared.then(|| *ids.entry(cluster[i]).or_insert_with(|| {
+                self.groups += 1;
+                self.groups
+            }));
+            let priority = [page, frame, int(cue, "priority") as i32];
+            if let Some(cid) = self.cue(cue, priority, group, int(*b, "behavior") == 1, false) {
+                if let Some(c) = self.show.cues.get_mut(&cid) {
+                    c.sticky = shared && flag(*b, "clusterRequiresSelection");
+                }
+                out.cues.push(cid);
+                out.buttons.push(Button { cue: cid, rect: rect(*b), fader: int(*b, "type") == 1, vertical: flag(*b, "vertical") });
+            }
+        }
+    }
+
+    fn cuelist(&mut self, n: Node, priority: [i32; 3], group: u32, out: &mut Vec<Uuid>, depth: usize) {
+        if depth > MAX_DEPTH {
+            return;
+        }
+        for c in n.get("childNodes").map(Node::list).unwrap_or_default() {
+            if let Some(cue) = c.get("cue") {
+                if let Some(id) = self.cue(cue, priority, Some(group), false, true) {
+                    if let Some(new) = self.show.cues.get_mut(&id) {
+                        new.skip = c.get("ticked").is_some() && !flag(c, "ticked");
+                    }
+                    out.push(id);
+                }
+            }
+            self.cuelist(c, priority, group, out, depth + 1);
+        }
+    }
+
+    /// The curve for everything. Lightkey can also have others for some lights
+    /// or properties.
+    fn fade_curve(&mut self, n: Node, key: &str) -> Option<Curve> {
+        let bytes = n.get(key)?.data()?;
+        let j: J = plist::from_bytes(bytes).ok()?;
+        let items = j["items"].as_array()?;
+        let all = |i: &&J| ["features", "fixtureIDs"].iter().all(|k| i["criteria"][*k].as_array().is_none_or(|a| a.is_empty()));
+        if items.iter().any(|i| !all(&i)) {
+            self.warn("a fade curve for some lights or properties only was left out");
+        }
+        let found = items.iter().find(all).and_then(|i| points(&i["curve"]));
+        if found.is_none() {
+            self.warn("unreadable fade curve replaced by a straight one");
+        }
+        found
+    }
+
+    fn cue(&mut self, n: Node, priority: [i32; 3], group: Option<u32>, flash: bool, listed: bool) -> Option<Uuid> {
+        let cid = id(n, "UUID")?;
+        let mut presets = vec![];
+        for p in n.get("presets").map(Node::list).unwrap_or_default() {
+            if matches!(p.class(), "LXPreset" | "LXSequence") {
+                presets.extend(self.preset(p));
+            } else {
+                self.warn(format!("cue content {} skipped", p.class()));
+            }
+        }
+        // Only the ad hoc layer is unnamed to users; it goes on top.
+        presets.sort_by_key(|p| self.show.presets[p].name.starts_with("#####"));
+        let fade_in_curve = self.fade_curve(n, "fadeInConfigurationData");
+        let fade_out_curve = self.fade_curve(n, "fadeOutConfigurationData").map(Curve::flipped);
+        let (i, o) = if listed { ("fadeDuration", "fadeDuration") } else { ("fadeInDuration", "fadeOutDuration") };
+        self.show.cues.insert(cid, Cue {
+            id: cid,
+            name: text(n, "name"),
+            presets,
+            fade_in: num(n, i).max(0.0),
+            fade_out: num(n, o).max(0.0),
+            fade_in_curve,
+            fade_out_curve,
+            hold: if listed { duration(n, "holdDuration") } else { None },
+            priority,
+            group,
+            flash,
+            sticky: false,
+            skip: false,
+            level: n.get("intensity").and_then(Node::f64).unwrap_or(1.0).clamp(0.0, 1.0),
+        });
+        Some(cid)
+    }
+}
+
+fn button_cue(n: Node) -> Option<Uuid> {
+    id(n.get("cue")?, "UUID")
+}
+
+/// x, y, width, height.
+fn rect(n: Node) -> [f64; 4] {
+    n.get("rect").map(Node::numbers).and_then(|r| r.try_into().ok()).unwrap_or_default()
+}
+
+/// A preset lists a property as defined but leaves the value out when it is
+/// zero, closed or open. Without this, "dimmer at 0 %" would mean "not set".
+fn fill_defaults(feature: &str, has_effect: bool, f: &mut FixtureLook) {
+    let mut fill = |p: Prop, v: Value| {
+        let set = f.all.contains_key(&p) || f.beams.values().any(|b| b.contains_key(&p));
+        if !set {
+            f.all.insert(p, v);
+        }
+        set
+    };
+    match feature {
+        "Intensity" => drop(fill(Prop::Dimmer, Value::Num(0.0))),
+        "Shutter" => drop(fill(Prop::Shutter, Value::State("closed".into()))),
+        // An effect defines the property by itself.
+        "PanTilt" if !has_effect => {
+            fill(Prop::Pan, Value::Num(0.0));
+            fill(Prop::Tilt, Value::Num(0.0));
+        }
+        _ => {
+            if let Some(n) = wheel(feature, "ColorWheel") {
+                fill(Prop::ColorWheel(n), Value::State("open".into()));
+            } else if let Some(n) = wheel(feature, "GoboWheel") {
+                fill(Prop::Gobo(n), Value::State("open".into()));
+            }
+        }
+    }
+}
+
+fn rotation(mode: i64) -> String {
+    match mode {
+        0 => "stopped".into(),
+        1 => "rotatingCW".into(),
+        2 => "rotatingCCW".into(),
+        n => format!("mode{n}"),
+    }
+}
+
+/// Per-wheel keys count from 0 in files; property names count from 1.
+fn indexed(key: &str) -> Option<(&'static str, Prop)> {
+    ["goboRotationMode", "goboRotationSpeed", "prismType", "prismRotationMode", "prismRotationSpeed", "rainbowSpeed"]
+        .into_iter()
+        .find_map(|base| Some((base, Prop::Other(format!("{base}{}", wheel(key, base)? + 1)))))
+}
+
+/// A wheel position's colour in the notation of `DmxRange::state`.
+fn slot_color(c: Node) -> Option<String> {
+    let one = |c: Node| match c.get("Cmps")?.data()? {
+        [r, g, b] => Some(format!("#{r:02x}{g:02x}{b:02x}")),
+        _ => None,
+    };
+    match c.get("leftColor") {
+        Some(left) => Some(format!("{}/{}", one(left)?, one(c.get("rightColor")?)?)),
+        None => one(c),
+    }
+}
+
+fn shutter(mode: i64) -> String {
+    match mode {
+        0 => "closed".into(),
+        1 => "open".into(),
+        2 => "strobe".into(),
+        3 => "pulseOpening".into(),
+        4 => "pulseClosing".into(),
+        5 => "pulseAlternating".into(),
+        10 => "randomStrobe".into(),
+        20 => "lightningStrobe".into(),
+        // Unknown modes still pair a preset with the right range by number.
+        n => format!("mode{n}"),
+    }
+}
+
+/// "gobo0" -> 0, but not "goboRotationMode0".
+fn wheel(key: &str, prefix: &str) -> Option<u8> {
+    key.strip_prefix(prefix)?.parse().ok()
+}
+
+/// `{component: {_0: [packed]}}`, `{split: {_0: [left, right]}}` or
+/// `{dynamic: {_0: {rainbowCW: {}}}}`.
+fn wheel_color(v: &plist::Value) -> Option<String> {
+    fn inner<'a>(v: &'a plist::Value, k: &str) -> Option<&'a plist::Value> {
+        v.as_dictionary()?.get(k)?.as_dictionary()?.get("_0")
+    }
+    let one = |v: &plist::Value| {
+        let [r, g, b] = unpack_rgb(inner(v, "component")?.as_array()?.first()?.as_unsigned_integer()?)
+            .map(|c| (c * 255.0).round() as u8);
+        Some(format!("#{r:02x}{g:02x}{b:02x}"))
+    };
+    if let Some(d) = inner(v, "dynamic") {
+        return d.as_dictionary()?.keys().next().cloned();
+    }
+    match inner(v, "split").map(|s| s.as_array()) {
+        Some(Some(halves)) if halves.len() == 2 => Some(format!("{}/{}", one(&halves[0])?, one(&halves[1])?)),
+        Some(_) => None,
+        None => one(v),
+    }
+}
+
+/// Plain JSON copy of a plist value; nested plists are unpacked.
+/// Replaces the references of an archive converted by `json` with their targets.
+fn unarchive(j: &J) -> J {
+    fn go(j: &J, objects: &[J], depth: usize) -> J {
+        if depth > MAX_DEPTH {
+            return J::Null;
+        }
+        match j {
+            J::Object(o) => {
+                if let Some(target) = o.get("ref").and_then(J::as_u64) {
+                    return objects.get(target as usize).map_or(J::Null, |t| go(t, objects, depth + 1));
+                }
+                if let (Some(J::Array(k)), Some(J::Array(v))) = (o.get("NS.keys"), o.get("NS.objects")) {
+                    return J::Object(k.iter().zip(v)
+                        .filter_map(|(k, v)| {
+                            let k = go(k, objects, depth + 1);
+                            let k = k.as_str().map(str::to_string).or_else(|| Some(k.as_f64()?.to_string()))?;
+                            Some((k, go(v, objects, depth + 1)))
+                        })
+                        .collect());
+                }
+                if let Some(J::Array(v)) = o.get("NS.objects") {
+                    return J::Array(v.iter().map(|v| go(v, objects, depth + 1)).collect());
+                }
+                if o.contains_key("$objects") {
+                    return unarchive(j);
+                }
+                J::Object(o.iter().filter(|(k, _)| *k != "$class").map(|(k, v)| (k.clone(), go(v, objects, depth + 1))).collect())
+            }
+            J::Array(a) => J::Array(a.iter().map(|v| go(v, objects, depth + 1)).collect()),
+            _ => j.clone(),
+        }
+    }
+    match j["$objects"].as_array() {
+        Some(objects) => go(&j["$top"]["root"], objects, 0),
+        None => j.clone(),
+    }
+}
+
+fn curve(j: &J) -> Option<Curve> {
+    points(&j["curveData"])
+}
+
+fn points(data: &J) -> Option<Curve> {
+    let points: Vec<(f64, f64)> = data["controlPoints"].as_array()?.iter()
+        .map(|p| Some((p["x"].as_f64()?, p["y"].as_f64()?)))
+        .collect::<Option<_>>()?;
+    let curved = data["segmentTypes"].as_array().into_iter().flatten().map(|t| t.get("curved").is_some()).collect();
+    (points.len() > 1).then_some(Curve { points, curved })
+}
+
+/// One sample of a pattern: a level, or a colour in bytes.
+fn sample(j: &J) -> Option<Value> {
+    if let Some(n) = j.as_f64() {
+        return Some(Value::Num(n));
+    }
+    let c: Vec<f64> = j["color"]["Cmps"].as_array()?.iter().filter_map(J::as_f64).collect();
+    Some(Value::Rgb([*c.first()?, *c.get(1)?, *c.get(2)?].map(|v| v / 255.0)))
+}
+
+/// `None` for patterns we do not know. Missing parameters take Lightkey's defaults.
+fn pattern(p: &J) -> Option<Pattern> {
+    let or = |k: &str, default: f64| p[k].as_f64().or_else(|| p[k].as_str()?.parse().ok()).unwrap_or(default);
+    let on = |k: &str| p[k].as_bool().unwrap_or(false);
+    Some(match or("pattern", 1000.0) as i64 {
+        1000 => Pattern::Chase {
+            shift: or("chaseShift", 1.0), delay: or("chaseDelay", 0.0),
+            smooth: or("chaseSmoothness", 0.0), steps: or("chaseStepsPerValue", 1.0),
+        },
+        1050 => Pattern::Scanner {
+            length: or("scannerLength", 5.0).max(1.0), overshoot: or("scannerOvershoot", 0.0),
+            fringe: or("scannerSmoothness", 0.0), noise: or("scannerNoise", 0.0),
+        },
+        1070 => Pattern::YoYo { center: or("yoYoCenter", 0.5), steepness: or("yoYoSteepness", 1.0) },
+        1100 => Pattern::Fill,
+        3000 => Pattern::Rain {
+            length: or("rainLength", 5.0).max(1.0), distance: or("rainDistance", 5.0).max(0.0),
+            fringe: or("rainSmoothness", 1.0), noise: or("rainNoise", 0.0),
+        },
+        3005 => Pattern::Meteor {
+            length: or("meteorLength", 2.0).max(1.0), distance: or("meteorDistance", 10.0).max(0.0), trail: or("meteorTrail", 0.5),
+        },
+        4000 => Pattern::Fire { speed: or("fireSpeed", 0.5), cooling: or("fireCooling", 0.5), sparking: or("fireSparking", 0.5) },
+        4500 => Pattern::Jellyfish {
+            count: or("jellyfishCount", 10.0), size: or("jellyfishSize", 0.5), speed: or("jellyfishSpeed", 0.5),
+            fringe: or("jellyfishSmoothness", 1.0), palette: on("jellyfishUseValuesAsPalette"),
+        },
+        5000 => Pattern::Snakes {
+            length: (or("snakesMinLength", 5.0), or("snakesMaxLength", 20.0)),
+            distance: (or("snakesMinDistance", 2.0), or("snakesMaxDistance", 8.0)),
+            speed: or("snakesSpeed", 0.5), fringe: or("snakesSmoothness", 0.0), noise: or("snakesNoise", 0.0),
+        },
+        _ => return None,
+    })
+}
+
+/// Splits a name into words and numbers, so L2 sorts before L10.
+fn natural(name: &str) -> Vec<(String, u64)> {
+    let mut out: Vec<(String, u64)> = vec![(String::new(), 0)];
+    let mut digits = false;
+    for c in name.to_lowercase().chars() {
+        if let Some(d) = c.to_digit(10) {
+            let last = out.last_mut().expect("never empty");
+            last.1 = last.1.saturating_mul(10).saturating_add(d as u64);
+            digits = true;
+        } else {
+            if std::mem::take(&mut digits) {
+                out.push((String::new(), 0));
+            }
+            out.last_mut().expect("never empty").0.push(c);
+        }
+    }
+    out
+}
+
+fn json(v: &plist::Value, depth: usize) -> serde_json::Value {
+    if depth > MAX_DEPTH {
+        return J::Null;
+    }
+    match v {
+        plist::Value::Array(a) => J::Array(a.iter().map(|v| json(v, depth + 1)).collect()),
+        plist::Value::Dictionary(d) => J::Object(d.iter().map(|(k, v)| (k.clone(), json(v, depth + 1))).collect()),
+        // Colours are a few plain bytes, anything longer is another plist.
+        plist::Value::Data(b) if b.len() <= 16 => J::Array(b.iter().map(|b| (*b).into()).collect()),
+        plist::Value::Data(b) => plist::from_bytes::<plist::Value>(b).map_or(J::Null, |v| json(&v, depth + 1)),
+        plist::Value::Uid(u) => serde_json::json!({ "ref": u.get() }),
+        plist::Value::String(s) => J::String(s.clone()),
+        plist::Value::Boolean(b) => J::Bool(*b),
+        v => number(v).and_then(serde_json::Number::from_f64).map_or(J::Null, J::Number),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reader(xs: &[f64]) -> (Reader, Vec<Uuid>) {
+        let ids: Vec<Uuid> = (1..=xs.len() as u128).map(Uuid::from_u128).collect();
+        let fixtures = ids.iter().zip(xs).map(|(id, x)| Fixture {
+            id: *id,
+            name: String::new(),
+            profile: Uuid::nil(),
+            mode: 0,
+            universe: 1,
+            address: 0,
+            pixels: 1,
+            columns: 0,
+            ignores_master: false,
+            pan_limits: (None, None),
+            tilt_limits: (None, None),
+            placement: Some(Placement { x: *x, y: 0.0, height_m: None, home_deg: 0.0, rotation_deg: 0.0, pan_inverted: false, size: (0.0, 0.0), line: vec![] }),
+        }).collect();
+        let show = Show { fixtures, ..Show::default() };
+        (Reader { show, warn: BTreeMap::new(), groups: 0, paths: HashMap::new() }, ids)
+    }
+
+    #[test]
+    fn effect_order() {
+        let (mut r, ids) = reader(&[30.0, 10.0, 20.0, 40.0]);
+        // Numbers arrive as floats from `json`.
+        let mut get = |o: J| -> Vec<(u128, f64, bool)> {
+            r.order(&o, ids.iter().map(|id| (*id, vec![])).collect()).iter().map(|f| (f.id.as_u128(), f.index, f.mirrored)).collect()
+        };
+        assert_eq!(get(serde_json::json!({ "type": 65536.0 })),
+            [(2, 0.0, false), (3, 1.0, false), (1, 2.0, false), (4, 3.0, false)]);
+        assert_eq!(get(serde_json::json!({ "type": 65536.0, "options": 259.0 })),
+            [(2, 1.5, true), (3, 0.5, true), (1, 0.5, false), (4, 1.5, false)]);
+        let custom = serde_json::json!({ "type": 524288.0, "orderedPixelRefs": [
+            1.0, [{ "fixtureID": ids[0].to_string() }], 0.0, [{ "fixtureID": ids[3].to_string() }],
+            2.0, [{ "fixtureID": ids[1].to_string() }], 5.0, [{ "fixtureID": ids[2].to_string() }]] });
+        assert_eq!(get(custom), [(4, 0.0, false), (1, 1.0, false), (2, 2.0, false), (3, 5.0, false)]);
+        assert!(r.warn.is_empty());
+    }
+
+    /// Three strips of two pixels, L8 low and left, L9 above L10 on the right.
+    /// The places are what Lightkey 6.0.2 gave the same pixels.
+    #[test]
+    fn pixel_order() {
+        let (mut r, ids) = reader(&[115.0, 115.0, 100.0]);
+        let mode = Mode { name: None, footprint: 3, channels: vec![] };
+        r.show.profiles.insert(Uuid::nil(), Profile { columns: 0,
+            id: Uuid::nil(), manufacturer: String::new(), name: String::new(), comments: None,
+            pan_range: 0.0, tilt_range: 0.0, per_pixel: true, rings: vec![], modes: vec![mode],
+        });
+        for (f, (name, address, x, top)) in r.show.fixtures.iter_mut().zip([("L9", 0, 115.0, 50.0), ("L10", 6, 115.0, 9.0), ("L8", 12, 100.0, 9.0)]) {
+            (f.name, f.address, f.pixels) = (name.into(), address, 2);
+            f.placement.as_mut().unwrap().line = vec![(x, top), (x, top - 41.0)];
+        }
+        let pixels: Vec<(Uuid, Vec<u16>)> = [2, 0, 1].iter().flat_map(|i| [(ids[*i], vec![0]), (ids[*i], vec![1])]).collect();
+        // L8, L9, L10 with two pixels each.
+        let mut get = |o: J| -> Vec<i64> {
+            let got = r.order(&o, pixels.clone());
+            pixels.iter().map(|p| got.iter().find(|f| (f.id, &f.beams) == (p.0, &p.1)).unwrap().index as i64).collect()
+        };
+        for (kind, want) in [
+            (0x20400, [0, 1, 2, 3, 4, 5]), (0x20800, [5, 4, 3, 2, 1, 0]), (0x30400, [4, 5, 0, 1, 2, 3]), (0x30800, [1, 0, 5, 4, 3, 2]),
+            (65536, [0, 0, 1, 1, 1, 1]), (65537, [1, 1, 0, 0, 0, 0]), (65538, [1, 0, 3, 2, 1, 0]), (65539, [2, 3, 0, 1, 2, 3]),
+        ] {
+            assert_eq!(get(serde_json::json!({ "type": kind as f64 })), want, "{kind:#x}");
+        }
+        assert_eq!(get(serde_json::json!({ "type": 65539.0, "blockSize": 2.0 })), [1, 1, 0, 0, 1, 1]);
+        assert_eq!(get(serde_json::json!({ "type": 132096.0, "options": 256.0 })), [2, 1, 0, 0, 1, 2]);
+        assert_eq!(get(serde_json::json!({ "type": 132096.0, "options": 512.0 })), [0, 1, 2, 2, 1, 0]);
+    }
+}

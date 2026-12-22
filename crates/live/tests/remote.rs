@@ -1,0 +1,604 @@
+//! OSC and AI against a running show, over real sockets on this computer.
+
+use lichtwerk_core::*;
+use lichtwerk_live::{mcp, osc, Command, Live};
+use rosc::{encoder, OscMessage, OscPacket, OscType};
+use serde_json::{json, Value as Json};
+use std::{
+    io::{Read, Write},
+    net::{TcpStream, UdpSocket},
+    sync::{atomic::{AtomicBool, Ordering}, Arc},
+    time::{Duration, Instant},
+};
+use uuid::Uuid;
+
+fn id(n: u128) -> Uuid {
+    Uuid::from_u128(n)
+}
+
+/// Three dimmers in a row; two pages; the second has a cuelist.
+fn show() -> Show {
+    let ch = Channel { offset: 0, function: Function::Dimmer, beams: vec![], ranges: vec![DmxRange { from: 0, to: 255, ..Default::default() }] };
+    let mode = Mode { name: None, footprint: 1, channels: vec![ch] };
+    let mut s = Show { name: "Remote".into(), ..Show::default() };
+    s.profiles.insert(id(1), Profile { id: id(1), manufacturer: "Test".into(), name: "Dimmer".into(), comments: None, columns: 0, pan_range: 0.0, tilt_range: 0.0, per_pixel: false, rings: vec![], modes: vec![mode] });
+    s.universes.push(Universe { number: 1, label: Default::default(), priority: 100, refresh_hz: Default::default() });
+    for i in 0..3u16 {
+        s.fixtures.push(Fixture {
+            id: id(10 + i as u128), name: format!("L{i}"), profile: id(1), mode: 0, universe: 1, address: i, pixels: 1, columns: 0, ignores_master: false,
+            pan_limits: (None, None), tilt_limits: (None, None),
+            placement: Some(Placement { x: i as f64 * 10.0, y: 0.0, height_m: None, home_deg: 0.0, rotation_deg: 0.0, pan_inverted: false, size: (0.0, 0.0), line: vec![] }),
+        });
+        let f = FixtureLook { all: [(Prop::Dimmer, Value::Num(1.0))].into(), ..Default::default() };
+        s.presets.insert(id(20 + i as u128), Preset { name: format!("P{i}"), body: PresetBody::Look { look: [(id(10 + i as u128), f)].into(), effects: vec![] } });
+    }
+    for (n, name, preset) in [(30, "Front Lights", 20), (31, "Back", 21), (40, "001 Intro", 21), (41, "002 Verse", 22)] {
+        s.cues.insert(id(n), Cue {
+            id: id(n), name: name.into(), presets: vec![id(preset)], fade_in: 0.0, fade_out: 0.0, fade_in_curve: None, fade_out_curve: None, hold: None,
+            priority: [0; 3], group: (n >= 40).then_some(1), flash: false, sticky: false, level: 1.0, skip: false,
+        });
+    }
+    s.palette = vec![PaletteNode::Group {
+        name: "Movers".into(), exclusive: true, children: vec![PaletteNode::Preset(id(20)), PaletteNode::Preset(id(21))],
+    }];
+    let page = |name: &str, cues: Vec<Uuid>, frames, cuelist| Page { name: name.into(), cues, frames, buttons: vec![], fade: 0.0, cuelist, loops: false, priority: 5 };
+    s.pages = vec![
+        page("Main Page", vec![id(30), id(31)], vec![Frame { name: "Wash".into(), cues: vec![id(30), id(31)], rect: [0.0; 4], priority: 5 }], vec![]),
+        page("Songs", vec![], vec![], vec![id(40), id(41)]),
+    ];
+    s
+}
+
+fn on(live: &Live) -> Vec<Uuid> {
+    let mut v = live.read(|e| e.active_cues());
+    v.sort();
+    v
+}
+
+#[test]
+fn lightkey_addresses() {
+    let (live, _) = Live::start(Arc::new(show()));
+    let run = |a: &str, args: &[OscType]| osc::handle(&live, a, args);
+    run("/live/Main_Page/cue/Front_Lights/activate", &[]).unwrap();
+    assert_eq!(on(&live), [id(30)]);
+    run("/live/selected/frame/Wash/nextCue", &[]).unwrap();
+    assert_eq!(on(&live), [id(30), id(31)]);
+    assert_eq!(run("/live/*/cue/*/deactivate", &[OscType::Int(0)]), Ok(4));
+    assert!(on(&live).is_empty());
+    // Hidden pages wait until they are shown.
+    run("/live/Songs/cue/001*/activate", &[]).unwrap();
+    assert!(on(&live).is_empty());
+    run("/live/Songs/select", &[OscType::Float(0.0)]).unwrap();
+    assert_eq!(on(&live), [id(40)]);
+    run("/live/nextCue", &[]).unwrap();
+    assert_eq!(on(&live), [id(41)]);
+    run("/live/Songs/cuelist/stop", &[]).unwrap();
+    assert!(on(&live).is_empty());
+
+    let presets = || live.read(|e| e.active_presets());
+    run("/palette/Movers/P0/activate", &[]).unwrap();
+    assert_eq!(presets(), [id(20)]);
+    // The group is exclusive.
+    run("/palette//P1/toggle", &[]).unwrap();
+    assert_eq!(presets(), [id(21)]);
+    run("/palette/Movers///deactivate", &[]).unwrap();
+    assert!(presets().is_empty());
+
+    for bad in ["/live/Main_Page/cue/front_lights/activate", "/live/Main_Page/cue/Back/speed", "/nope", "live", "/live/nextCue/x", "/"] {
+        assert!(run(bad, &[]).is_err(), "{bad}");
+    }
+    live.stop();
+}
+
+#[test]
+fn osc_over_udp() {
+    let (live, _) = Live::start(Arc::new(show()));
+    let to = osc::serve(live.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
+    let from = UdpSocket::bind("127.0.0.1:0").unwrap();
+    from.send_to(b"garbage", to).unwrap();
+    let m = OscMessage { addr: "/live/selected/cue/Back/toggle".into(), args: vec![] };
+    from.send_to(&encoder::encode(&OscPacket::Message(m)).unwrap(), to).unwrap();
+    let start = Instant::now();
+    while on(&live) != [id(31)] {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    live.stop();
+}
+
+fn http(to: std::net::SocketAddr, extra: &str, body: &str) -> (u16, Json) {
+    let mut s = TcpStream::connect(to).unwrap();
+    let host = if extra.contains("Host:") { String::new() } else { format!("Host: {to}\r\n") };
+    write!(s, "POST /mcp HTTP/1.1\r\n{host}{extra}Connection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    let (head, body) = out.split_once("\r\n\r\n").unwrap();
+    (head.split(' ').nth(1).unwrap().parse().unwrap(), serde_json::from_str(body).unwrap_or(Json::Null))
+}
+
+#[test]
+fn assistant_session() {
+    let (live, _) = Live::start(Arc::new(show()));
+    let allow = Arc::new(AtomicBool::new(true));
+    let to = mcp::serve(live.clone(), ([127, 0, 0, 1], 0).into(), allow.clone()).unwrap();
+    let rpc = |method: &str, params: Json| {
+        let (code, r) = http(to, "", &json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }).to_string());
+        assert_eq!(code, 200);
+        r["result"].clone()
+    };
+    let call = |name: &str, args: Json| {
+        let r = rpc("tools/call", json!({ "name": name, "arguments": args }));
+        (r["content"][0]["text"].as_str().unwrap().to_string(), r["isError"].as_bool().unwrap())
+    };
+    assert_eq!(rpc("initialize", json!({ "protocolVersion": "2025-06-18" }))["protocolVersion"], "2025-06-18");
+    assert_eq!(http(to, "", r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).0, 202);
+    assert_eq!(rpc("tools/list", json!({}))["tools"].as_array().unwrap().len(), 29);
+
+    let rig: Json = serde_json::from_str(&call("list_fixtures", json!({})).0).unwrap();
+    assert_eq!(rig[1]["position"]["order_in_model"], "2 of 3 from the left");
+    assert_eq!(rig[1]["position"]["left_neighbour"], "L0");
+    assert_eq!(rig[2]["position"]["x"], 1.0);
+
+    // A preview does not touch the show.
+    let seen: Json = serde_json::from_str(&call("preview_cue", json!({ "cue": "back" })).0).unwrap();
+    assert_eq!(seen[1]["now"]["dimmer"], 1.0);
+    assert!(on(&live).is_empty());
+
+    assert!(!call("switch_cue", json!({ "cue": "Back", "on": true })).1);
+    assert_eq!(on(&live), [id(31)]);
+    // All or nothing.
+    let (text, error) = call("set_lights", json!({ "fixtures": ["L0", "L9"], "values": { "dimmer": 1 } }));
+    assert!(error && text.contains("L9"), "{text}");
+    let (text, error) = call("set_lights", json!({ "fixtures": ["L0"], "values": { "dimmer": 0.5, "pan": 10 } }));
+    assert!(error && text.contains("pan"), "{text}");
+    assert!(live.read(|e| e.overrides.is_empty()));
+    assert!(!call("set_lights", json!({ "fixtures": ["L0"], "values": { "dimmer": 0.5 } })).1);
+    let rig: Json = serde_json::from_str(&call("list_fixtures", json!({})).0).unwrap();
+    assert_eq!((&rig[0]["now"]["dimmer"], &rig[0]["manual"]), (&json!(0.5), &json!(true)));
+    assert!(!call("clear_lights", json!({})).1);
+    assert!(call("set_global", json!({ "master": 7 })).1);
+
+    allow.store(false, Ordering::Relaxed);
+    assert!(call("set_global", json!({ "blackout": true })).1);
+    assert!(!call("get_state", json!({})).1);
+    assert!(!live.read(|e| e.blackout));
+
+    // Web pages cannot get in, not even through DNS rebinding.
+    assert_eq!(http(to, "Origin: http://evil.example\r\n", "{}").0, 403);
+    assert_eq!(http(to, "Host: evil.example\r\n", "{}").0, 403);
+    assert_eq!(http(to, "", "{").0, 400);
+    live.stop();
+}
+
+#[test]
+fn stopping_leaves_the_rig_dark() {
+    struct Spy(Arc<std::sync::Mutex<Vec<u8>>>);
+    impl lichtwerk_output::Output for Spy {
+        fn send(&mut self, _: u16, dmx: &[u8; 512]) -> std::io::Result<()> {
+            self.0.lock().unwrap().push(dmx[0]);
+            Ok(())
+        }
+    }
+    let seen = Arc::new(std::sync::Mutex::new(vec![]));
+    let (live, thread) = Live::start(Arc::new(show()));
+    live.add_output("spy".into(), Box::new(Spy(seen.clone())));
+    live.apply(Command::Activate { cue: "Front Lights".into(), fade: None }).unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    live.stop();
+    thread.join().unwrap();
+    let seen = seen.lock().unwrap();
+    assert!(seen.contains(&255));
+    assert_eq!(seen.last(), Some(&0));
+}
+
+#[test]
+fn assistant_builds_cues() {
+    let (live, _) = Live::start(Arc::new(show()));
+    let call = |allow: bool, name: &str, a: Json| {
+        let r = mcp::rpc(&live, allow, &json!({ "id": 1, "method": "tools/call", "params": { "name": name, "arguments": a } })).unwrap();
+        (r["result"]["isError"].as_bool().unwrap(), r["result"]["content"][0]["text"].as_str().unwrap().to_string())
+    };
+    let cue = |n: &str| live.show().cues.values().find(|c| c.name == n).cloned();
+    assert!(call(true, "list_presets", json!({})).1.contains("Movers"));
+    // The whole assistant switch covers edits too.
+    assert!(call(false, "create_cue", json!({ "name": "X" })).0);
+    assert!(call(true, "create_cue", json!({ "name": "X", "presets": ["nope"] })).0);
+    assert_eq!(live.show().cues.len(), 4);
+
+    // A look set by hand becomes a cue that holds the same light.
+    call(true, "set_lights", json!({ "fixtures": ["L2"], "values": { "dimmer": 0.4 } }));
+    assert!(!call(true, "create_cue", json!({ "name": "Dim" })).0);
+    let dim = cue("Dim").unwrap();
+    assert_eq!(on(&live), [dim.id]);
+    assert!(live.read(|e| e.overrides.is_empty()));
+    let level = || {
+        std::thread::sleep(Duration::from_millis(80));
+        live.read(|e| e.resolved()[&id(12)][0].get(&Prop::Dimmer).and_then(Value::num)).unwrap_or(0.0)
+    };
+    assert_eq!(level(), 0.4);
+    // More values go into the same own preset.
+    call(true, "set_lights", json!({ "fixtures": ["L2"], "values": { "dimmer": 0.7 } }));
+    assert!(!call(true, "edit_cue", json!({ "cue": "dim", "add_set_lights": true, "add_presets": ["P0"], "fade_in": 2 })).0);
+    let dim = cue("Dim").unwrap();
+    assert_eq!((dim.presets.len(), dim.fade_in, level()), (2, 2.0, 0.7));
+    assert!(call(true, "edit_cue", json!({ "cue": "dim", "fade_in": -1 })).0);
+
+    // Undo gives the values back instead of dropping the light.
+    assert!(call(true, "undo", json!({})).1.contains("Update cue"));
+    assert_eq!(level(), 0.7);
+    call(true, "delete_cue", json!({ "cue": "Dim" }));
+    assert!(cue("Dim").is_none() && on(&live).is_empty());
+    call(true, "undo", json!({}));
+    assert!(cue("Dim").is_some());
+}
+
+#[test]
+fn edits_keep_the_page_on_show() {
+    let (live, _) = Live::start(Arc::new(show()));
+    live.apply(Command::Page { page: "Songs".into(), fade: None }).unwrap();
+    live.apply(Command::Activate { cue: "001 Intro".into(), fade: None }).unwrap();
+    live.edit("Delete page", |s| s.remove_page(0)).unwrap();
+    assert_eq!((live.page(), on(&live)), (0, vec![id(40)]));
+    live.undo(false).unwrap();
+    assert_eq!((live.page(), on(&live)), (1, vec![id(40)]));
+    assert_eq!(live.steps(), (None, Some("Delete page".into())));
+    assert!(live.edit("Nothing", |_| Err::<(), _>("no".into())).is_err());
+    assert!(live.steps().1.is_some(), "a failed edit must not drop the redo steps");
+    assert!(live.undo(false).is_err());
+}
+
+#[test]
+fn assistant_patches_lights() {
+    let (live, _) = Live::start(Arc::new(Show::default()));
+    let call = |name: &str, a: Json| {
+        let r = mcp::rpc(&live, true, &json!({ "id": 1, "method": "tools/call", "params": { "name": name, "arguments": a } })).unwrap();
+        (r["result"]["isError"].as_bool().unwrap(), r["result"]["content"][0]["text"].as_str().unwrap().to_string())
+    };
+    assert!(call("list_light_types", json!({})).1.contains("LED PAR"));
+    let (bad, text) = call("add_lights", json!({ "type": "LED PAR", "mode": 1, "count": 3, "name": "P1" }));
+    assert!(!bad && text.contains("P3 at 1/9"), "{text}");
+    assert!(call("add_lights", json!({ "type": "Dimmer", "universe": 1, "address": 4 })).0, "taken");
+    assert!(call("add_lights", json!({ "type": "Dimmer", "address": 40 })).0);
+    assert!(call("add_lights", json!({ "type": "Laser" })).0);
+    assert!(!call("edit_light", json!({ "light": "P2", "name": "Middle", "address": 101, "plan": [10, 90], "height_m": 3.5 })).0);
+    let rig: Json = serde_json::from_str(&call("list_fixtures", json!({})).1).unwrap();
+    assert_eq!((&rig[1]["dmx"]["address"], &rig[1]["position"]["plan"], &rig[1]["position"]["height_m"]), (&json!(101), &json!([10.0, 90.0]), &json!(3.5)));
+    // Nothing of a failed change stays.
+    assert!(call("edit_light", json!({ "light": "P1", "name": "X", "address": 100 })).0);
+    assert_eq!(live.show().fixtures[0].name, "P1");
+    assert!(!call("remove_lights", json!({ "fixtures": ["P1", "Middle"] })).0);
+    assert_eq!(live.show().fixtures.len(), 1);
+    call("undo", json!({}));
+    assert_eq!(live.show().fixtures.len(), 3);
+    live.stop();
+}
+
+#[test]
+fn a_universe_that_goes_ends_dark() {
+    type Seen = Arc<std::sync::Mutex<std::collections::BTreeMap<u16, u8>>>;
+    struct Spy(Seen);
+    impl lichtwerk_output::Output for Spy {
+        fn send(&mut self, u: u16, dmx: &[u8; 512]) -> std::io::Result<()> {
+            self.0.lock().unwrap().insert(u, dmx[0]);
+            Ok(())
+        }
+    }
+    let seen = Seen::default();
+    let (live, _) = Live::start(Arc::new(Show::default()));
+    live.add_output("spy".into(), Box::new(Spy(seen.clone())));
+    let profile = patch::generic().remove(0);
+    live.edit("Add", |s| s.add_lights(patch::NewLights { profile, mode: 0, name: "D1".into(), count: 1, pixels: 1, universe: 7, address: 0 })).unwrap();
+    live.apply(Command::SetFixtures { fixtures: vec!["D1".into()], values: [("dimmer".to_string(), 1.into())].into() }).unwrap();
+    std::thread::sleep(Duration::from_millis(120));
+    assert_eq!(seen.lock().unwrap().get(&7), Some(&255));
+    live.undo(false).unwrap();
+    std::thread::sleep(Duration::from_millis(120));
+    assert_eq!(seen.lock().unwrap().get(&7), Some(&0));
+    live.stop();
+}
+
+#[test]
+fn library_stays_and_the_assistant_finds_it() {
+    let dir = std::env::temp_dir().join(format!("lichtwerk-test-{}", Uuid::new_v4()));
+    let (live, _) = Live::start(Arc::new(Show::default()));
+    live.open_library(&dir);
+    let make = |n: u128, name: &str| Profile { id: Uuid::from_u128(n), manufacturer: "Acme".into(), name: name.into(), ..patch::generic()[0].clone() };
+    assert_eq!(live.library().add(vec![make(901, "Beam One"), make(902, "Wash Two"), make(901, "Beam One")]).unwrap(), 2);
+    let (other, _) = Live::start(Arc::new(Show::default()));
+    other.open_library(&dir);
+    assert_eq!(other.library().types().iter().map(|p| p.name.clone()).collect::<Vec<_>>(), ["Beam One", "Wash Two"]);
+    let call = |name: &str, a: Json| mcp::rpc(&other, true, &json!({ "id": 1, "method": "tools/call", "params": { "name": name, "arguments": a } })).unwrap()["result"].clone();
+    let list = call("list_light_types", json!({ "find": "wash acme" })).to_string();
+    assert!(list.contains("Acme Wash Two") && !list.contains("Beam One") && !list.contains("LED PAR"), "{list}");
+    assert_eq!(call("add_lights", json!({ "type": "Acme Wash Two" }))["isError"], false);
+    assert_eq!(other.show().fixtures.len(), 1);
+    other.library().remove(Uuid::from_u128(901)).unwrap();
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn assistant_builds_effects_and_sequences() {
+    let mut s = Show::default();
+    for (what, mode, name) in [("LED PAR", 7, "Par1"), ("Dimmer", 0, "Lamp1")] {
+        let profile = lichtwerk_core::patch::generic().into_iter().find(|p| p.name == what).unwrap();
+        let (universe, address) = s.free_address(64);
+        s.add_lights(lichtwerk_core::patch::NewLights { profile, mode, name: name.into(), count: 4, pixels: 1, universe, address }).unwrap();
+    }
+    let (live, _) = Live::start(Arc::new(s));
+    let call = |name: &str, a: Json| {
+        let r = mcp::rpc(&live, true, &json!({ "id": 1, "method": "tools/call", "params": { "name": name, "arguments": a } })).unwrap();
+        (r["result"]["isError"].as_bool().unwrap(), r["result"]["content"][0]["text"].as_str().unwrap().to_string())
+    };
+    let ok = |name: &str, a: Json| {
+        let r = call(name, a);
+        assert!(!r.0, "{name}: {}", r.1);
+        r.1
+    };
+    let made = |n: &str| live.show().presets.values().find(|p| p.name == n).cloned().unwrap_or_else(|| panic!("no {n}"));
+    let all = json!(["Par1", "Par2", "Par3", "Par4", "Lamp1"]);
+    // Lights that cannot do it are left out, and it says so.
+    assert!(ok("create_effect", json!({ "effect": "color_chase", "fixtures": all, "name": "Chase", "colors": ["#ff0000", "#0000ff"], "beats": 2, "start": "centre" })).contains("left out 1"));
+    let p = made("Chase");
+    assert!(p.lit());
+    let PresetBody::Look { effects, .. } = &p.body else { panic!() };
+    assert_eq!((effects[0].fixtures.len(), &effects[0].length), (4, &EffectLength::Beats(2.0)));
+    assert_eq!(effects[0].fixtures.iter().map(|f| f.index as i32).max(), Some(1));
+    ok("create_effect", json!({ "effect": "wave", "fixtures": ["Lamp1", "Lamp2"], "low": 0.3 }));
+    ok("edit_effect", json!({ "preset": "Wave", "seconds": 2, "offset": 0, "high": 0.8 }));
+    let PresetBody::Look { effects, .. } = &made("Wave").body else { panic!() };
+    let (lo, hi) = effects[0].range().unwrap();
+    assert!((lo - 0.3).abs() < 1e-9 && (hi - 0.8).abs() < 1e-9 && effects[0].spread() == Some(0.0));
+    ok("switch_preset", json!({ "preset": "Chase", "on": true }));
+    assert_eq!(live.read(|e| e.active_presets().len()), 1);
+
+    // Mistakes are refused, with nothing half done.
+    let before = live.show();
+    for (name, a) in [
+        ("create_effect", json!({ "effect": "circle", "fixtures": ["Par1"] })),
+        ("create_effect", json!({ "effect": "wave", "fixtures": ["Par1"], "seconds": 1, "beats": 1 })),
+        ("create_effect", json!({ "effect": "wave", "fixtures": ["Par1"], "colors": ["#ffffff"] })),
+        ("edit_effect", json!({ "preset": "Wave", "low": 0.9 })),
+        ("edit_effect", json!({ "preset": "Wave", "seconds": 0 })),
+        ("edit_effect", json!({ "preset": "Wave", "number": 0 })),
+        ("edit_effect", json!({ "preset": "Wave" })),
+        ("create_sequence", json!({ "name": "S", "steps": [] })),
+        ("create_sequence", json!({ "name": "S", "steps": [{ "preset": "nope" }] })),
+        ("edit_sequence", json!({ "preset": "Wave", "hold": 1 })),
+    ] {
+        assert!(call(name, a.clone()).0, "{name} took {a}");
+    }
+    assert!(Arc::ptr_eq(&before, &live.show()));
+
+    ok("create_sequence", json!({ "name": "Both", "steps": [{ "preset": "Chase", "hold": 3 }, { "preset": "Wave" }], "fade": 1, "play": "back_and_forth" }));
+    assert!(call("create_sequence", json!({ "name": "S", "steps": [{ "preset": "Both" }] })).0);
+    ok("edit_sequence", json!({ "preset": "Both", "beats_per_step": 4, "repeat": 2, "name": "Pair" }));
+    let PresetBody::Sequence(q) = made("Pair").body else { panic!() };
+    assert_eq!((q.steps.len(), q.steps[0].hold, q.beat_multiplier, q.repeat, q.autoreverse), (2, Some(3.0), Some(4.0), 2, true));
+    let list = ok("list_presets", json!({}));
+    assert!(list.contains("beats_per_step") && list.contains("#0000ff"));
+    ok("set_lights", json!({ "fixtures": ["Lamp1"], "values": { "dimmer": 0.4 } }));
+    ok("save_preset", json!({ "name": "Low" }));
+    ok("delete_preset", json!({ "preset": "Chase" }));
+    let PresetBody::Sequence(q) = made("Pair").body else { panic!() };
+    assert_eq!(q.steps.len(), 1);
+    ok("undo", json!({}));
+    made("Chase");
+}
+
+#[test]
+fn gobos_by_name_speed_and_angle() {
+    let profile = lichtwerk_ofl::import(include_bytes!("../../ofl/tests/files/turner.json"), None).unwrap();
+    let mut s = Show::default();
+    let spot = s.add_lights(lichtwerk_core::patch::NewLights { profile, mode: 0, name: "Spot".into(), count: 1, pixels: 1, universe: 1, address: 0 }).unwrap()[0];
+    let (live, _) = Live::start(Arc::new(s));
+    let set = |v: Json| {
+        let r = mcp::rpc(&live, true, &json!({ "id": 1, "method": "tools/call", "params": { "name": "set_lights", "arguments": { "fixtures": ["Spot"], "values": v } } })).unwrap();
+        std::thread::sleep(Duration::from_millis(80));
+        (!r["result"]["isError"].as_bool().unwrap(), r["result"]["content"][0]["text"].as_str().unwrap().to_string())
+    };
+    let look = || live.fixtures_json().to_string();
+    let hand = |k: &str| live.read(|e| e.overrides[&spot].all.get(&Prop::from(k.to_string())).cloned());
+    assert!(look().contains(r#""gobo2":["open","2 Star"]"#), "{}", look());
+    assert!(set(json!({ "gobo2": "2 Star", "gobo2_spin": -1.5 })).0);
+    assert_eq!((hand("goboRotationMode2"), hand("goboRotationSpeed2")), (Some(Value::State("rotatingCCW".into())), Some(Value::Num(1.5))));
+    assert!(look().contains(r#""gobo2_spin":-1.5"#));
+    assert!(set(json!({ "gobo2_angle": 90 })).0);
+    assert_eq!((hand("goboRotationMode2"), hand("goboAngle2")), (Some(Value::State("indexed".into())), Some(Value::Num(90.0))));
+    assert!(set(json!({ "prism": "3-facet", "prism_spin": 0.5 })).0);
+    assert!(set(json!({ "prism_spin": 0 })).0);
+    assert_eq!(hand("prismRotationMode1"), Some(Value::State("stopped".into())));
+    assert!(set(json!({ "gobo2": "open", "gobo2_spin": 0, "gobo2_angle": 10 })).0);
+    // What the light does not have is refused, with what it has.
+    assert!(set(json!({ "gobo2": "7 Moon" })).1.contains("2 Star"));
+    for bad in [json!({ "gobo_spin": 1 }), json!({ "gobo2_spin": 99 }), json!({ "gobo2_angle": 999 }), json!({ "gobo2_spin": 1, "gobo2_angle": 9 }), json!({ "gobo3": "open" })] {
+        assert!(!set(bad.clone()).0, "took {bad}");
+    }
+}
+
+#[test]
+fn assistant_knows_the_stage() {
+    let mut s = Show::default();
+    let profile = patch::generic().into_iter().find(|p| p.name == "Dimmer").unwrap();
+    s.add_lights(patch::NewLights { profile, mode: 0, name: "D1".into(), count: 3, pixels: 1, universe: 1, address: 0 }).unwrap();
+    let ids: Vec<Uuid> = s.fixtures.iter().map(|f| f.id).collect();
+    s.place_lights(&[(ids[0], 0.0, 100.0), (ids[1], 100.0, 100.0), (ids[2], 50.0, 0.0)]).unwrap();
+    let (live, _) = Live::start(Arc::new(s));
+    let ask = |allow: bool, name: &str, a: Json| {
+        let r = mcp::rpc(&live, allow, &json!({ "id": 1, "method": "tools/call", "params": { "name": name, "arguments": a } })).unwrap()["result"].clone();
+        (r["isError"].as_bool().unwrap(), r["content"][0]["text"].as_str().unwrap().to_string())
+    };
+    let ok = |name: &str, a: Json| {
+        let (bad, text) = ask(true, name, a);
+        assert!(!bad, "{name}: {text}");
+        text
+    };
+    assert!(ask(false, "add_to_stage", json!({ "kind": "truss" })).0, "switched off");
+    ok("add_to_stage", json!({ "kind": "truss", "name": "Back truss", "plan": [50, 104], "size": [140, 6], "height_m": 4 }));
+    ok("add_to_stage", json!({ "kind": "drums", "plan": [0, 60] }));
+    ok("add_to_stage", json!({ "kind": "audience" }));
+    let rig: Json = serde_json::from_str(&ok("list_fixtures", json!({}))).unwrap();
+    let at = &rig[0]["position"];
+    assert_eq!((&at["hangs_on"], &at["height_m"]), (&json!("Back truss"), &json!(4.0)));
+    assert_eq!(at["near"][0], json!({ "name": "Drums", "is": "further down" }));
+    assert!(rig[2]["position"].get("hangs_on").is_none());
+    let all: Json = serde_json::from_str(&ok("list_stage", json!({}))).unwrap();
+    assert_eq!(all["things"][0]["lights"], json!(["D1", "D2"]));
+    assert!(all["things"][2]["y"].as_f64().unwrap() < 0.0, "the audience is below the lights: {all}");
+    for bad in [json!({ "thing": "Piano" }), json!({ "thing": "Drums", "size": [0, 4] }), json!({ "thing": "Drums", "plan": [1] }), json!({ "thing": "Drums", "kind": "picture" })] {
+        assert!(ask(true, "edit_stage", bad.clone()).0, "{bad}");
+    }
+    ok("edit_stage", json!({ "thing": "drums", "name": "Kit", "plan": [100, 60], "rotation_deg": -90 }));
+    let kit = live.show().stage.iter().find(|o| o.name == "Kit").cloned().unwrap();
+    assert_eq!((kit.x, kit.rotation_deg), (100.0, 270.0));
+    ok("remove_from_stage", json!({ "thing": "Kit" }));
+    assert_eq!(live.show().stage.len(), 2);
+    ok("undo", json!({}));
+    assert_eq!(live.show().stage.len(), 3);
+    live.stop();
+}
+
+#[test]
+fn assistant_draws_curves_and_paths() {
+    use lichtwerk_core::motion::{Curve, PathKind};
+    let mut s = Show::default();
+    for what in ["Dimmer", "Moving head"] {
+        let profile = patch::generic().into_iter().find(|p| p.name == what).unwrap();
+        let (universe, address) = s.free_address(64);
+        s.add_lights(patch::NewLights { profile, mode: 0, name: format!("{}1", &what[..1]), count: 2, pixels: 1, universe, address }).unwrap();
+    }
+    s.pages = show().pages;
+    s.pages.iter_mut().for_each(|p| (p.cues, p.frames, p.cuelist) = Default::default());
+    let (live, _) = Live::start(Arc::new(s));
+    let ask = |name: &str, a: Json| {
+        let r = mcp::rpc(&live, true, &json!({ "id": 1, "method": "tools/call", "params": { "name": name, "arguments": a } })).unwrap()["result"].clone();
+        (r["isError"].as_bool().unwrap(), r["content"][0]["text"].as_str().unwrap().to_string())
+    };
+    let ok = |name: &str, a: Json| {
+        let (bad, text) = ask(name, a);
+        assert!(!bad, "{name}: {text}");
+        text
+    };
+    ok("create_effect", json!({ "effect": "own_curve", "fixtures": ["D1", "D2"], "name": "Pulse", "curve": [[0, 0], [0.2, 1], [1, 0]], "smooth": true }));
+    ok("create_effect", json!({ "effect": "own_path", "fixtures": ["M1", "M2"], "name": "Way", "path": [[-20, 30], [20, 30], [0, 60]], "path_style": "line" }));
+    let shape = |name: &str| {
+        let show = live.show();
+        let p = show.presets.values().find(|p| p.name == name).unwrap();
+        let PresetBody::Look { effects, .. } = &p.body else { panic!() };
+        effects[0].shape.clone()
+    };
+    assert!(matches!(shape("Pulse"), EffectShape::Level { curve, .. } if curve.points[1] == (0.2, 1.0) && curve.curved == [true, true]));
+    assert!(matches!(shape("Way"), EffectShape::Path { path, .. } if path.points.len() == 3 && path.kind == PathKind::Line));
+    let list = ok("list_presets", json!({}));
+    assert!(list.contains("[0.2,1.0]") && list.contains("[20.0,30.0]"), "{list}");
+    for bad in [
+        json!({ "preset": "Pulse", "curve": [[0, 0], [1, 2]] }), json!({ "preset": "Pulse", "curve": [[0.5, 0], [1, 1]] }), json!({ "preset": "Pulse", "path": "star" }),
+        json!({ "preset": "Way", "path": [[0, 0]] }), json!({ "preset": "Way", "path": "heart" }), json!({ "preset": "Way", "curve": "sine" }),
+    ] {
+        assert!(ask("edit_effect", bad.clone()).0, "{bad}");
+    }
+    ok("edit_effect", json!({ "preset": "Way", "path": "star" }));
+    assert!(matches!(shape("Way"), EffectShape::Path { path, .. } if path.points.len() == 5));
+    ok("create_cue", json!({ "name": "Go", "presets": ["Pulse"] }));
+    ok("edit_cue", json!({ "cue": "Go", "fade_in_curve": "smooth", "fade_out_curve": [[0, 0], [0.5, 0.9], [1, 1]] }));
+    let cue = || live.show().cues.values().next().unwrap().clone();
+    assert_eq!((cue().fade_in_curve, cue().fade_out_curve.map(|c| c.points.len())), (Curve::fade("smooth"), Some(3)));
+    assert!(ok("list_cues", json!({})).contains("\"fade_in_curve\":\"smooth\""));
+    assert!(ask("edit_cue", json!({ "cue": "Go", "fade_in_curve": [[0, 0.5], [1, 1]] })).0);
+    ok("edit_cue", json!({ "cue": "Go", "fade_in_curve": "straight" }));
+    assert_eq!(cue().fade_in_curve, None);
+    ok("create_sequence", json!({ "name": "Both", "steps": [{ "preset": "Pulse" }, { "preset": "Way" }], "fade_curve": "steps" }));
+    live.stop();
+}
+
+/// In a cuelist the cue that is left says how, as it does for the time.
+#[test]
+fn a_cuelist_fades_as_the_cue_it_leaves() {
+    use lichtwerk_core::motion::Curve;
+    let mut s = show();
+    let intro = s.cues.get_mut(&id(40)).unwrap();
+    intro.fade_out = 600.0;
+    intro.fade_out_curve = Some(Curve::straight(&[(0.0, 0.0), (0.0, 0.5), (1.0, 1.0)]));
+    let (live, _) = Live::start(Arc::new(s));
+    live.apply(Command::Page { page: "Songs".into(), fade: Some(0.0) }).unwrap();
+    live.apply(Command::Go { page: Some("Songs".into()), back: false, fade: None }).unwrap();
+    live.apply(Command::Go { page: Some("Songs".into()), back: false, fade: None }).unwrap();
+    std::thread::sleep(Duration::from_millis(120));
+    // Straight, the new cue would still be next to nothing.
+    let level = |n: u128| live.read(|e| e.resolved()[&id(n)][0].get(&Prop::Dimmer).and_then(Value::num)).unwrap_or(0.0);
+    assert!((level(12) - 0.5).abs() < 0.01 && (level(11) - 0.5).abs() < 0.01, "{} {}", level(12), level(11));
+    live.stop();
+}
+
+/// Stands in for Ableton Link.
+#[derive(Default)]
+struct Band {
+    on: bool,
+    peers: usize,
+    bpm: f64,
+    /// Where the beat is; it stands still.
+    beat: f64,
+    offers: Vec<f64>,
+}
+
+struct Wire(Arc<std::sync::Mutex<Band>>);
+
+impl lichtwerk_live::BeatSource for Wire {
+    fn enable(&mut self, on: bool) {
+        self.0.lock().unwrap().on = on;
+    }
+    fn peers(&self) -> usize {
+        self.0.lock().unwrap().peers
+    }
+    fn beat(&mut self) -> (f64, f64) {
+        let b = self.0.lock().unwrap();
+        (b.bpm, b.beat)
+    }
+    fn offer(&mut self, bpm: f64, beat: f64) {
+        let mut b = self.0.lock().unwrap();
+        (b.bpm, b.beat) = (bpm, beat);
+        b.offers.push(bpm);
+    }
+}
+
+#[test]
+fn follows_a_shared_beat() {
+    let (live, _) = Live::start(Arc::new(show()));
+    assert!(live.set_link(true).is_err(), "nothing to follow");
+    let band = Arc::new(std::sync::Mutex::new(Band::default()));
+    live.share_beat(Box::new(Wire(band.clone())));
+    let frames = || std::thread::sleep(Duration::from_millis(100));
+    frames();
+    let on = || band.lock().unwrap().on;
+    assert!(!on() && live.link_peers().is_none(), "silent until asked for");
+    let offers = || band.lock().unwrap().offers.clone();
+    live.apply(Command::Tempo { bpm: 100.0 }).unwrap();
+    let ask = |a: Json| {
+        let r = mcp::rpc(&live, true, &json!({ "id": 1, "method": "tools/call", "params": { "name": "set_global", "arguments": a } })).unwrap()["result"].clone();
+        (r["isError"].as_bool().unwrap(), r["content"][0]["text"].as_str().unwrap().to_string())
+    };
+    assert!(!ask(json!({ "follow_link": true })).0);
+    frames();
+    // Alone, the tempo is still set here, and offered to others.
+    assert_eq!((offers(), live.link_peers()), (vec![100.0], Some(0)));
+    live.apply(Command::Tempo { bpm: 110.0 }).unwrap();
+    live.beat_at(90.0, live.now());
+    frames();
+    assert_eq!((offers(), live.read(|e| e.bpm)), (vec![100.0, 110.0], 110.0));
+    {
+        let mut b = band.lock().unwrap();
+        (b.peers, b.bpm, b.beat) = (1, 128.0, 1002.5);
+    }
+    frames();
+    let (bpm, beat) = live.read(|e| (e.bpm, e.beat(live.now())));
+    assert!(bpm == 128.0 && (beat.rem_euclid(4.0) - 2.5).abs() < 0.2 && beat < 10.0, "{bpm} {beat}");
+    // Nobody here changes the tempo of the music.
+    assert!(live.apply(Command::Tap).is_err() && ask(json!({ "bpm": 60 })).1.contains("Ableton Link"));
+    assert_eq!(offers().len(), 2);
+    assert_eq!(live.state_json()["ableton_link"], json!({ "on": true, "other_programs": 1 }));
+    live.undo(false).unwrap();
+    frames();
+    assert!(!on() && live.link_peers().is_none());
+    live.apply(Command::Tempo { bpm: 60.0 }).unwrap();
+    live.stop();
+}

@@ -1,0 +1,239 @@
+//! Light types written for these tests, in the format of the library.
+
+use lichtwerk_core::{patch::NewLights, *};
+use lichtwerk_ofl::{import, is_light_type, read};
+use std::{io::Write, sync::Arc};
+
+fn par() -> String {
+    r##"{
+      "$schema": "https://example.org/fixture.json", "name": "Test Par", "manufacturerKey": "acme-lights", "categories": ["Color Changer"],
+      "availableChannels": {
+        "Dimmer": { "capability": { "type": "Intensity" } },
+        "Red": { "capability": { "type": "ColorIntensity", "color": "Red" } },
+        "Green": { "capability": { "type": "ColorIntensity", "color": "Green" } },
+        "Blue": { "capability": { "type": "ColorIntensity", "color": "Blue" } },
+        "Warm": { "capability": { "type": "ColorIntensity", "color": "Warm White" } },
+        "Shutter": { "capabilities": [
+          { "dmxRange": [0, 9], "type": "ShutterStrobe", "shutterEffect": "Closed" },
+          { "dmxRange": [10, 19], "type": "ShutterStrobe", "shutterEffect": "Open" },
+          { "dmxRange": [20, 200], "type": "ShutterStrobe", "shutterEffect": "Strobe", "speedStart": "1Hz", "speedEnd": "20Hz" },
+          { "dmxRange": [201, 255], "type": "ShutterStrobe", "shutterEffect": "Strobe", "soundControlled": true } ] },
+        "Program": { "defaultValue": 5, "capabilities": [
+          { "dmxRange": [0, 9], "type": "NoFunction", "switchChannels": { "Extra": "Warm" } },
+          { "dmxRange": [10, 255], "type": "Effect", "effectName": "Auto", "switchChannels": { "Extra": "Speed" } } ] },
+        "Speed": { "capability": { "type": "EffectSpeed", "speedStart": "slow", "speedEnd": "fast" } }
+      },
+      "modes": [
+        { "name": "8-channel", "channels": ["Dimmer", "Red", "Green", "Blue", "Shutter", "Program", "Extra", null] },
+        { "name": "4-channel", "channels": ["Red", "Green", "Blue", "Speed"] }
+      ] }"##.into()
+}
+
+const HEAD: &str = include_str!("files/spot.json");
+
+const MATRIX: &str = include_str!("files/panel.json");
+
+/// One light of this type at address 1, with these values, to DMX.
+fn dmx(p: &Profile, mode: usize, set: &[(Prop, Value)]) -> Vec<u8> {
+    let mut s = Show::default();
+    let id = s.add_lights(NewLights { profile: p.clone(), mode, name: "L".into(), count: 1, pixels: 1, universe: 1, address: 0 }).unwrap()[0];
+    let n = p.modes[mode].footprint as usize;
+    let mut e = Engine::new(Arc::new(s));
+    e.overrides.insert(id, FixtureLook { all: set.iter().cloned().collect(), ..Default::default() });
+    e.tick(0.0)[&1][..n].to_vec()
+}
+
+#[test]
+fn gobos_and_prisms_turn() {
+    let p = import(include_bytes!("files/turner.json"), None).unwrap();
+    assert!(!p.comments.as_deref().unwrap_or("").contains("Not controllable"), "{:?}", p.comments);
+    let other = |s: &str| Prop::Other(s.into());
+    let base = [(Prop::Gobo(1), state("2 Star")), (other("prismType1"), state("3-facet"))];
+    let with = |more: &[(Prop, Value)]| dmx(&p, 0, &[&base[..], more].concat());
+    // At rest nothing turns, with or without a gobo in the beam.
+    assert_eq!(dmx(&p, 0, &[]), [49, 191, 49, 4, 128]);
+    assert_eq!(with(&[]), [49, 191, 177, 132, 128]);
+    let gobo = |mode: &str, k: &str, v: f64| with(&[(other("goboRotationMode2"), state(mode)), (other(k), Value::Num(v))])[1];
+    assert_eq!(gobo("rotatingCW", "goboRotationSpeed2", 2.0), 128);
+    assert_eq!(gobo("rotatingCCW", "goboRotationSpeed2", 2.0), 255);
+    assert_eq!(gobo("indexed", "goboAngle2", 180.0), 63);
+    let prism = |mode: &str, v: f64| with(&[(other("prismRotationMode1"), state(mode)), (other("prismRotationSpeed1"), Value::Num(v))])[4];
+    assert_eq!((prism("rotatingCCW", 1.0), prism("rotatingCW", 1.0), prism("stopped", 0.0)), (0, 255, 128));
+}
+
+fn state(s: &str) -> Value {
+    Value::State(s.into())
+}
+
+#[test]
+fn par_with_a_shutter() {
+    let p = import(par().as_bytes(), None).unwrap();
+    assert_eq!((p.manufacturer.as_str(), p.name.as_str(), p.mode_label(0).as_str()), ("Acme Lights", "Test Par", "8-channel"));
+    assert_eq!(p.id, import(par().as_bytes(), None).unwrap().id, "the same file gives the same type");
+    // Dark but ready: shutter open, program off at its default.
+    assert_eq!(dmx(&p, 0, &[]), [0, 255, 255, 255, 14, 5, 0, 0]);
+    let on = [(Prop::Dimmer, Value::Num(1.0)), (Prop::Color, Value::Rgb([1.0, 0.0, 0.0])), (Prop::WarmWhite, Value::Num(1.0))];
+    assert_eq!(dmx(&p, 0, &on), [255, 255, 0, 0, 14, 5, 255, 0], "the changing channel is warm white while the program is off");
+    let strobe = [(Prop::Shutter, state("strobe")), (Prop::StrobeSpeed, Value::Num(20.0))];
+    assert_eq!(dmx(&p, 0, &strobe)[4], 200);
+    assert_eq!(dmx(&p, 0, &[(Prop::Shutter, state("closed"))])[4], 4);
+    // Without a dimmer the colours dim.
+    assert_eq!(dmx(&p, 1, &[(Prop::Dimmer, Value::Num(0.5))]), [127, 127, 127, 0]);
+    assert!(p.comments.unwrap().contains("Program"));
+}
+
+#[test]
+fn moving_head_with_wheels() {
+    let p = import(HEAD.as_bytes(), Some("acme")).unwrap();
+    assert_eq!((p.manufacturer.as_str(), p.pan_range, p.tilt_range), ("Acme", 530.0, 280.0));
+    let d = dmx(&p, 0, &[(Prop::Pan, Value::Num(0.0)), (Prop::Tilt, Value::Num(140.0)), (Prop::Dimmer, Value::Num(1.0))]);
+    assert_eq!(d[..4], [127, 255, 255, 255]);
+    assert_eq!((d[4], d[5]), (4, 49), "wheels rest open");
+    assert_eq!((d[7], d[8]), (127, 0), "full is the end of the dimming half, not the strobe above it");
+    let look = |prop, v| dmx(&p, 0, &[(prop, v)]);
+    assert_eq!(look(Prop::ColorWheel(0), state("#0000ff"))[4], 34);
+    assert_eq!(look(Prop::ColorWheel(0), state("#ff0000/#0000ff"))[4], 24);
+    assert_eq!(look(Prop::Gobo(0), state("2 Stars"))[5], 149);
+    assert_eq!(look(Prop::Gobo(0), state("Gobo 3"))[5], 227);
+    assert_eq!((look(Prop::Zoom, Value::Num(8.0))[6], look(Prop::Zoom, Value::Num(40.0))[6]), (255, 0), "this zoom runs from wide to narrow");
+}
+
+#[test]
+fn matrix_of_leds() {
+    let p = import(MATRIX.as_bytes(), None).unwrap();
+    let beams = |m: usize| p.modes[m].channels.iter().map(|c| c.beams.clone()).collect::<Vec<_>>();
+    let one = |v: &[u16]| v.iter().map(|b| vec![*b]).collect::<Vec<_>>();
+    assert_eq!(p.modes.iter().map(|m| m.footprint).collect::<Vec<_>>(), [13, 12, 3]);
+    assert_eq!(beams(0)[1..], one(&[0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5]));
+    assert_eq!(beams(1)[..6], one(&[0, 3, 1, 4, 2, 5]), "down first, then across");
+    assert_eq!(beams(2), [vec![0, 3], vec![1, 2, 4, 5], vec![0, 1, 2]]);
+    let mut s = Show::default();
+    s.add_lights(NewLights { profile: p, mode: 0, name: String::new(), count: 2, pixels: 1, universe: 1, address: 0 }).unwrap();
+    assert_eq!(s.fixtures[0].columns, 3);
+}
+
+#[test]
+fn files_and_zips() {
+    assert!(is_light_type(MATRIX.as_bytes()));
+    assert!(!is_light_type(&serde_json::to_vec(&Show::default()).unwrap()));
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+    let o = zip::write::SimpleFileOptions::default();
+    for (name, text) in [("manufacturers.json", r#"{"acme-lights":{"name":"ACME"},"other":{"name":"The Other"}}"#), ("acme-lights/par.json", &par()),
+        ("other/spot.json", HEAD), ("other/broken.json", r#"{"name":"Broken","modes":[],"availableChannels":{}}"#), ("readme.txt", "hello")] {
+        zip.start_file(name, o).unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+    }
+    let found = read(&zip.finish().unwrap().into_inner()).unwrap();
+    assert_eq!(found.types.iter().map(|p| (p.manufacturer.as_str(), p.name.as_str())).collect::<Vec<_>>(), [("ACME", "Test Par"), ("The Other", "Test Spot")]);
+    assert_eq!(found.problems.len(), 1);
+    assert!(read(b"PK\x03\x04 not really").is_err());
+}
+
+/// Files may be damaged or hostile; that must never stop the lights.
+#[test]
+fn bent_files_do_not_crash() {
+    for text in [par().as_str(), HEAD, MATRIX] {
+        for (from, to) in [("255", "99999999999"), ("[0,", "[70000,"), ("\"slotNumber\": 2", "\"slotNumber\": -1e300"), ("3, 2, 1", "0, 900, 900"), ("deg", ""),
+            ("\"Extra\": \"Warm\"", "\"Extra\": \"Extra\""), ("\"type\"", "\"kind\""), ("\"slots\": [", "\"slots\": [], \"x\": ["), ("8bit", "0bit"), ("=1", "é")] {
+            if let Ok(p) = import(text.replace(from, to).as_bytes(), None) {
+                for m in 0..p.modes.len() {
+                    dmx(&p, m, &[(Prop::Dimmer, Value::Num(1.0)), (Prop::Gobo(0), state("2 Stars"))]);
+                }
+            }
+        }
+        for cut in (0..text.len()).step_by(37).filter(|i| text.is_char_boundary(*i)) {
+            assert!(import(&text.as_bytes()[..cut], None).is_err());
+        }
+    }
+}
+
+#[test]
+fn switches_and_fixed_steps_are_not_faders() {
+    let one = |caps: &str| import(format!(r#"{{"name":"L","modes":[{{"name":"M","channels":["A"]}}],"availableChannels":{{"A":{{"capabilities":[{caps}]}}}}}}"#).as_bytes(), None).unwrap();
+    let step = |from: u8, to: u8, b: &str| format!(r#"{{"dmxRange":[{from},{to}],"type":"Intensity","brightness":"{b}"}}"#);
+    let switch = one(&[step(0, 127, "off"), step(128, 255, "bright")].join(","));
+    assert_eq!((dmx(&switch, 0, &[]), dmx(&switch, 0, &[(Prop::Dimmer, Value::Num(1.0))])), (vec![0], vec![255]));
+    let shows = one(&[step(0, 99, "off"), r#"{"dmxRange":[100,255],"type":"Effect","effectName":"Show"}"#.into()].join(","));
+    assert!(!shows.lights_up(0));
+    assert_eq!(dmx(&shows, 0, &[(Prop::Dimmer, Value::Num(1.0))]), [0]);
+}
+
+/// A GDTF file with this description.
+fn gdtf(xml: &str) -> Vec<u8> {
+    let mut z = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+    let o = zip::write::SimpleFileOptions::default();
+    z.start_file("thumbnail.png", o).unwrap();
+    z.write_all(b"x").unwrap();
+    z.start_file("description.xml", o).unwrap();
+    z.write_all(xml.as_bytes()).unwrap();
+    z.finish().unwrap().into_inner()
+}
+
+#[test]
+fn gdtf_moving_head() {
+    let file = gdtf(include_str!("files/beam.xml"));
+    let found = read(&file).unwrap();
+    let p = &found.types[0];
+    assert_eq!((found.types.len(), p.manufacturer.as_str(), p.name.as_str(), p.pan_range, p.tilt_range), (1, "Acme", "Test Beam 7", 540.0, 260.0));
+    assert_eq!((p.modes.len(), p.modes[0].footprint, p.id), (1, 16, read(&file).unwrap().types[0].id));
+    let about = p.comments.as_deref().unwrap();
+    assert!(about.contains("Lamp Control") && about.contains("\"Empty\" is left out"), "{about}");
+    let n = Value::Num;
+    let set = |more: &[(Prop, Value)]| dmx(p, 0, &[&[(Prop::Tilt, n(0.0)), (Prop::Dimmer, n(1.0))], more].concat());
+    // Shutter open, wheels open, zoom at the end of its channel, lamp control at its default.
+    assert_eq!(set(&[]), [127, 255, 127, 255, 23, 255, 255, 4, 4, 128, 31, 255, 7, 0, 0, 0]);
+    let d = set(&[(Prop::Shutter, state("strobe")), (Prop::StrobeSpeed, n(20.0)), (Prop::ColorWheel(0), state("#0000ff")), (Prop::Zoom, n(4.0)), (Prop::Color, Value::Rgb([0.0, 1.0, 1.0])), (Prop::Frost, n(1.0))]);
+    assert_eq!([d[4], d[7], d[11], d[13], d[15]], [199, 24, 255, 255, 255]);
+    assert_eq!(set(&[(Prop::Shutter, state("closed"))])[4], 7);
+    // The gobo turns once it is in, though the file says so only for then.
+    let other = |s: &str| Prop::Other(s.into());
+    let gobo = |mode: &str, k: &str, v: f64| set(&[(Prop::Gobo(0), state("2 Dots")), (other("goboRotationMode1"), state(mode)), (other(k), n(v))])[8..10].to_vec();
+    assert_eq!(gobo("indexed", "goboAngle1", 360.0), [14, 127]);
+    assert_eq!(gobo("rotatingCW", "goboRotationSpeed1", 2.0), [14, 130]);
+    assert_eq!(gobo("rotatingCCW", "goboRotationSpeed1", 2.0), [14, 255]);
+    assert_eq!(set(&[(other("prismType1"), state("8-facet"))])[10], 159);
+}
+
+#[test]
+fn gdtf_pixels() {
+    let mut z = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+    for (name, xml) in [("Acme@Panel.gdtf", include_str!("files/panel.xml")), ("Acme@Broken.gdtf", "<GDTF/>")] {
+        z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(&gdtf(xml)).unwrap();
+    }
+    // Several in one zip file, as in an MVR file.
+    let found = read(&z.finish().unwrap().into_inner()).unwrap();
+    assert_eq!((found.types.len(), found.problems.len()), (1, 1));
+    let p = &found.types[0];
+    // Two LEDs that share their channels are one; the strobe has an address
+    // of its own and comes last.
+    assert_eq!((p.columns, p.modes[0].footprint), (4, 26));
+    assert!(p.comments.as_deref().unwrap().contains("start addresses of their own"));
+    let mut s = Show::default();
+    let id = s.add_lights(NewLights { profile: p.clone(), mode: 0, name: "L".into(), count: 1, pixels: 1, universe: 1, address: 0 }).unwrap()[0];
+    assert_eq!(s.beam_count(&s.fixtures[0]), 8);
+    let mut e = Engine::new(Arc::new(s));
+    let red = |c: [f64; 3]| [(Prop::Color, Value::Rgb(c))].into();
+    e.overrides.insert(id, FixtureLook { all: [(Prop::Dimmer, Value::Num(1.0)), (Prop::Color, Value::Rgb([0.0; 3]))].into(), beams: [(5, red([1.0, 0.0, 0.0]))].into() });
+    let d = e.tick(0.0)[&1];
+    let on: Vec<usize> = (0..26).filter(|i| d[*i] > 0).collect();
+    assert_eq!(on, [0, 1 + 5 * 3], "second row, second from the left");
+}
+
+#[test]
+fn bent_gdtf_files_do_not_crash() {
+    for xml in [include_str!("files/beam.xml"), include_str!("files/panel.xml")] {
+        let words: Vec<(usize, &str)> = xml.match_indices('"').collect::<Vec<_>>().chunks(2).filter(|c| c.len() == 2).map(|c| (c[0].0 + 1, &xml[c[0].0 + 1..c[1].0])).collect();
+        for (at, word) in &words {
+            for new in ["", "-1", "99999999999", "0/9", "None", "Pixel", "Base", "Gobo1Pos", "nan", "{1}"] {
+                let bent = format!("{}{new}{}", &xml[..*at], &xml[at + word.len()..]);
+                if let Ok(f) = read(&gdtf(&bent)) {
+                    f.types.iter().for_each(|p| assert!(p.modes.iter().all(|m| m.footprint <= 512)));
+                }
+            }
+        }
+    }
+    // A part that contains itself.
+    let ring = include_str!("files/panel.xml").replace(r#"<Beam Name="LED B"/>"#, r#"<GeometryReference Name="Again" Geometry="Pixel"/>"#);
+    let _ = read(&gdtf(&ring));
+}

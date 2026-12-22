@@ -1,0 +1,322 @@
+use anyhow::{bail, Context, Result};
+use clap::{Args, Parser, Subcommand};
+use lichtwerk_core::{Engine, Show};
+use lichtwerk_live::{mcp, osc, BoxedOutput, Live};
+use lichtwerk_output::{ArtNet, EnttecPro, Sacn};
+use std::{
+    net::Ipv4Addr,
+    path::{Path, PathBuf},
+    sync::{atomic::AtomicBool, Arc},
+    time::{Duration, Instant},
+};
+
+#[derive(Parser)]
+#[command(name = "lichtwerk", version, about = "Open lighting control")]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Show what is in a project: patch, positions, cues, import warnings
+    Inspect { file: PathBuf },
+    /// Convert a Lightkey project to Lichtwerk JSON
+    Convert { file: PathBuf, output: PathBuf },
+    /// List USB serial ports
+    Ports,
+    /// Print the DMX of a cue (name or id) at given times as JSON, without sending it
+    Render {
+        file: PathBuf,
+        #[arg(long)]
+        cue: String,
+        #[arg(long, value_delimiter = ',', default_value = "0")]
+        at: Vec<f64>,
+        /// Fade time; the cue's own if omitted
+        #[arg(long)]
+        fade: Option<f64>,
+    },
+    /// Download the Open Fixture Library, so shows can use its light types
+    GetLights,
+    /// Add light types from files: GDTF, MVR, Open Fixture Library or zip
+    AddLights {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+    },
+    /// Run a show without a window, controlled by OSC and AI. Ends with Ctrl-C
+    Serve {
+        file: PathBuf,
+        #[command(flatten)]
+        outputs: Outputs,
+        /// Address for OSC; 0.0.0.0 accepts it from the network
+        #[arg(long, default_value = "127.0.0.1")]
+        listen: std::net::IpAddr,
+        #[arg(long, default_value_t = osc::PORT)]
+        osc_port: u16,
+        #[arg(long, default_value_t = mcp::PORT)]
+        ai_port: u16,
+        /// AI may look, but not change anything
+        #[arg(long)]
+        ai_read_only: bool,
+    },
+    /// Play cues. Prints DMX unless an output is given
+    Play(Play),
+}
+
+#[derive(Args)]
+struct Play {
+    file: PathBuf,
+    /// Cue name; repeat to run several at once
+    #[arg(long = "cue", required = true)]
+    cues: Vec<String>,
+    /// Stop after this many seconds
+    #[arg(long, default_value_t = 5.0)]
+    seconds: f64,
+    #[arg(long, default_value_t = 1.0)]
+    master: f64,
+    #[arg(long, default_value_t = 120.0)]
+    bpm: f64,
+    #[command(flatten)]
+    outputs: Outputs,
+}
+
+#[derive(Args)]
+struct Outputs {
+    /// Send Art-Net to this address
+    #[arg(long)]
+    artnet: Option<Ipv4Addr>,
+    /// Send sACN to this address
+    #[arg(long)]
+    sacn: Option<Ipv4Addr>,
+    /// Send sACN multicast
+    #[arg(long, conflicts_with = "sacn")]
+    sacn_multicast: bool,
+    /// Serial port of an Enttec DMX USB Pro compatible interface
+    #[arg(long)]
+    enttec: Option<String>,
+    /// Universe sent to the USB interface
+    #[arg(long, default_value_t = 1)]
+    enttec_universe: u16,
+}
+
+impl Outputs {
+    fn open(&self, show: &Show) -> Result<Vec<(String, BoxedOutput)>> {
+        let mut out: Vec<(String, BoxedOutput)> = vec![];
+        if let Some(ip) = self.artnet {
+            out.push((format!("Art-Net {ip}"), Box::new(ArtNet::new(ip)?)));
+        }
+        if self.sacn.is_some() || self.sacn_multicast {
+            let prio = show.universes.first().map_or(100, |u| u.priority);
+            out.push(("sACN".into(), Box::new(Sacn::new(self.sacn, "Lichtwerk", prio)?)));
+        }
+        if let Some(port) = &self.enttec {
+            let o = EnttecPro::open(port, self.enttec_universe).with_context(|| format!("cannot open {port}"))?;
+            out.push((format!("USB {port}"), Box::new(o)));
+        }
+        Ok(out)
+    }
+}
+
+fn load(path: &Path) -> Result<(Show, Vec<String>)> {
+    let bytes = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+    if path.extension().is_some_and(|e| e == "json") {
+        return Ok((serde_json::from_slice(&bytes)?, vec![]));
+    }
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    let i = lichtwerk_lightkey::import(&name, &bytes)?;
+    Ok((i.show, i.warnings))
+}
+
+fn inspect(show: &Show, warnings: &[String]) {
+    println!("{}: {} fixtures, {} universes, {} presets, {} cues\n",
+        show.name, show.fixtures.len(), show.universes.len(), show.presets.len(), show.cues.len());
+    println!("{:<6} {:<34} {:>8} {:>4}  position", "name", "fixture", "address", "ch");
+    for f in &show.fixtures {
+        let model = show.profiles.get(&f.profile)
+            .map_or("?".into(), |p| format!("{} {}", p.manufacturer, p.name));
+        let pos = f.placement.as_ref().map_or("not placed".into(), |p| {
+            format!("x {:.0}, y {:.0}, home {:.0}°", p.x, p.y, p.home_deg)
+        });
+        println!("{:<6} {:<34} {:>8} {:>4}  {}", f.name, model,
+            format!("{}.{:03}", f.universe, f.address + 1), show.footprint(f), pos);
+    }
+    for page in &show.pages {
+        println!("\nPage \"{}\"", page.name);
+        for (kind, ids) in [("buttons", &page.cues), ("cuelist", &page.cuelist)] {
+            let names: Vec<_> = ids.iter().filter_map(|i| show.cues.get(i)).map(|c| c.name.as_str()).collect();
+            if !names.is_empty() {
+                println!("  {kind}: {}", names.join(", "));
+            }
+        }
+    }
+    for (title, list) in [("Patch problems", show.patch_problems()), ("Import warnings", warnings.to_vec())] {
+        if !list.is_empty() {
+            println!("\n{title}:");
+            list.iter().for_each(|w| println!("  - {w}"));
+        }
+    }
+}
+
+fn play(a: Play) -> Result<()> {
+    let (show, _) = load(&a.file)?;
+    let show = Arc::new(show);
+    let mut ids = vec![];
+    for name in &a.cues {
+        let hits: Vec<_> = show.cues.values().filter(|c| c.name.eq_ignore_ascii_case(name)).collect();
+        match hits[..] {
+            [] => bail!("no cue named \"{name}\"; see `lichtwerk inspect`"),
+            [c] => ids.push(c.id),
+            _ => {
+                eprintln!("{} cues are named \"{name}\", using the first", hits.len());
+                ids.push(hits[0].id);
+            }
+        }
+    }
+    let mut outputs = a.outputs.open(&show)?;
+
+    let mut engine = Engine::new(show);
+    engine.master = a.master.clamp(0.0, 1.0);
+    engine.bpm = a.bpm;
+    ids.iter().for_each(|id| { engine.activate(*id, 0.0, None); });
+
+    let period = Duration::from_millis(25);
+    let start = Instant::now();
+    let mut next = start;
+    let mut printed = -1.0;
+    while start.elapsed().as_secs_f64() < a.seconds {
+        let now = start.elapsed().as_secs_f64();
+        let frame = engine.tick(now);
+        for (u, dmx) in &frame {
+            for (_, o) in &mut outputs {
+                o.send(*u, dmx)?;
+            }
+        }
+        if outputs.is_empty() && now - printed >= 0.5 {
+            printed = now;
+            println!("t={now:.1}s");
+            for (u, dmx) in &frame {
+                for (row, c) in dmx.chunks(32).enumerate().filter(|(_, c)| c.iter().any(|v| *v > 0)) {
+                    let vals: Vec<_> = c.iter().map(|v| format!("{v:3}")).collect();
+                    println!("  u{u} {:>3}: {}", row * 32 + 1, vals.join(" "));
+                }
+            }
+        }
+        next += period;
+        std::thread::sleep(next.saturating_duration_since(Instant::now()));
+    }
+    // Leave the rig dark rather than holding the last look.
+    for u in engine.show().universes.iter().map(|u| u.number) {
+        for (_, o) in &mut outputs {
+            o.send(u, &[0; 512])?;
+        }
+    }
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    match Cli::parse().cmd {
+        Cmd::AddLights { files } => {
+            let mut library = lichtwerk_live::library::Library::open(&lichtwerk_live::library::folder().context("cannot tell where to keep the light types")?);
+            for f in files {
+                let bytes = std::fs::read(&f).with_context(|| format!("cannot read {}", f.display()))?;
+                let found = lichtwerk_ofl::read(&bytes).map_err(|e| anyhow::anyhow!("{}: {e}", f.display()))?;
+                found.problems.iter().for_each(|p| println!("Left out {p}"));
+                for p in &found.types {
+                    println!("{} {}", p.manufacturer, p.name);
+                    for i in 0..p.modes.len() {
+                        println!("  {}", p.mode_label(i));
+                    }
+                    p.comments.iter().for_each(|c| println!("  {c}"));
+                }
+                let n = library.add(found.types).map_err(|e| anyhow::anyhow!(e))?;
+                println!("{n} new in the library");
+            }
+        }
+        Cmd::GetLights => {
+            use lichtwerk_live::{download, library};
+            let dir = library::folder().context("cannot tell where to keep the light types")?;
+            let (live, _) = Live::start(Arc::new(Show::default()));
+            live.open_library(&dir);
+            let d = download::Download::start(live, download::URL);
+            loop {
+                match d.state() {
+                    download::State::Loading(_) => std::thread::sleep(std::time::Duration::from_millis(50)),
+                    download::State::Done(n) => {
+                        println!("{n} lights are ready in {}", dir.display());
+                        return Ok(());
+                    }
+                    download::State::Failed(e) => bail!(e),
+                    download::State::Cancelled => return Ok(()),
+                }
+            }
+        }
+        Cmd::Serve { file, outputs, listen, osc_port, ai_port, ai_read_only } => {
+            let (show, _) = load(&file)?;
+            let outs = outputs.open(&show)?;
+            let (live, thread) = Live::start(Arc::new(show));
+            live.share_beat(Box::new(lichtwerk_link::Link::default()));
+            if let Some(dir) = lichtwerk_live::library::folder() {
+                live.open_library(&dir);
+            }
+            if outs.is_empty() {
+                println!("No output given, nothing is sent to lights.");
+            }
+            for (name, o) in outs {
+                println!("Sending to {name}");
+                live.add_output(name, o);
+            }
+            println!("OSC on {}", osc::serve(live.clone(), (listen, osc_port).into()).context("cannot open the OSC port")?);
+            // The AI interface has no password, so it never leaves this computer.
+            let ai = mcp::serve(live.clone(), ([127, 0, 0, 1], ai_port).into(), Arc::new(AtomicBool::new(!ai_read_only)))
+                .context("cannot open the AI port")?;
+            let midi = lichtwerk_live::midi::Midi::serve(live.clone());
+            println!("AI (MCP) on http://{ai}/mcp");
+            let l = live.clone();
+            ctrlc::set_handler(move || l.stop())?;
+            // Devices are looked for in the background.
+            let mut known = vec![];
+            while !thread.is_finished() {
+                lichtwerk_live::midi::idle(std::time::Duration::from_millis(300));
+                let inputs = midi.status().inputs;
+                if inputs != known {
+                    println!("MIDI inputs: {}", inputs.join(", "));
+                    known = inputs;
+                }
+            }
+            thread.join().map_err(|_| anyhow::anyhow!("the engine stopped unexpectedly"))?;
+        }
+        Cmd::Inspect { file } => {
+            let (show, warnings) = load(&file)?;
+            inspect(&show, &warnings);
+        }
+        Cmd::Convert { file, output } => {
+            if output.exists() {
+                bail!("{} already exists", output.display());
+            }
+            let (show, warnings) = load(&file)?;
+            std::fs::write(&output, serde_json::to_vec_pretty(&show)?)?;
+            println!("Wrote {} ({} import warnings)", output.display(), warnings.len());
+        }
+        Cmd::Ports => {
+            let ports = lichtwerk_output::serial_ports();
+            if ports.is_empty() {
+                println!("No USB serial ports found.");
+            }
+            ports.iter().for_each(|(p, d)| println!("{p}  {d}"));
+        }
+        Cmd::Render { file, cue, at, fade } => {
+            let (show, _) = load(&file)?;
+            let id = show.cues.values().find(|c| c.name.eq_ignore_ascii_case(&cue) || c.id.to_string() == cue).map(|c| c.id)
+                .with_context(|| format!("no cue named \"{cue}\""))?;
+            let mut engine = Engine::new(Arc::new(show));
+            engine.activate(id, 0.0, fade);
+            for t in at {
+                let frame: std::collections::BTreeMap<_, _> =
+                    engine.tick(t).into_iter().map(|(u, d)| (u, d.to_vec())).collect();
+                println!("{}", serde_json::to_string(&frame)?);
+            }
+        }
+        Cmd::Play(p) => play(p)?,
+    }
+    Ok(())
+}

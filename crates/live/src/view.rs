@@ -1,0 +1,596 @@
+//! JSON views of the show for the UI and for AI clients.
+
+use std::sync::Arc;
+use lichtwerk_core::{effect::Kind, motion::{Curve, FADES}, stage::Thing, *};
+use serde_json::{json, Value as Json};
+use std::collections::BTreeMap;
+use uuid::Uuid;
+
+pub fn has(show: &Show, f: &Fixture, want: impl Fn(&Function) -> bool) -> bool {
+    show.mode(f).is_some_and(|(_, m)| m.channels.iter().any(|c| want(&c.function)))
+}
+
+pub fn physical(show: &Show, f: &Fixture, want: Function) -> Option<(f64, f64)> {
+    show.mode(f)?.1.channels.iter().find(|c| c.function == want)?.ranges.first()?.physical
+}
+
+pub fn states(show: &Show, f: &Fixture, want: Function) -> Vec<String> {
+    show.mode(f).into_iter()
+        .flat_map(|(_, m)| m.channels.iter())
+        .filter(|c| c.function == want)
+        .flat_map(|c| c.ranges.iter().filter_map(|r| r.state.clone()))
+        .collect()
+}
+
+/// The words for one wheel that puts something into the beam.
+pub struct Wheel {
+    /// What is in the beam, how fast it turns, to which angle it is turned.
+    pub keys: [&'static str; 3],
+    pub label: &'static str,
+    pub gobo: bool,
+    pub n: u8,
+}
+
+const fn wheel(gobo: bool, n: u8, label: &'static str, keys: [&'static str; 3]) -> Wheel {
+    Wheel { keys, label, gobo, n }
+}
+
+pub const WHEELS: [Wheel; 5] = [
+    wheel(true, 0, "Gobos", ["gobo", "gobo_spin", "gobo_angle"]),
+    wheel(true, 1, "Second gobo wheel", ["gobo2", "gobo2_spin", "gobo2_angle"]),
+    wheel(true, 2, "Third gobo wheel", ["gobo3", "gobo3_spin", "gobo3_angle"]),
+    wheel(false, 0, "Prism", ["prism", "prism_spin", "prism_angle"]),
+    wheel(false, 1, "Second prism", ["prism2", "prism2_spin", "prism2_angle"]),
+];
+
+/// What a wheel does now. A light without a value there is open and still.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Turned {
+    pub what: String,
+    /// Turns per second, to the left below 0.
+    pub spin: f64,
+    pub angle: Option<f64>,
+}
+
+impl Wheel {
+    fn function(&self) -> Function {
+        if self.gobo { Function::Gobo(self.n) } else { Function::Prism(self.n) }
+    }
+
+    fn rotation(&self) -> Function {
+        if self.gobo { Function::GoboRotation(self.n) } else { Function::PrismRotation(self.n) }
+    }
+
+    fn prop(&self, what: &str) -> Prop {
+        Prop::Other(format!("{}{what}{}", if self.gobo { "gobo" } else { "prism" }, self.n + 1))
+    }
+
+    fn slot(&self) -> Prop {
+        if self.gobo { Prop::Gobo(self.n) } else { self.prop("Type") }
+    }
+
+    /// "open" and everything else once.
+    fn choices(&self, show: &Show, f: &Fixture) -> Vec<String> {
+        if !has(show, f, |x| *x == self.function()) {
+            return vec![];
+        }
+        let mut out = vec!["open".to_string()];
+        for s in states(show, f, self.function()) {
+            if !out.contains(&s) {
+                out.push(s);
+            }
+        }
+        out
+    }
+
+    /// Fastest turns to the left and right per second.
+    fn spins(&self, show: &Show, f: &Fixture) -> Option<(f64, f64)> {
+        let (_, m) = show.mode(f)?;
+        let ranges = &m.channels.iter().find(|c| c.function == self.rotation())?.ranges;
+        let top = |s: &str| ranges.iter().find(|r| r.state.as_deref() == Some(s)).map_or(0.0, |r| r.physical.map_or(2.0, |(a, b)| a.max(b)));
+        Some((-top("rotatingCCW"), top("rotatingCW"))).filter(|r| r.0 < r.1)
+    }
+
+    fn angles(&self, show: &Show, f: &Fixture) -> Option<(f64, f64)> {
+        let want = if self.gobo { Function::GoboAngle(self.n) } else { Function::PrismAngle(self.n) };
+        has(show, f, |x| *x == want).then(|| physical(show, f, want).map_or((0.0, 360.0), |(a, b)| (a.min(b), a.max(b))))
+    }
+
+    pub fn now(&self, p: &Props) -> Turned {
+        let state = |k: Prop| match p.get(&k) { Some(Value::State(s)) => s.as_str(), _ => "" };
+        let num = |k: Prop| p.get(&k).and_then(Value::num);
+        let mode = state(self.prop("RotationMode"));
+        let speed = num(self.prop("RotationSpeed")).unwrap_or(0.0);
+        let what = state(self.slot());
+        Turned {
+            what: if what.is_empty() { "open".into() } else { what.into() },
+            spin: match mode { "rotatingCW" => speed, "rotatingCCW" => -speed, _ => 0.0 },
+            angle: num(self.prop("Angle")).filter(|_| mode == "indexed"),
+        }
+    }
+}
+
+/// A gobo or prism in words people read.
+pub fn wheel_name(state: &str) -> String {
+    let Some(name) = state.strip_prefix("builtin.") else {
+        return match state.strip_prefix("prism").map(str::parse::<u8>) {
+            Some(Ok(n)) => format!("{n}-facet"),
+            _ if state == "open" => "Open".into(),
+            _ => state.into(),
+        };
+    };
+    let words: Vec<&str> = name.split('_').map(|w| w.trim_end_matches(|c: char| c.is_ascii_digit())).filter(|w| !w.is_empty()).collect();
+    let mut c = words.join(" ");
+    if let Some(first) = c.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    c
+}
+
+/// What can be set on a fixture, in the words `set_fixtures` takes.
+pub fn controls(show: &Show, f: &Fixture) -> Json {
+    let mut c = serde_json::Map::new();
+    let mut put = |k: &str, v: Json| drop(c.insert(k.into(), v));
+    let level = json!("0..1");
+    // Lamps without a dimmer channel are dimmed through their colours.
+    if has(show, f, |x| matches!(x, Function::Dimmer | Function::Color(_))) {
+        put("dimmer", level.clone());
+    }
+    if has(show, f, |x| matches!(x, Function::Color(_))) {
+        put("color", json!("any, as #rrggbb"));
+    } else if has(show, f, |x| matches!(x, Function::ColorWheel(_))) {
+        put("color", json!({ "wheel": states(show, f, Function::ColorWheel(0)) }));
+    }
+    if let Some((p, _)) = show.mode(f) {
+        if has(show, f, |x| *x == Function::Pan) {
+            put("pan", json!({ "degrees": [-p.pan_range / 2.0, p.pan_range / 2.0] }));
+        }
+        if has(show, f, |x| *x == Function::Tilt) {
+            put("tilt", json!({ "degrees": [-p.tilt_range / 2.0, p.tilt_range / 2.0] }));
+        }
+    }
+    if let Some((a, b)) = physical(show, f, Function::Zoom) {
+        put("zoom", json!({ "degrees": [a.min(b), a.max(b)] }));
+    }
+    for (name, func) in [("focus", Function::Focus), ("iris", Function::Iris), ("frost", Function::Frost), ("fog", Function::Fog)] {
+        if has(show, f, |x| *x == func) {
+            put(name, level.clone());
+        }
+    }
+    let shutter = states(show, f, Function::Shutter);
+    if !shutter.is_empty() {
+        if shutter.iter().any(|s| s == "strobe") {
+            put("strobe_hz", json!("0 is off"));
+        }
+        put("shutter", json!(shutter));
+    }
+    for w in &WHEELS {
+        let choices = w.choices(show, f);
+        if choices.is_empty() {
+            continue;
+        }
+        put(w.keys[0], json!(choices));
+        if let Some((lo, hi)) = w.spins(show, f) {
+            put(w.keys[1], json!({ "turns_per_second": [lo, hi] }));
+        }
+        if let Some((lo, hi)) = w.angles(show, f) {
+            put(w.keys[2], json!({ "degrees": [lo, hi] }));
+        }
+    }
+    Json::Object(c)
+}
+
+pub fn rgb(s: &str) -> Option<[f64; 3]> {
+    let s = s.split('/').next()?.strip_prefix('#')?;
+    let n = u32::from_str_radix(s, 16).ok().filter(|_| s.len() == 6)?;
+    Some([16, 8, 0].map(|b| ((n >> b) & 255) as f64 / 255.0))
+}
+
+fn hex(c: [f64; 3]) -> String {
+    let [r, g, b] = c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+pub fn color_of(p: &Props) -> Option<String> {
+    p.iter().find_map(|(k, v)| match (k, v) {
+        (Prop::Color, Value::Rgb(c)) => Some(hex(*c)),
+        (Prop::ColorWheel(_), Value::State(s)) if rgb(s).is_some() => Some(s.split('/').next()?.into()),
+        _ => None,
+    })
+}
+
+/// Checks and converts values from a client. `color` works on every fixture
+/// that has colours: wheels take the nearest one they have.
+pub fn parse_values(show: &Show, f: &Fixture, values: &BTreeMap<String, Json>) -> Result<Props, String> {
+    let mut out = Props::new();
+    let allowed = controls(show, f);
+    for (key, v) in values {
+        if allowed.get(key).is_none() {
+            let can: Vec<_> = allowed.as_object().into_iter().flatten().map(|(k, _)| k.as_str()).collect();
+            return Err(format!("{} has no \"{key}\"; it has: {}", f.name, can.join(", ")));
+        }
+        let num = |lo: f64, hi: f64| match v.as_f64() {
+            Some(n) if (lo..=hi).contains(&n) => Ok(Value::Num(n)),
+            _ => Err(format!("{key} of {} must be a number from {lo} to {hi}", f.name)),
+        };
+        let half = |tilt: bool| show.mode(f).map_or(0.0, |(p, _)| if tilt { p.tilt_range } else { p.pan_range } / 2.0);
+        let state = |func: Function| match v.as_str() {
+            Some(s) if states(show, f, func.clone()).iter().any(|x| x == s) => Ok(Value::State(s.into())),
+            _ => Err(format!("{key} of {} must be one of: {}", f.name, states(show, f, func).join(", "))),
+        };
+        match key.as_str() {
+            "dimmer" => drop(out.insert(Prop::Dimmer, num(0.0, 1.0)?)),
+            "color" => {
+                let c = v.as_str().and_then(rgb).ok_or("color must look like #ff8800")?;
+                if has(show, f, |x| matches!(x, Function::Color(_))) {
+                    out.insert(Prop::Color, Value::Rgb(c));
+                } else {
+                    out.insert(Prop::ColorWheel(0), Value::State(hex(c)));
+                }
+            }
+            "pan" => drop(out.insert(Prop::Pan, num(-half(false), half(false))?)),
+            "tilt" => drop(out.insert(Prop::Tilt, num(-half(true), half(true))?)),
+            "zoom" => {
+                let (a, b) = physical(show, f, Function::Zoom).unwrap_or((0.0, 0.0));
+                out.insert(Prop::Zoom, num(a.min(b), a.max(b))?);
+            }
+            "focus" => drop(out.insert(Prop::Focus, num(0.0, 1.0)?)),
+            "iris" => drop(out.insert(Prop::Iris, num(0.0, 1.0)?)),
+            "frost" => drop(out.insert(Prop::Frost, num(0.0, 1.0)?)),
+            "fog" => drop(out.insert(Prop::Fog, num(0.0, 1.0)?)),
+            "shutter" => drop(out.insert(Prop::Shutter, state(Function::Shutter)?)),
+            "strobe_hz" => {
+                let hz = num(0.0, 25.0)?;
+                let on = hz.num() > Some(0.0);
+                out.insert(Prop::Shutter, Value::State(if on { "strobe" } else { "open" }.into()));
+                out.insert(Prop::StrobeSpeed, hz);
+            }
+            _ => {
+                let w = WHEELS.iter().find(|w| w.keys.contains(&key.as_str())).ok_or_else(|| format!("unknown value \"{key}\""))?;
+                let mode = |s: &str| (w.prop("RotationMode"), Value::State(s.into()));
+                if *key == w.keys[0] {
+                    let can = w.choices(show, f);
+                    let s = v.as_str().filter(|s| can.iter().any(|c| c == s)).ok_or_else(|| format!("{key} of {} must be one of: {}", f.name, can.join(", ")))?;
+                    out.insert(w.slot(), Value::State(s.into()));
+                } else if *key == w.keys[1] {
+                    let (lo, hi) = w.spins(show, f).unwrap_or_default();
+                    let turns = num(lo, hi)?.num().unwrap_or(0.0);
+                    out.extend([mode(if turns > 0.0 { "rotatingCW" } else if turns < 0.0 { "rotatingCCW" } else { "stopped" })]);
+                    out.insert(w.prop("RotationSpeed"), Value::Num(turns.abs()));
+                } else {
+                    if values.get(w.keys[1]).is_some_and(|v| v.as_f64() != Some(0.0)) {
+                        return Err(format!("{key} holds still, so leave {} out", w.keys[1]));
+                    }
+                    let (lo, hi) = w.angles(show, f).unwrap_or_default();
+                    out.insert(w.prop("Angle"), num(lo, hi)?);
+                }
+            }
+        }
+    }
+    // Whichever comes first, an angle means holding still at it.
+    for w in WHEELS.iter().filter(|w| values.contains_key(w.keys[2])) {
+        out.insert(w.prop("RotationMode"), Value::State("indexed".into()));
+    }
+    // Idle fixtures have a closed shutter, so raising the dimmer alone would stay dark.
+    let raised = out.get(&Prop::Dimmer).and_then(Value::num) > Some(0.0);
+    if raised && allowed.get("shutter").is_some() {
+        out.entry(Prop::Shutter).or_insert(Value::State("open".into()));
+    }
+    Ok(out)
+}
+
+/// Extent of the plan: (min x, max x, min y, max y).
+fn extent(show: &Show) -> (f64, f64, f64, f64) {
+    show.fixtures.iter().filter_map(|f| f.placement.as_ref())
+        .flat_map(|p| std::iter::once((p.x, p.y)).chain(p.line.iter().copied()))
+        .fold((f64::MAX, f64::MIN, f64::MAX, f64::MIN), |e, (x, y)| (e.0.min(x), e.1.max(x), e.2.min(y), e.3.max(y)))
+}
+
+fn share(v: f64, lo: f64, hi: f64) -> f64 {
+    if hi > lo { (((v - lo) / (hi - lo)) * 1000.0).round() / 1000.0 } else { 0.5 }
+}
+
+fn round(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+/// Light a beam gives, 0..1: its dimmer, unless the shutter is closed.
+pub fn light(show: &Show, f: &Fixture, b: &Props) -> f64 {
+    let shut = has(show, f, |x| *x == Function::Shutter)
+        && !matches!(b.get(&Prop::Shutter), Some(Value::State(s)) if s != "closed");
+    if shut { 0.0 } else { b.get(&Prop::Dimmer).and_then(Value::num).unwrap_or(0.0) }
+}
+
+fn live_values(e: &Engine, f: &Fixture) -> Json {
+    let none = vec![];
+    let beams = e.resolved().get(&f.id).unwrap_or(&none);
+    let empty = Props::new();
+    let p = beams.first().unwrap_or(&empty);
+    let state = |k: Prop| match p.get(&k) { Some(Value::State(s)) => Some(s.as_str()), _ => None };
+    let level = |b: &Props| light(e.show(), f, b);
+    // Strips report their average, so a chase does not read as dark.
+    let dimmer = beams.iter().map(level).sum::<f64>() / beams.len().max(1) as f64;
+    let mut v = json!({ "dimmer": round(dimmer), "color": color_of(p) });
+    for (k, prop) in [("pan", Prop::Pan), ("tilt", Prop::Tilt), ("zoom", Prop::Zoom)] {
+        if let Some(n) = p.get(&prop).and_then(Value::num) {
+            v[k] = json!(round(n));
+        }
+    }
+    if state(Prop::Shutter) == Some("strobe") {
+        v["strobe_hz"] = json!(p.get(&Prop::StrobeSpeed).and_then(Value::num).unwrap_or(0.0));
+    }
+    for w in &WHEELS {
+        let t = w.now(p);
+        if t.what == "open" || !has(e.show(), f, |x| *x == w.function()) {
+            continue;
+        }
+        v[w.keys[0]] = json!(t.what);
+        if t.spin != 0.0 {
+            v[w.keys[1]] = json!(round(t.spin));
+        } else if let Some(a) = t.angle {
+            v[w.keys[2]] = json!(round(a));
+        }
+    }
+    if beams.len() > 1 {
+        v["beams"] = beams.iter().map(|b| json!([round(level(b)), color_of(b)])).collect();
+    }
+    v
+}
+
+/// Every fixture with its place on the plan, what it can do and what it does now.
+/// Light types to add lights from: those of the show, then the generic ones.
+/// Those of the show first, then the generic ones, then the library.
+pub fn light_types(show: &Show, library: &[Arc<Profile>]) -> Vec<Arc<Profile>> {
+    let mut all: Vec<Arc<Profile>> = show.profiles.values().cloned().map(Arc::new).collect();
+    let more = patch::generic().into_iter().map(Arc::new).chain(library.iter().cloned());
+    all.extend(more.filter(|g| !show.profiles.contains_key(&g.id)));
+    all
+}
+
+pub fn type_name(p: &Profile) -> String {
+    format!("{} {}", p.manufacturer, p.name).trim().to_string()
+}
+
+pub fn fixtures(e: &Engine) -> Json {
+    let show = e.show();
+    let (x0, x1, y0, y1) = extent(show);
+    let third = |v: f64, names: [&'static str; 3]| names[if v < 0.34 { 0 } else if v < 0.67 { 1 } else { 2 }];
+    let mut placed: Vec<&Fixture> = show.fixtures.iter().filter(|f| f.placement.is_some()).collect();
+    placed.sort_by(|a, b| {
+        let x = |f: &Fixture| f.placement.as_ref().map_or(0.0, |p| p.x);
+        x(a).total_cmp(&x(b))
+    });
+    show.fixtures.iter().map(|f| {
+        let model = show.profiles.get(&f.profile);
+        let mut v = json!({
+            "id": f.id,
+            "name": f.name,
+            "model": model.map(|p| format!("{} {}", p.manufacturer, p.name).trim().to_string()),
+            "dmx": { "universe": f.universe, "address": f.address + 1, "channels": show.footprint(f) },
+            "controls": controls(show, f),
+            "now": live_values(e, f),
+            "manual": e.overrides.contains_key(&f.id),
+        });
+        if let Some(p) = &f.placement {
+            let (x, y) = (share(p.x, x0, x1), share(p.y, y0, y1));
+            // Neighbours of the same model, which is how people think of a row.
+            let row: Vec<&&Fixture> = placed.iter().filter(|o| o.profile == f.profile).collect();
+            let i = row.iter().position(|o| o.id == f.id).unwrap_or(0);
+            v["position"] = json!({
+                "x": x, "y": y,
+                "plan": [round(p.x), round(p.y)],
+                "area": format!("{} {}", third(y, ["bottom", "middle", "top"]), third(x, ["left", "center", "right"])),
+                "order_in_model": format!("{} of {} from the left", i + 1, row.len()),
+                "left_neighbour": i.checked_sub(1).and_then(|i| row.get(i)).map(|f| &f.name),
+                "right_neighbour": row.get(i + 1).map(|f| &f.name),
+                "home_deg": round(p.home_deg),
+                "height_m": p.height_m,
+            });
+            if let Some(t) = show.truss_of(f) {
+                v["position"]["hangs_on"] = json!(t.name);
+                if let (None, Some(h)) = (p.height_m, t.height_m) {
+                    v["position"]["height_m"] = json!(h);
+                }
+            }
+            let near: Vec<Json> = show.things_near(f).into_iter().map(|(o, d)| {
+                let (dx, dy) = (o.x - p.x, o.y - p.y);
+                let side = if d < 1.0 { "right here" } else if dx.abs() > dy.abs() { if dx > 0.0 { "to the right" } else { "to the left" } } else if dy > 0.0 { "further up" } else { "further down" };
+                json!({ "name": o.name, "is": side })
+            }).collect();
+            if !near.is_empty() {
+                v["position"]["near"] = near.into();
+            }
+            if let (Some(a), Some(b)) = (p.line.first(), p.line.get(1..).and_then(|l| l.last())) {
+                let at = |p: &(f64, f64)| json!([share(p.0, x0, x1), share(p.1, y0, y1)]);
+                v["position"]["strip"] = json!({ "first_pixel": at(a), "last_pixel": at(b) });
+            }
+        }
+        v
+    }).collect()
+}
+
+/// What stands and hangs around the lights, from back to front.
+pub fn stage(show: &Show) -> Json {
+    let (x0, x1, y0, y1) = extent(show);
+    let list: Vec<Json> = show.stage.iter().map(|o| {
+        let mut v = json!({
+            "id": o.id, "name": o.name, "kind": o.kind,
+            "x": share(o.x, x0, x1), "y": share(o.y, y0, y1),
+            "plan": [round(o.x), round(o.y)],
+            "size": [round(o.size.0), round(o.size.1)],
+            "rotation_deg": round(o.rotation_deg),
+            "height_m": o.height_m,
+        });
+        if o.kind == Thing::Truss {
+            v["lights"] = show.fixtures.iter().filter(|f| show.truss_of(f).is_some_and(|t| t.id == o.id)).map(|f| f.name.as_str()).collect();
+        }
+        if !o.line.is_empty() {
+            v["bent"] = true.into();
+        }
+        v
+    }).collect();
+    json!({ "things": list })
+}
+
+/// "Page, frame" of a cue, to tell equal names apart.
+pub fn cue_place(show: &Show, id: Uuid) -> String {
+    for p in &show.pages {
+        if let Some(f) = p.frames.iter().find(|f| f.cues.contains(&id)) {
+            return format!("{}, {}", p.name, f.name);
+        }
+        if p.cues.contains(&id) {
+            return p.name.clone();
+        }
+        if p.cuelist.contains(&id) {
+            return format!("{}, cuelist", p.name);
+        }
+    }
+    "not on a page".into()
+}
+
+/// The colours an effect runs through; `None` if it is not about colour.
+fn effect_colors(shape: &EffectShape) -> Option<Vec<String>> {
+    let rgb = |v: &Value| match v {
+        Value::Rgb(c) => Some(hex(*c)),
+        _ => None,
+    };
+    match shape {
+        EffectShape::Pattern { prop: Prop::Color, values, .. } => Some(values.iter().filter_map(rgb).collect()),
+        EffectShape::Gradient { prop: Prop::Color, stops } => Some(stops.iter().filter_map(|s| rgb(&s.1)).collect()),
+        EffectShape::ColorCurve { model, curves } => {
+            Some((0..6).filter_map(|i| rgb(&pattern::curve_color(*model, curves, i as f64 / 6.0, 0.0))).collect())
+        }
+        EffectShape::Unknown { property, .. } if property == "Color" => Some(vec!["#000000".into()]),
+        _ => None,
+    }
+}
+
+/// Up to six colours a preset uses, for its button. Black is "off", not a colour.
+pub fn colors(show: &Show, presets: &[Uuid]) -> Vec<String> {
+    fn add(show: &Show, id: &Uuid, nested: bool, out: &mut Vec<String>) {
+        match show.presets.get(id).map(|p| &p.body) {
+            Some(PresetBody::Look { look, effects }) => {
+                let moving: Vec<_> = effects.iter().filter_map(|e| effect_colors(&e.shape)).flatten().collect();
+                let props = look.values().flat_map(|f| std::iter::once(&f.all).chain(f.beams.values()));
+                // Next to a colour effect, the stored colour is only a leftover.
+                let still = props.filter_map(color_of).filter(|_| moving.is_empty());
+                for c in moving.iter().cloned().chain(still).filter(|c| c != "#000000") {
+                    if out.len() < 6 && !out.contains(&c) {
+                        out.push(c);
+                    }
+                }
+            }
+            // Sequences hold no sequences.
+            Some(PresetBody::Sequence(s)) if !nested => s.steps.iter().for_each(|s| add(show, &s.preset, true, out)),
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    presets.iter().for_each(|p| add(show, p, false, &mut out));
+    out
+}
+
+pub fn cues(show: &Show) -> Json {
+    show.pages.iter().map(|p| json!({
+        "page": p.name,
+        "cues": p.cues.iter().chain(&p.cuelist).filter_map(|id| show.cues.get(id)).map(|c| json!({
+            "id": c.id,
+            "name": c.name,
+            "place": cue_place(show, c.id),
+            "colors": colors(show, &c.presets),
+            "contents": c.presets.iter().filter_map(|p| show.presets.get(p)).map(|p| &p.name)
+                .filter(|n| !n.starts_with('#')).collect::<Vec<_>>(),
+            // Cues with the same number replace each other.
+            "group": c.group,
+            "fade_in": c.fade_in,
+            "fade_out": c.fade_out,
+            "fade_in_curve": fade(&c.fade_in_curve),
+            "fade_out_curve": fade(&c.fade_out_curve),
+        })).collect::<Vec<_>>(),
+    })).collect()
+}
+
+fn short(v: f64) -> f64 {
+    (v * 1000.0).round() / 1000.0
+}
+
+/// The name of a ready-made fade, or its points.
+fn fade(c: &Option<Curve>) -> Json {
+    let Some(c) = c else { return "straight".into() };
+    match FADES.iter().find(|f| Curve::fade(f.0).as_ref() == Some(c)) {
+        Some(f) => f.0.into(),
+        None => c.points.iter().map(|p| json!([short(p.0), short(p.1)])).collect(),
+    }
+}
+
+/// Every preset in the palette with the folder it is in.
+pub fn palette(show: &Show) -> Vec<(String, uuid::Uuid)> {
+    fn walk(show: &Show, nodes: &[PaletteNode], folder: &str, out: &mut Vec<(String, uuid::Uuid)>) {
+        for n in nodes {
+            match n {
+                PaletteNode::Preset(p) if show.presets.contains_key(p) => out.push((folder.into(), *p)),
+                PaletteNode::Preset(_) => {}
+                PaletteNode::Group { name, children, .. } => {
+                    walk(show, children, &if folder.is_empty() { name.clone() } else { format!("{folder} / {name}") }, out)
+                }
+            }
+        }
+    }
+    let mut out = vec![];
+    walk(show, &show.palette, "", &mut out);
+    out
+}
+
+pub fn presets(show: &Show) -> Json {
+    palette(show).into_iter().map(|(folder, id)| json!({
+        "id": id,
+        "name": show.presets[&id].name,
+        "folder": folder,
+        "sequence": matches!(show.presets[&id].body, PresetBody::Sequence(_)),
+        "colors": colors(show, &[id]),
+        "contents": contents(show, &show.presets[&id].body),
+    })).collect()
+}
+
+/// What a sequence or the effects of a look are made of.
+fn contents(show: &Show, body: &PresetBody) -> Json {
+    let light = |id: &Uuid| show.fixtures.iter().find(|f| f.id == *id).map(|f| f.name.clone());
+    match body {
+        PresetBody::Sequence(s) => json!({
+            "steps": s.steps.iter().map(|st| json!({
+                "preset": show.presets.get(&st.preset).map(|p| &p.name), "hold": st.hold, "fade": st.fade, "beats": st.beats,
+            })).collect::<Vec<_>>(),
+            "hold": s.hold, "fade": s.fade, "fade_curve": fade(&s.fade_curve), "beats_per_step": s.beat_multiplier, "repeat": s.repeat,
+        }),
+        PresetBody::Look { look, effects } => json!({
+            "fixed_values_for": look.keys().filter_map(light).collect::<Vec<_>>(),
+            "effects": effects.iter().map(|e| {
+                let (seconds, beats) = match e.length {
+                    EffectLength::Seconds(s) => (Some(s), None),
+                    EffectLength::Beats(b) => (None, Some(b)),
+                };
+                let colors: Vec<String> = match &e.shape {
+                    EffectShape::Pattern { values, .. } => values.iter().filter_map(|v| match v { Value::Rgb(c) => Some(hex(*c)), _ => None }).collect(),
+                    _ => vec![],
+                };
+                let points = |p: &[(f64, f64)]| p.iter().map(|p| json!([round(p.0), round(p.1)])).collect::<Vec<_>>();
+                let (curve, path) = match &e.shape {
+                    EffectShape::Level { curve, .. } => (Some(curve.points.iter().map(|p| json!([short(p.0), short(p.1)])).collect::<Vec<_>>()), None),
+                    EffectShape::Path { path, .. } => (None, Some(json!({ "points": points(&path.points), "style": path.kind }))),
+                    _ => (None, None),
+                };
+                json!({
+                    "curve": curve, "path": path,
+                    "changes": match e.kind() {
+                        Some(Kind::Brightness) => "brightness",
+                        Some(Kind::Colour) => "color",
+                        Some(Kind::Movement) => "movement",
+                        None => "other",
+                    },
+                    "seconds": seconds, "beats": beats, "fixtures": e.lights().iter().filter_map(light).collect::<Vec<_>>(),
+                    "offset": e.spread(), "range": e.range(), "area": e.area(), "colors": colors,
+                })
+            }).collect::<Vec<_>>(),
+        }),
+    }
+}

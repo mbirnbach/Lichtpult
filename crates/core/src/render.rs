@@ -1,0 +1,244 @@
+//! Logical values -> DMX bytes for one fixture. The only place that knows
+//! about DMX ranges.
+//!
+//! Defaults, scales and rounding match what Lightkey 6.0.2 sends, measured from
+//! its Art-Net output (docs/lightkey-format.md).
+
+use crate::model::*;
+
+fn high(frac: f64) -> u8 {
+    ((frac.clamp(0.0, 1.0) * 65535.0) as u16 >> 8) as u8
+}
+
+fn low(frac: f64) -> u8 {
+    ((frac.clamp(0.0, 1.0) * 65535.0) as u16 & 0xff) as u8
+}
+
+fn in_range(r: &DmxRange, frac: f64) -> u8 {
+    match (r.from, r.to) {
+        // A whole channel is the top half of a 16-bit value.
+        (0, 255) => high(frac),
+        (255, 0) => high(1.0 - frac),
+        (a, b) => (a as f64 + (b as f64 - a as f64) * frac.clamp(0.0, 1.0)) as u8,
+    }
+}
+
+fn centre(r: &DmxRange) -> u8 {
+    in_range(r, 0.5)
+}
+
+/// Where `v` falls in the range's physical span, or in `default` if it has none.
+fn scaled(r: &DmxRange, v: f64, default: (f64, f64)) -> u8 {
+    let (a, b) = r.physical.unwrap_or(default);
+    in_range(r, if a == b { 0.0 } else { (v - a) / (b - a) })
+}
+
+fn hex(s: &str) -> Option<[f64; 3]> {
+    let n = u32::from_str_radix(s.strip_prefix('#').filter(|h| h.len() == 6)?, 16).ok()?;
+    Some([16, 8, 0].map(|b| ((n >> b) & 255) as f64))
+}
+
+/// The wheel position showing `want`, or the closest one with as many colours.
+fn wheel_slot<'a>(ranges: &'a [DmxRange], want: &str) -> Option<&'a DmxRange> {
+    let named = |s: &str| ranges.iter().find(|r| r.state.as_deref() == Some(s));
+    if let Some(r) = named(want) {
+        return Some(r);
+    }
+    let parse = |s: &str| s.split('/').map(hex).collect::<Option<Vec<_>>>();
+    let want = parse(want)?;
+    ranges.iter()
+        .filter_map(|r| Some((parse(r.state.as_deref()?)?, r)))
+        .filter(|(c, _)| c.len() == want.len())
+        .map(|(c, r)| {
+            let d: f64 = c.iter().flatten().zip(want.iter().flatten()).map(|(a, b)| (a - b).powi(2)).sum();
+            (d, r)
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, r)| r)
+}
+
+/// Writes a fixture into `dmx`. `value(beam, prop)` returns the resolved value.
+pub fn render_fixture<'a>(
+    show: &Show,
+    fixture: &Fixture,
+    master: f64,
+    value: impl Fn(u16, &Prop) -> Option<&'a Value>,
+    dmx: &mut [u8; 512],
+) {
+    let Some((profile, mode)) = show.mode(fixture) else { return };
+    let master = if fixture.ignores_master { 1.0 } else { master };
+    let has = |f: Function| mode.channels.iter().any(|c| c.function == f);
+    let has_dimmer = has(Function::Dimmer);
+    let repeats = if profile.per_pixel { fixture.pixels } else { 1 };
+
+    for pixel in 0..repeats {
+        // Several functions can share a channel (gobo angle and rotation).
+        // Driven functions beat parked ones.
+        let mut driven = vec![false; mode.footprint as usize];
+        for ch in &mode.channels {
+            let beam = if profile.per_pixel { pixel } else { ch.beams.first().copied().unwrap_or(0) };
+            let num = |p: Prop, default: f64| value(beam, &p).and_then(Value::num).unwrap_or(default);
+            let state = |p: Prop| match value(beam, &p) {
+                Some(Value::State(s)) => Some(s.as_str()),
+                _ => None,
+            };
+            let numbered = |name: &str, n: u8| Prop::Other(format!("{name}{}", n + 1));
+            let first = ch.ranges.first();
+            let named = |s: &str| ch.ranges.iter().find(|r| r.state.as_deref() == Some(s));
+            let whole = |x: f64| first.map(|r| in_range(r, x));
+            // Coarse/fine pairs share one 16-bit number.
+            let wide = |x: f64, fine: Function| if has(fine) { Some(high(x)) } else { whole(x) };
+
+            let dimmer = || (num(Prop::Dimmer, 0.0) * master).clamp(0.0, 1.0);
+            let angle = |a: f64, range: f64, limits: (Option<f64>, Option<f64>)| {
+                let a = a.max(limits.0.unwrap_or(f64::MIN)).min(limits.1.unwrap_or(f64::MAX));
+                if range > 0.0 { 0.5 + a / range } else { 0.5 }
+            };
+            let pan = || angle(num(Prop::Pan, 0.0), profile.pan_range, fixture.pan_limits);
+            // Unset, a head rests level with its base rather than straight up.
+            let tilt = || angle(num(Prop::Tilt, 90.0), profile.tilt_range, fixture.tilt_limits);
+            let zoom = || {
+                let range = mode.channels.iter()
+                    .filter(|c| c.function == Function::Zoom)
+                    .find_map(|c| c.ranges.first()?.physical);
+                match (value(beam, &Prop::Zoom).and_then(Value::num), range) {
+                    (Some(z), Some((a, b))) if a != b => (z - a) / (b - a),
+                    _ => 1.0,
+                }
+            };
+            let wheel_open = |f: Function, p: Prop| {
+                let ranges = mode.channels.iter().find(|c| c.function == f).map(|c| &c.ranges);
+                match (ranges, state(p)) {
+                    (Some(r), Some(s)) => !r.iter().any(|r| r.state.as_deref() == Some(s)),
+                    _ => true,
+                }
+            };
+            let spin = |mode: Option<&str>, speed: f64, max: f64| {
+                mode.and_then(named).map(|r| scaled(r, speed, (0.0, max)))
+            };
+
+            let out = match &ch.function {
+                Function::Dimmer => wide(dimmer(), Function::DimmerFine),
+                Function::DimmerFine => Some(low(dimmer())),
+                Function::Pan => wide(pan(), Function::PanFine),
+                Function::PanFine => Some(low(pan())),
+                Function::Tilt => wide(tilt(), Function::TiltFine),
+                Function::TiltFine => Some(low(tilt())),
+                Function::Zoom => wide(zoom(), Function::ZoomFine),
+                Function::ZoomFine => Some(low(zoom())),
+                Function::Focus => wide(num(Prop::Focus, 0.5), Function::FocusFine),
+                Function::FocusFine => Some(low(num(Prop::Focus, 0.5))),
+                Function::Iris => wide(num(Prop::Iris, 1.0), Function::IrisFine),
+                Function::IrisFine => Some(low(num(Prop::Iris, 1.0))),
+                Function::Frost => whole(num(Prop::Frost, 0.0)),
+                Function::Fog => whole(num(Prop::Fog, 0.0)),
+                Function::Color(name) => {
+                    let rgb = match value(beam, &Prop::Color) {
+                        Some(Value::Rgb(c)) => *c,
+                        _ => [1.0; 3],
+                    };
+                    let level = match name.as_str() {
+                        "Red" => rgb[0],
+                        "Green" => rgb[1],
+                        "Blue" => rgb[2],
+                        "Cyan" => 1.0 - rgb[0],
+                        "Magenta" => 1.0 - rgb[1],
+                        "Yellow" => 1.0 - rgb[2],
+                        "White" => rgb[0].min(rgb[1]).min(rgb[2]),
+                        "WarmWhite" => num(Prop::WarmWhite, 0.0),
+                        "CoolWhite" => num(Prop::CoolWhite, 0.0),
+                        "Amber" => num(Prop::Amber, 0.0),
+                        "Lime" => num(Prop::Lime, 0.0),
+                        "Ultraviolet" => num(Prop::Ultraviolet, 0.0),
+                        _ => 0.0,
+                    };
+                    // Without a dimmer channel the emitters do the dimming.
+                    let subtractive = matches!(name.as_str(), "Cyan" | "Magenta" | "Yellow");
+                    whole(if has_dimmer || subtractive { level } else { level * dimmer() })
+                }
+                Function::Shutter => match state(Prop::Shutter) {
+                    Some(s @ ("strobe" | "syncStrobe")) => named(s)
+                        .or_else(|| named("strobe"))
+                        .map(|r| scaled(r, num(Prop::StrobeSpeed, 0.0), (0.0, 20.0))),
+                    Some("randomStrobe") => named("randomStrobe")
+                        .map(|r| in_range(r, num(Prop::StrobeSpeed, 0.0))),
+                    Some(s) if s.starts_with("pulse") => named(s)
+                        .map(|r| scaled(r, num(Prop::Other("shutterPulseSpeed".into()), 1.0), (1.0, 10.0))),
+                    Some(s @ ("open" | "closed")) => named(s).map(centre),
+                    Some(s) => named(s).map(|r| in_range(r, 0.0)),
+                    None => None,
+                }.or_else(|| first.map(centre)),
+                Function::ColorWheel(n) => match state(Prop::ColorWheel(*n)) {
+                    Some(s) if s.starts_with("rainbow") => {
+                        named(s).map(|r| scaled(r, num(numbered("rainbowSpeed", *n), 0.0), (0.0, 1.0)))
+                    }
+                    Some(s) => wheel_slot(&ch.ranges, s).map(centre),
+                    None => None,
+                }.or_else(|| first.map(centre)),
+                Function::Gobo(n) => state(Prop::Gobo(*n)).and_then(named).or(first).map(centre),
+                Function::GoboRotation(n) | Function::GoboAngle(n) => {
+                    let open = wheel_open(Function::Gobo(*n), Prop::Gobo(*n));
+                    let rotation = state(numbered("goboRotationMode", *n)).filter(|_| !open);
+                    match (&ch.function, rotation) {
+                        (Function::GoboAngle(_), Some("indexed")) => {
+                            first.map(|r| scaled(r, num(numbered("goboAngle", *n), 0.0), (0.0, 360.0)))
+                        }
+                        (Function::GoboRotation(_), None | Some("stopped" | "indexed")) => named("stopped").map(centre),
+                        (Function::GoboRotation(_), Some(m)) => {
+                            spin(Some(m), num(numbered("goboRotationSpeed", *n), 0.0), 2.0)
+                        }
+                        _ => None,
+                    }
+                }
+                Function::Prism(n) => state(numbered("prismType", *n)).and_then(named).or(first).map(centre),
+                Function::PrismRotation(n) | Function::PrismAngle(n) => {
+                    let open = wheel_open(Function::Prism(*n), numbered("prismType", *n));
+                    let rotation = state(numbered("prismRotationMode", *n)).filter(|_| !open);
+                    match (&ch.function, rotation) {
+                        (Function::PrismAngle(_), Some("indexed")) => {
+                            first.map(|r| scaled(r, num(numbered("prismAngle", *n), 0.0), (0.0, 360.0)))
+                        }
+                        (Function::PrismRotation(_), Some("indexed")) => named("stopped").map(centre),
+                        (Function::PrismRotation(_), None | Some("stopped")) if named("stopped").is_some() => named("stopped").map(centre),
+                        (Function::PrismRotation(_), Some(m)) => {
+                            spin(Some(m), num(numbered("prismRotationSpeed", *n), 0.0), 2.0)
+                        }
+                        (Function::PrismRotation(_), None) => first.map(|r| in_range(r, 0.0)),
+                        _ => None,
+                    }
+                }
+                Function::InfinitePan | Function::InfiniteTilt => {
+                    let axis = if ch.function == Function::InfinitePan { "infinitePan" } else { "infiniteTilt" };
+                    let m = state(Prop::Other(format!("{axis}Mode"))).filter(|m| *m != "stopped");
+                    spin(m, num(Prop::Other(format!("{axis}Speed")), 0.0), 1.0).or_else(|| first.map(centre))
+                }
+                Function::MoveSpeed => match state(Prop::Other("speedMode".into())) {
+                    Some("vector") => named("vector")
+                        .map(|r| in_range(r, 1.0 - num(Prop::Other("vectorSpeed".into()), 0.0))),
+                    _ => first.map(centre),
+                },
+                Function::Unsupported(_) => None,
+            };
+
+            let Some(slot) = driven.get_mut(ch.offset as usize) else { continue };
+            if *slot {
+                continue;
+            }
+            let addr = fixture.address as usize
+                + pixel as usize * mode.footprint as usize
+                + ch.offset as usize;
+            if let Some(d) = dmx.get_mut(addr) {
+                *slot = out.is_some();
+                match (out, &ch.function, &ch.ranges[..]) {
+                    (Some(v), ..) => *d = v,
+                    // The angle half of the pair decides where it rests.
+                    (None, Function::GoboRotation(_) | Function::PrismRotation(_), _) => {}
+                    // Selectors rest on their first choice, sliders at the bottom.
+                    (None, Function::Unsupported(_), [r, _, ..]) => *d = centre(r),
+                    (None, _, [r, ..]) => *d = r.from,
+                    (None, _, []) => *d = 0,
+                }
+            }
+        }
+    }
+}

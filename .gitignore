@@ -1,0 +1,5 @@
+/target
+# Real show files stay local: they may contain third-party fixture data.
+*.lightkeyproj
+*.lightkeyfxt
+.DS_Store

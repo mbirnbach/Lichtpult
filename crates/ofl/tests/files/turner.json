@@ -1,0 +1,13 @@
+{ "name": "Turner", "categories": ["Moving Head"],
+      "wheels": { "Static": { "slots": [ { "type": "Open" }, { "type": "Gobo" } ] }, "Turning": { "slots": [ { "type": "Open" }, { "type": "Gobo", "name": "Star" } ] } },
+      "availableChannels": {
+        "Turning": { "capabilities": [ { "dmxRange": [0, 99], "type": "WheelSlot", "slotNumber": 1 }, { "dmxRange": [100, 255], "type": "WheelSlot", "slotNumber": 2 } ] },
+        "Static": { "capabilities": [ { "dmxRange": [0, 99], "type": "WheelSlot", "slotNumber": 1 }, { "dmxRange": [100, 255], "type": "WheelSlot", "slotNumber": 2 } ] },
+        "Gobo rotation": { "capabilities": [
+          { "dmxRange": [0, 127], "type": "WheelSlotRotation", "wheel": "Turning", "angleStart": "0deg", "angleEnd": "360deg" },
+          { "dmxRange": [128, 190], "type": "WheelSlotRotation", "wheel": "Turning", "speedStart": "fast CW", "speedEnd": "slow CW" },
+          { "dmxRange": [191, 192], "type": "WheelSlotRotation", "wheel": "Turning", "speed": "stop" },
+          { "dmxRange": [193, 255], "type": "WheelSlotRotation", "wheel": "Turning", "speedStart": "slow CCW", "speedEnd": "fast CCW" } ] },
+        "Prism": { "capabilities": [ { "dmxRange": [0, 9], "type": "NoFunction" }, { "dmxRange": [10, 255], "type": "Prism", "comment": "3-facet" } ] },
+        "Prism rotation": { "defaultValue": 128, "capability": { "type": "PrismRotation", "speedStart": "-60rpm", "speedEnd": "60rpm" } } },
+      "modes": [ { "name": "A", "channels": ["Static", "Gobo rotation", "Turning", "Prism", "Prism rotation"] } ] }

@@ -1,0 +1,251 @@
+//! OSC over UDP, with the addresses Lightkey documents in its user guide, so
+//! existing QLab, TouchOSC and Ableton setups keep working.
+
+use crate::{Command, Live};
+use lichtwerk_core::*;
+use rosc::{OscPacket, OscType};
+use std::{collections::BTreeSet, io, net::{SocketAddr, UdpSocket}, sync::Arc};
+use uuid::Uuid;
+
+/// Lightkey's default.
+pub const PORT: u16 = 21600;
+
+/// Listens in the background. Returns the bound address.
+pub fn serve(live: Arc<Live>, addr: SocketAddr) -> io::Result<SocketAddr> {
+    let socket = UdpSocket::bind(addr)?;
+    let bound = socket.local_addr()?;
+    std::thread::spawn(move || {
+        let mut buf = [0; 65536];
+        loop {
+            // Errors here are about single packets, not the socket.
+            let Ok((n, _)) = socket.recv_from(&mut buf) else { continue };
+            if let Ok((_, p)) = rosc::decoder::decode_udp(&buf[..n]) {
+                packet(&live, p, 0);
+            }
+        }
+    });
+    Ok(bound)
+}
+
+fn packet(live: &Live, p: OscPacket, depth: usize) {
+    match p {
+        OscPacket::Message(m) => {
+            if let Err(e) = handle(live, &m.addr, &m.args) {
+                eprintln!("OSC {}: {e}", m.addr);
+            }
+        }
+        OscPacket::Bundle(b) if depth < 8 => b.content.into_iter().for_each(|p| packet(live, p, depth + 1)),
+        OscPacket::Bundle(_) => {}
+    }
+}
+
+/// Runs one message. Returns how many cues, presets or pages it reached.
+pub fn handle(live: &Live, addr: &str, args: &[OscType]) -> Result<usize, String> {
+    let value = args.first().and_then(|a| match a {
+        OscType::Float(f) => Some(*f as f64),
+        OscType::Double(f) => Some(*f),
+        OscType::Int(i) => Some(*i as f64),
+        OscType::Long(i) => Some(*i as f64),
+        OscType::String(s) => s.parse().ok(),
+        _ => None,
+    });
+    let commands = {
+        let (show, active) = live.read(|e| (e.show_arc(), e.active_cues().into_iter().collect()));
+        plan(&show, live.page(), &active, addr, value)?
+    };
+    let n = commands.len();
+    // One cue that refuses must not keep the others from running.
+    let errors: Vec<String> = commands.into_iter().filter_map(|c| live.apply(c).err()).collect();
+    if errors.is_empty() { Ok(n) } else { Err(errors.join("; ")) }
+}
+
+fn plan(show: &Show, page: usize, active: &BTreeSet<Uuid>, addr: &str, value: Option<f64>) -> Result<Vec<Command>, String> {
+    let unknown = || "address not supported".to_string();
+    let parts: Vec<&str> = addr.strip_prefix('/').ok_or_else(unknown)?.split('/').collect();
+    let nothing = |v: Vec<Command>| if v.is_empty() { Err("nothing has that name".to_string()) } else { Ok(v) };
+    match parts[..] {
+        ["palette", ref path @ .., action] => {
+            let mut hits = vec![];
+            palette(show, &show.palette, path, &mut hits);
+            hits.into_iter().map(|preset| Ok(match action {
+                "activate" | "start" => Command::PresetOn { preset },
+                "deactivate" | "stop" => Command::PresetOff { preset },
+                "toggle" => Command::TogglePreset { preset },
+                _ => return Err(unknown()),
+            })).collect::<Result<_, _>>().and_then(nothing)
+        }
+        ["live", action] => cuelist(show, page, true, active, action, value),
+        ["live", name, ref rest @ ..] => {
+            let pages = show.pages.iter().enumerate()
+                .filter(|(i, p)| if name == "selected" { *i == page } else { matches(name, &p.name) });
+            let mut out = vec![];
+            for (i, p) in pages {
+                let framed = |n: &str| p.frames.iter().filter(|f| matches(n, &f.name)).flat_map(|f| f.cues.clone()).collect::<Vec<_>>();
+                match *rest {
+                    ["select"] => out.push(Command::Page { page: p.name.clone(), fade: value }),
+                    ["cuelist", action] => out.extend(cuelist(show, i, i == page, active, action, value)?),
+                    ["frame", frame, action @ ("nextCue" | "previousCue")] => {
+                        let cues = framed(frame);
+                        out.extend(neighbour(&cues, active, action == "previousCue").map(|cue| Command::Activate { cue: cue.to_string(), fade: value }));
+                    }
+                    ["frame", frame, "cue", cue, action] => cue_commands(show, &framed(frame), active, cue, action, value, &mut out)?,
+                    ["cue", cue, action] => {
+                        let all: Vec<Uuid> = p.cues.iter().chain(&p.cuelist).copied().collect();
+                        cue_commands(show, &all, active, cue, action, value, &mut out)?;
+                    }
+                    _ => return Err(unknown()),
+                }
+            }
+            nothing(out)
+        }
+        _ => Err(unknown()),
+    }
+}
+
+fn cue_commands(
+    show: &Show, among: &[Uuid], active: &BTreeSet<Uuid>, name: &str, action: &str, value: Option<f64>, out: &mut Vec<Command>,
+) -> Result<(), String> {
+    for id in among {
+        let hit = if name == "active" { active.contains(id) } else { show.cues.get(id).is_some_and(|c| matches(name, &c.name)) };
+        if !hit {
+            continue;
+        }
+        let (cue, fade) = (id.to_string(), value);
+        out.push(match action {
+            "activate" => Command::Activate { cue, fade },
+            // "Everything off" also names cues that are already off.
+            "deactivate" => Command::Deactivate { cue, fade },
+            "toggle" => Command::Toggle { cue, fade },
+            "intensity" => Command::CueLevel { cue, level: value.ok_or("intensity needs a value")? },
+            _ => return Err(format!("\"{action}\" is not supported yet")),
+        });
+    }
+    Ok(())
+}
+
+fn cuelist(show: &Show, page: usize, shown: bool, active: &BTreeSet<Uuid>, action: &str, fade: Option<f64>) -> Result<Vec<Command>, String> {
+    let list = show.pages.get(page).map(|p| &p.cuelist).filter(|l| !l.is_empty()).ok_or("this page has no cuelist")?;
+    let on = |cue: Uuid| Command::Activate { cue: cue.to_string(), fade };
+    let current = list.iter().find(|c| active.contains(c)).copied();
+    // The page on show has the full transport, others only what can wait.
+    if shown {
+        return Ok(vec![match action {
+            "nextCue" | "previousCue" => Command::Go { page: None, back: action == "previousCue", fade },
+            "start" => Command::RunCuelist { on: Some(true) },
+            "stop" => Command::RunCuelist { on: Some(false) },
+            "toggle" => Command::RunCuelist { on: None },
+            "pause" => Command::PauseCuelist { on: Some(true) },
+            "resume" => Command::PauseCuelist { on: Some(false) },
+            "togglePaused" => Command::PauseCuelist { on: None },
+            _ => return Err(format!("\"{action}\" is not supported yet")),
+        }]);
+    }
+    let stop = current.map(|cue| Command::Deactivate { cue: cue.to_string(), fade });
+    Ok(match action {
+        "nextCue" | "previousCue" => neighbour(list, active, action == "previousCue").map(on),
+        "start" if current.is_some() => None,
+        "start" => Some(on(list[0])),
+        "stop" => stop,
+        "toggle" => stop.or(Some(on(list[0]))),
+        _ => return Err(format!("\"{action}\" is not supported yet")),
+    }.into_iter().collect())
+}
+
+fn neighbour(cues: &[Uuid], active: &BTreeSet<Uuid>, back: bool) -> Option<Uuid> {
+    match (cues.iter().position(|c| active.contains(c)), back) {
+        (Some(i), true) => cues.get(i.checked_sub(1)?).copied(),
+        (Some(i), false) => cues.get(i + 1).copied(),
+        (None, back) => if back { cues.last() } else { cues.first() }.copied(),
+    }
+}
+
+/// `path` is what is left of the address; an empty part comes from `//` and
+/// looks at every level below.
+fn palette(show: &Show, nodes: &[PaletteNode], path: &[&str], hits: &mut Vec<Uuid>) {
+    let [first, rest @ ..] = path else { return };
+    let name = |n: &PaletteNode| match n {
+        PaletteNode::Group { name, .. } => name.clone(),
+        PaletteNode::Preset(p) => show.presets.get(p).map_or(String::new(), |p| p.name.clone()),
+    };
+    for n in nodes {
+        if first.is_empty() {
+            // `//` at the end means everything below.
+            let any = rest.is_empty() || rest.iter().all(|r| r.is_empty());
+            palette(show, std::slice::from_ref(n), if any { &["*"] } else { rest }, hits);
+            if let PaletteNode::Group { children, .. } = n {
+                palette(show, children, path, hits);
+            }
+        } else if matches(first, &name(n)) {
+            match n {
+                PaletteNode::Preset(p) if rest.is_empty() && !hits.contains(p) => hits.push(*p),
+                PaletteNode::Group { children, .. } if !rest.is_empty() => palette(show, children, rest, hits),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// OSC address pattern against a name. Underscores in the pattern stand for spaces.
+fn matches(pattern: &str, name: &str) -> bool {
+    fn go(p: &[char], n: &[char]) -> bool {
+        let Some(&c) = p.first() else { return n.is_empty() };
+        let until = |end: char| p.iter().position(|x| *x == end);
+        match c {
+            '*' => {
+                let rest = &p[p.iter().take_while(|c| **c == '*').count()..];
+                (0..=n.len()).any(|i| go(rest, &n[i..]))
+            }
+            '?' => !n.is_empty() && go(&p[1..], &n[1..]),
+            '[' if until(']').is_some() => {
+                let end = until(']').unwrap_or(0);
+                let (not, set) = match &p[1..end] { ['!', set @ ..] => (true, set), set => (false, set) };
+                let Some(x) = n.first() else { return false };
+                let mut hit = false;
+                let mut i = 0;
+                while i < set.len() {
+                    if set.get(i + 1) == Some(&'-') && i + 2 < set.len() {
+                        hit |= (set[i]..=set[i + 2]).contains(x);
+                        i += 3;
+                    } else {
+                        hit |= set[i] == *x;
+                        i += 1;
+                    }
+                }
+                hit != not && go(&p[end + 1..], &n[1..])
+            }
+            '{' if until('}').is_some() => {
+                let end = until('}').unwrap_or(0);
+                p[1..end].split(|c| *c == ',').any(|alt| {
+                    n.len() >= alt.len() && alt.iter().zip(n).all(|(a, b)| same(*a, *b)) && go(&p[end + 1..], &n[alt.len()..])
+                })
+            }
+            _ => n.first().is_some_and(|x| same(c, *x)) && go(&p[1..], &n[1..]),
+        }
+    }
+    fn same(p: char, n: char) -> bool {
+        p == n || p == '_' && n == ' '
+    }
+    // Long patterns full of stars would take forever to try.
+    if pattern.len() > 200 || pattern.matches('*').count() > 6 {
+        return false;
+    }
+    go(&pattern.chars().collect::<Vec<_>>(), &name.chars().collect::<Vec<_>>())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patterns_from_the_guide() {
+        for (p, n) in [
+            ("Front_Lights_On", "Front Lights On"), ("071*", "071 Intro"), ("Fab_[46]", "Fab 6"), ("Fab_[4-6]", "Fab 5"),
+            ("Fab_[!4-6]", "Fab 7"), ("Fab_{Four,Six}", "Fab Six"), ("*", ""), ("F?b", "Fab"), ("a_b", "a_b"),
+        ] {
+            assert!(matches(p, n), "{p} {n}");
+        }
+        for (p, n) in [("red", "Red"), ("Fab_[4-6]", "Fab 7"), ("Fab_[!4-6]", "Fab 5"), ("Fab_{Four,Six}", "Fab Five"), ("Re", "Red"), ("[", "a")] {
+            assert!(!matches(p, n), "{p} {n}");
+        }
+    }
+}

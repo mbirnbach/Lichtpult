@@ -1,0 +1,147 @@
+<h1>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+  <img src="assets/logo-light.svg" alt="Lichtwerk" height="72">
+</picture>
+</h1>
+
+Open lighting control for Linux, macOS and Windows. Easy enough for a rehearsal
+room, controllable by hand, by other software and by AI.
+
+**Status: early.** It opens Lightkey projects or starts from your own lights, and lets you
+build presets and cues. It has not been tested on real lights.
+
+## The app
+
+```
+cargo run --release -p lichtwerk-app
+```
+
+On macOS, `packaging/macos.sh` builds `target/Lichtwerk.app`.
+
+**First start:** Lichtwerk offers to download ready-made lights, more than 650 models from many
+makers (about 3 MB, from the free [Open Fixture Library](https://open-fixture-library.org)). You
+can also do this later with Lights > Get more lights, which updates them too.
+
+**With your own lights:** choose "Add lights". In the Patch tab, type the maker or model and pick
+the mode your light is set to; it gets the next free DMX address. The map shows all 512 channels
+and who has them. Drag the lights in the preview to where they hang. If your light is missing,
+"Describe your own" builds it from the channel list in its manual, and "Import light types" takes
+GDTF files, which many makers offer on their websites, Open Fixture Library files, Lightkey projects
+and other shows. They stay in your library for every show.
+
+**Your stage:** in the Patch tab, "Add to the stage" draws trusses, risers, drums, people, the
+audience, text labels or your own picture behind the lights. Drag things where they belong and pull
+the white dots to resize and turn them; a right-click on the plan adds something right there. AI
+assistants see the same stage: which truss a light hangs on, and what is next to it.
+
+**With a Lightkey project:** open a `.lightkeyproj` file or drop it on the window.
+
+Click cues in the Live view, or select lights in the preview to set them by hand. "Save as preset" keeps what you set;
+right-click a preset to update it.
+
+Moving heads with gobos show them as small pictures in the Design tab. Click one to put it in the
+beam, then let it turn or set its angle; prisms work the same way. The pictures are our own
+sketches, made from the names of the gobos, so the real pattern can look different.
+
+Drag a preset from the palette onto the page to make a button, or onto a button to add it
+to that cue. "Edit page" lets you move, resize and frame buttons and change a cue's name,
+contents and fades. Buttons that touch replace each other. Everything can be undone.
+
+**Effects:** "New effect" in the palette lists waves, rainbows, chases, fire, circles and more. Pick
+one and it runs at once on the selected lights, or on all of them. Then set its speed (in seconds
+or on the beat), the order of the lights, colours and size.
+
+**Drawing:** "My own curve" and "My own path" are for drawing by hand, and most other brightness
+and movement effects can be redrawn too. Drag a point to move it, drag the line to add one, and
+double-click a point to remove it. "Ready-made" has shapes to start from.
+
+**Fades:** the small curve next to a fade time sets how it fades: evenly, slowly at first, in
+steps, flickering or as you draw it. Cues, cuelists and sequences have it.
+
+**Sequences:** "New sequence" plays presets one after the other. Drag presets into its list of
+steps, or set lights by hand and choose "Add what is set by hand". Right-click any preset to edit,
+duplicate or delete it, imported ones too.
+
+A cue in a cuelist can move on by itself after a hold time, or once its sequences have
+finished. Tick "Move on by itself" in the cue's settings.
+
+Shows are saved as Lichtwerk files (`.json`), and the
+Lightkey project is never changed. Nothing is sent to your lights until
+you add an output under Connections.
+
+## MIDI
+
+Right-click a cue, preset, page, the master or a button like Blackout, choose "Assign MIDI
+control" and press a button or move a fader on your controller. Lit buttons and motor
+faders follow the show. File > MIDI lists all assignments, and can take the tempo from
+MIDI clock.
+
+**Ableton Link:** tick "Follow Ableton Link" under Connections, and effects and sequences on the
+beat follow Ableton Live and other programs with Link in the same network. In Live, click Link at
+the top left. Start the music first: in Link, whoever joins takes over the tempo already there.
+Lichtwerk never changes the tempo while another program takes part.
+
+**Ableton Live:** Lichtwerk appears as the MIDI port "Lichtwerk Input" (macOS and Linux;
+on Windows you need a virtual MIDI cable). Live Triggers in a Lightkey project are
+imported, so an existing set should work once its MIDI track goes to that port, channel 16.
+
+## Remote control
+
+Other programs on the same computer can control the open show:
+
+- **OSC** on port 21600, with the addresses from the Lightkey user guide, for example
+  `/live/Main_Page/cue/Red_Backlight/activate`.
+- **AI assistants** over MCP. They see where each light hangs, what it can do and what
+  it does right now, and can preview a cue before using it. They can also patch lights and build effects, sequences and cues; undo takes that
+  back like your own edits. For Claude Code:
+  `claude mcp add --transport http lichtwerk http://127.0.0.1:21680/mcp`
+
+## Command line
+
+Building needs Rust, CMake, a C++ compiler and libclang, the last three for Ableton Link.
+
+```
+cargo build
+target/debug/lichtwerk get-lights                      # download the light library
+target/debug/lichtwerk add-lights maker.gdtf             # add light types from files
+target/debug/lichtwerk inspect show.lightkeyproj        # patch, positions, cues, warnings
+target/debug/lichtwerk convert show.lightkeyproj show.json
+target/debug/lichtwerk ports                            # find a USB interface
+target/debug/lichtwerk play show.lightkeyproj --cue "001 Intro"                  # print DMX
+target/debug/lichtwerk play show.lightkeyproj --cue "001 Intro" --artnet 10.0.0.5
+target/debug/lichtwerk serve show.lightkeyproj --artnet 10.0.0.5     # no window, OSC and AI
+```
+
+`play` and `serve` send nothing unless you name an output, and black out when they finish.
+
+| Works | Not yet |
+|---|---|
+| Lightkey import: patch, fixture data, positions, presets, sequences, cues, cuelists | Fade curves for single lights or properties, fade curves of sequences |
+| Priorities, crossfades, sequences on time or beat, master, freeze | Colour temperature |
+| Movement, colour, dimmer and pattern effects down to single LEDs, gobo and prism rotation, endless pan/tilt, split wheel colours | The other 11 of Lightkey's built-in movement paths |
+| Art-Net, sACN, Enttec DMX USB Pro and compatibles | Open DMX USB, RDM, Hue |
+| Desktop app: preview, live pages, palette, manual control, saving presets and shows, drawing effect curves, movement paths and fades, editing effects, sequences, cues, cuelists and pages, undo | Gobo shake and wheel spin |
+| Stage plan: trusses, risers, instruments, people, labels, pictures, imported from Lightkey too | JPEG 2000 pictures and the original colours of Lightkey drawings |
+| Patching: light types from GDTF files and the Open Fixture Library, generic and hand-made ones, addresses, places on the stage | Positions from MVR files, effect channels of imported types, gobo and colour wheels and matrices in hand-made types |
+| Cuelists by hand or by hold time, pause, repeat | |
+| MIDI controllers with feedback, MIDI clock, Ableton Link, Lightkey's Live Triggers | Making new Live Triggers, MIDI time code |
+| OSC, AI over MCP | Starting and stopping with Ableton Link, cue modifiers over OSC |
+
+Tests: `cargo test`. To include your own projects:
+`LIGHTKEY_PROJECTS=/path/to/folder cargo test`.
+
+See [docs/architecture.md](docs/architecture.md) and [docs/lightkey-format.md](docs/lightkey-format.md).
+
+Lichtwerk is not affiliated with Lightkey or Monospace GmbH.
+
+## License
+
+Lichtwerk is free software under the GNU General Public License, version 3 or later
+([LICENSE](LICENSE)). You may use, change and pass it on; if you pass on a changed version, its
+source has to be available under the same terms. It comes without any warranty.
+
+Ableton Link is a library by Ableton AG under the GPL, version 2 or later.
+
+The wordmark is set in [Manrope](https://github.com/googlefonts/manrope) Bold, under the SIL Open
+Font License ([assets/Manrope-OFL.txt](assets/Manrope-OFL.txt)).
