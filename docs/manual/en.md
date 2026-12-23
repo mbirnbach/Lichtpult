@@ -75,7 +75,7 @@ The order of the lights in the chain does not matter. Only the address counts.
 
 ## Installing
 
-Download the file for your computer from the Lichtwerk website. If you use a rented notebook, Lichtwerk may be installed already.
+Download the file for your computer from the Lichtwerk download page. If you use a rented notebook, Lichtwerk may be installed already.
 
 ### Linux
 
@@ -109,7 +109,7 @@ Then unplug the interface and plug it in again.
 
 1. Open the `.dmg` file.
 2. Drag Lichtwerk onto the folder **Applications**.
-3. Open Lichtwerk from your applications.
+3. Open Lichtwerk from your applications. The first time, the Mac asks if you want to open a program from the internet. Confirm it.
 
 The same file works on Macs with Apple silicon and with Intel processors.
 
@@ -120,11 +120,11 @@ There are two versions:
 - **Installer:** Open the file that ends in `-setup.exe` and follow the steps.
 - **Portable version:** Unpack the file that ends in `-portable.zip`, for example onto a USB stick, and open `Lichtwerk.exe`. It keeps its settings in the folder `Data` next to it, so leave this folder where it is.
 
-Windows may warn you about an unknown publisher. If you downloaded the file from the Lichtwerk website, click **More info** and then **Run anyway**.
+Windows may warn you about an unknown publisher. If you downloaded the file from the Lichtwerk download page, click **More info** and then **Run anyway**.
 
 ### Language
 
-Lichtwerk speaks English and German. It uses the language of your computer. To change it, open **View** and choose **English** or **Deutsch**.
+Lichtwerk speaks English and German. It uses the language of your computer. To change it, open **View** and choose **English** or **Deutsch**. **Language of this computer** goes back to the automatic choice.
 
 ## Your first show in ten minutes
 
@@ -483,6 +483,10 @@ You can also set lights by hand and click **Add what is set by hand**. Each step
 
 Many lights have programs of their own, such as a built-in colour change. If Lichtwerk knows them, you find them under **Programs and settings** in the Design tab. The stage on the screen cannot show them, because only the light knows what they look like.
 
+Choose a program from the list. Some have a slider below, for example for their speed. **Off** ends the program. You can save a program in a preset, just like a colour.
+
+In some lights, other channels change their job while a program runs. The dimmer may set the speed of the program then, for example. If Lichtwerk knows this about your light, it takes care of it. With these lights, **Blackout** also ends the program, so that they really go dark.
+
 **Commands** has things like a reset. Choose one and click **Send**.
 
 Some older moving heads have a lamp that must be switched on. **Lights > Lamps on** and **Lights > Lamps off** do this. Under **Connections**, you can choose that it happens by itself when the lights are connected and when Lichtwerk quits.
@@ -523,6 +527,7 @@ The most useful settings of a button:
 | **On only while held** | The light is on as long as you press, good for flashes |
 | **Priority** | If two cues want the same light, the higher number wins |
 | **Goes on when the show opens** | For a basic light that should always be there |
+| **Lit briefly when the show closes** | Moving heads stay where this cue puts them, before all goes dark |
 | **Not while Lichtwerk is locked** | For buttons that not everybody should press |
 
 ### Buttons that touch
@@ -592,7 +597,7 @@ You can also give a key to any cue. See [Keys for cues](#keys-for-cues).
 
 Click **Lock** at the top so that nobody changes the show by accident. The buttons still work. You can set a password, or leave it empty. **Allow only the Live page** also hides the Design tab and the palette. This is good when guests or younger pupils press the buttons.
 
-To unlock, click the same symbol again. If you forget the password, quit Lichtwerk and delete the file `lock.json` in its settings folder:
+To unlock, click the same symbol again. **File > Remove the password** does away with the password for good. If you forget the password, quit Lichtwerk and delete the file `lock.json` in its settings folder:
 
 - Linux: `.local/share/Lichtwerk` in your home folder. It is hidden, and `Ctrl+H` shows hidden folders in most file managers. The Flatpak keeps its settings in a folder of its own, under `.var/app/org.lichtwerk.app`.
 - macOS: `Library/Application Support/Lichtwerk` in your home folder.
@@ -602,7 +607,7 @@ The lock protects against slips and curious hands. It does not stop someone who 
 
 ### After a restart
 
-If the computer stops in the middle of a show, open the show again. Lichtwerk asks if it should bring back what was on. Click **Bring it back**. **Always** does this each time without asking.
+If the computer stops in the middle of a show, open the show again. Lichtwerk asks if it should bring back what was on. Click **Bring it back**. **Always** does this each time without asking. **View > Always bring back what was on, yes or no** changes this later.
 
 ## Controllers, music and other programs
 
@@ -648,6 +653,10 @@ Ableton Link shares the tempo between music programs in the same network. Many p
 2. In Lichtwerk, open **Connections** and tick **Follow Ableton Link**.
 
 All effects and sequences that run **On the beat** now follow the music. With **Start and stop the cuelist with the music**, the cuelist on show also starts and stops with the song. In Ableton Live, switch on **Start Stop Sync** for this.
+
+### Tempo from a MIDI clock
+
+Drum machines, keyboards and many music programs can send their tempo as MIDI clock. Open **File > MIDI and keys** and tick **Take the tempo from MIDI clock**. Everything that runs **On the beat** then follows this device.
 
 ### Songs and films with time code
 
@@ -720,7 +729,13 @@ At the top of the chat you choose how much it may do:
 | **Ask only when it matters** | It asks before it deletes something or changes something for all lights |
 | **Never ask** | Everything it does is on the lights at once. Better not during a show |
 
-**Allow all** counts until the answer is finished. **Stop answer** ends it at once. You can undo changes to the show like your own.
+**Allow** does this one thing, and **Don't allow** leaves it. **Allow all** counts until the answer is finished. **Stop answer** ends it at once. You can undo changes to the show like your own.
+
+**Another model or service:**
+
+Above that is the list of models. Larger ones are often better, but slower and more expensive. At the end of the list, **Change service…** adds another service. **Disconnect** removes one there, together with its key.
+
+**New chat** forgets what was said and starts again. Do this when you begin with something else: a long chat costs more, and the answers get worse.
 
 An AI makes mistakes. Use **Try out** if you want to see its ideas before the audience does.
 
@@ -770,6 +785,7 @@ Most problems have one of four causes: the power, the cable, the address or the 
 | All lights after a certain one do nothing | A broken cable, or the light before them has no power | Change the cable, and check the light where the problem starts |
 | Lights flicker or jump | No terminator, a bad cable, or a simple USB cable on a busy computer | Put a terminator on the last light. Change cables. Close other programs, or use an interface with a processor of its own |
 | A moving head goes the wrong way | It hangs the other way round | Use **Turn left** and **Turn right** in the Patch tab, or tick **Reverse pan** there |
+| The assistant does not answer | No internet, a wrong key, or no credit left at the service | Read the message in the chat. Check the key under **Change service…**, and your account on the website of the service |
 | A light ignores a button | It is set by hand, or a cue with a higher priority is on | Click **Clear**, then look at **Priority** |
 
 ### The USB interface is not found
@@ -901,6 +917,8 @@ On a Mac, press Cmd instead of Ctrl. Only `Ctrl+Tab` is the same on all computer
 | PAR | A simple round spotlight |
 | Patch | The list of lights with their addresses |
 | Preset | A saved look, or a part of one |
+| Service | In the assistant: the company or program whose AI answers |
 | Terminator | A plug for the end of the DMX chain |
+| Time code | The exact time in a song or film, sent to other programs |
 | Truss | The metal frame that lights hang on |
 | Universe | A set of 512 channels |

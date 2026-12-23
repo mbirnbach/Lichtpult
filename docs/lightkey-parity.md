@@ -75,6 +75,6 @@ real show first.
 
 ## Beyond Lightkey
 
-In Lichtwerk only: Linux and Windows as targets (not yet tested there), AI assistants that know
+In Lichtwerk only: Linux and Windows (tests and builds run there, not yet used by hand), AI assistants that know
 where each light is, GDTF and MVR files (read, written and updated), the Open Fixture Library, MIDI clock and sliders for
 modifiers in one row. RDM would belong here too: Lightkey's guide does not mention it.

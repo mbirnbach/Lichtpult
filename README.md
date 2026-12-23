@@ -17,8 +17,8 @@ really hangs and what it does right now. Click a light, pick a colour, save it, 
 That works for four lights in a rehearsal room and for a hall full of moving heads.
 
 > [!NOTE]
-> **Lichtwerk is still young.** There is no finished download yet, and it has not been tried on real
-> lights. If you like to try things early, you can [build it yourself](#build-it-yourself).
+> **Lichtwerk is still young.** You can [download it](#download) and try it out, but it has not been
+> tested on real lights yet. Please do not rely on it for an event.
 
 ## What you can do with it
 
@@ -45,14 +45,17 @@ manual, or import a GDTF file from its maker.
 ### Play along with the music
 
 Put your looks on buttons and faders, or in a list you step through. Use the keyboard, a MIDI
-controller with lit buttons, Ableton Live, VirtualDJ or a lighting desk. Effects follow the beat.
+controller with lit buttons, Ableton Live, VirtualDJ or a lighting desk. Effects follow the beat. A list
+can also follow the time code of a song or film, so that each cue comes at the right second.
 
 ### Ask an AI
 
 A chat beside the stage knows where each light hangs and what stands next to it, so you can ask for
 *"a warm light on the singer, and the back truss slowly turning blue"*. Connect Claude, ChatGPT, Gemini,
 Mistral or a model on your own computer. It asks before it changes something, and undo takes changes to
-the show back. Without a service nothing is sent anywhere. Other AI programs can connect over MCP.
+the show back. Without a service nothing is sent to any AI. Other AI programs can connect over MCP.
+
+![The assistant beside the stage: asked for a cue for the chorus, it wants a yes before switching it on](docs/manual/pictures/en/assistant.webp)
 
 ### Keep your Lightkey shows
 
@@ -69,6 +72,23 @@ along. The project itself is never changed.
 Most of these connections still wait for their first test with a real device.
 [What works, and what does not yet](docs/features.md) says which.
 
+## Download
+
+All files are on the [releases page](https://github.com/mbirnbach/Lichtwerk/releases):
+
+| System | File |
+|---|---|
+| Ubuntu 24.04, Mint 22, Debian 13 or later | `.deb` |
+| Other Linux systems | `.AppImage` or `.flatpak`, and `70-lichtwerk.rules` for USB interfaces |
+| macOS | `.dmg`, for Intel and Apple silicon |
+| Windows | `-setup.exe`, or `-portable.zip` to run it without installing |
+
+Windows warns about an unknown publisher: choose "More info", then "Run anyway". The manual goes through
+[installing](docs/manual/en.md#installing) and [your first show](docs/manual/en.md#your-first-show-in-ten-minutes)
+step by step.
+
+Nothing is sent to your lights until you add them under Connections.
+
 ## Build it yourself
 
 You need [Rust](https://rustup.rs), CMake, a C++ compiler and libclang. Then:
@@ -82,8 +102,6 @@ On Ubuntu, Mint and Debian, this gets everything but Rust:
 ```bash
 sudo apt install build-essential cmake clang libclang-dev pkg-config libasound2-dev libudev-dev libfontconfig-dev libxkbcommon-dev libwayland-dev
 ```
-
-Nothing is sent to your lights until you add them under Connections.
 
 ## Read on
 

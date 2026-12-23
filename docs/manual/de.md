@@ -75,7 +75,7 @@ In welcher Reihenfolge die Lampen in der Kette hängen, ist egal. Es zählt nur 
 
 ## Installieren
 
-Lade die Datei für deinen Computer von der Website von Lichtwerk herunter. Auf einem geliehenen Notebook ist Lichtwerk vielleicht schon installiert.
+Lade die Datei für deinen Computer von der Download-Seite von Lichtwerk herunter. Auf einem geliehenen Notebook ist Lichtwerk vielleicht schon installiert.
 
 ### Linux
 
@@ -109,7 +109,7 @@ Zieh danach das Interface ab und steck es wieder ein.
 
 1. Öffne die `.dmg`-Datei.
 2. Zieh Lichtwerk auf den Ordner **Programme**.
-3. Öffne Lichtwerk aus deinen Programmen.
+3. Öffne Lichtwerk aus deinen Programmen. Beim ersten Mal fragt der Mac, ob du ein Programm aus dem Internet öffnen möchtest. Bestätige das.
 
 Dieselbe Datei läuft auf Macs mit Apple-Chip und mit Intel-Prozessor.
 
@@ -120,11 +120,11 @@ Es gibt zwei Varianten:
 - **Mit Installation:** Öffne die Datei, die auf `-setup.exe` endet, und folge den Schritten.
 - **Ohne Installation:** Entpacke die Datei, die auf `-portable.zip` endet, zum Beispiel auf einen USB-Stick, und öffne `Lichtwerk.exe`. Die Einstellungen liegen im Ordner `Data` daneben. Lass diesen Ordner also dort, wo er ist.
 
-Vielleicht warnt Windows vor einem unbekannten Herausgeber. Wenn du die Datei von der Website von Lichtwerk hast, klick auf **Weitere Informationen** und dann auf **Trotzdem ausführen**.
+Vielleicht warnt Windows vor einem unbekannten Herausgeber. Wenn du die Datei von der Download-Seite von Lichtwerk hast, klick auf **Weitere Informationen** und dann auf **Trotzdem ausführen**.
 
 ### Sprache
 
-Lichtwerk spricht Deutsch und Englisch. Es richtet sich nach der Sprache deines Computers. Wenn du eine andere möchtest, öffne **Ansicht** und wähle **Deutsch** oder **English**.
+Lichtwerk spricht Deutsch und Englisch. Es richtet sich nach der Sprache deines Computers. Wenn du eine andere möchtest, öffne **Ansicht** und wähle **Deutsch** oder **English**. Mit **Sprache dieses Computers** richtet es sich wieder nach dem Computer.
 
 ## Deine erste Show in zehn Minuten
 
@@ -483,6 +483,10 @@ Du kannst auch Lampen von Hand einstellen und auf **Gesetzte Werte hinzufügen**
 
 Viele Lampen haben eigene Programme, zum Beispiel einen eingebauten Farbwechsel. Wenn Lichtwerk sie kennt, findest du sie im Tab Design unter **Programme und Einstellungen**. Die Bühne auf dem Bildschirm kann sie nicht zeigen, denn nur die Lampe weiß, wie sie aussehen.
 
+Wähle ein Programm aus der Liste. Bei manchen erscheint darunter ein Regler, zum Beispiel für die Geschwindigkeit. **Aus** beendet das Programm. Du kannst ein Programm in einem Preset speichern, genau wie eine Farbe.
+
+Bei manchen Lampen bekommen andere Kanäle eine neue Aufgabe, solange ein Programm läuft. Dann stellt zum Beispiel der Dimmer die Geschwindigkeit des Programms ein. Wenn Lichtwerk das von deiner Lampe weiß, kümmert es sich darum. Bei diesen Lampen beendet **Blackout** auch das Programm, damit die Lampe wirklich dunkel wird.
+
 Unter **Befehle** gibt es Dinge wie einen Reset. Wähle einen Befehl und klick auf **Senden**.
 
 Manche älteren Moving Heads haben ein Leuchtmittel, das extra eingeschaltet werden muss. Das machen **Lampen > Leuchtmittel an** und **Lampen > Leuchtmittel aus**. Unter **Verbindungen** kannst du einstellen, dass es von selbst passiert, wenn die Lampen verbunden werden und wenn Lichtwerk beendet wird.
@@ -523,6 +527,7 @@ Die nützlichsten Einstellungen für einen Button:
 | **Nur an, solange gedrückt** | Das Licht ist an, solange du drückst, gut für Blitze |
 | **Priorität** | Wollen zwei Cues dieselbe Lampe, gewinnt die höhere Zahl |
 | **Beim Öffnen der Show einschalten** | Für ein Grundlicht, das immer da sein soll |
+| **Leuchtet kurz beim Schließen der Show** | Moving Heads bleiben dort, wo dieser Cue sie hinstellt, bevor alles dunkel wird |
 | **Nicht, solange Lichtwerk gesperrt ist** | Für Buttons, die nicht alle drücken sollen |
 
 ### Buttons, die sich berühren
@@ -592,7 +597,7 @@ Du kannst auch jedem Cue eine eigene Taste geben. Mehr dazu unter [Tasten für C
 
 Klick oben auf **Sperren**, damit niemand aus Versehen die Show ändert. Die Buttons funktionieren weiter. Du kannst ein Passwort setzen oder das Feld leer lassen. **Nur die Live-Seite erlauben** blendet auch den Tab Design und die Palette aus. Das ist gut, wenn Gäste oder jüngere Kinder die Buttons drücken.
 
-Zum Entsperren klickst du noch einmal auf dasselbe Symbol. Hast du das Passwort vergessen, beende Lichtwerk und lösch die Datei `lock.json` im Ordner mit den Einstellungen:
+Zum Entsperren klickst du noch einmal auf dasselbe Symbol. **Datei > Passwort entfernen** schafft das Passwort ganz ab. Hast du das Passwort vergessen, beende Lichtwerk und lösch die Datei `lock.json` im Ordner mit den Einstellungen:
 
 - Linux: `.local/share/Lichtwerk` in deinem persönlichen Ordner. Er ist versteckt. In den meisten Dateimanagern zeigt `Strg+H` versteckte Ordner an. Das Flatpak hat einen eigenen Ordner für seine Einstellungen, unter `.var/app/org.lichtwerk.app`.
 - macOS: `Library/Application Support/Lichtwerk` in deinem Benutzerordner.
@@ -602,7 +607,7 @@ Die Sperre schützt vor Versehen und neugierigen Händen. Wer dein Benutzerkonto
 
 ### Nach einem Neustart
 
-Geht der Computer mitten in der Show aus, öffne die Show wieder. Lichtwerk fragt, ob es zurückholen soll, was an war. Klick auf **Wiederherstellen**. Mit **Immer** passiert das jedes Mal ohne Nachfrage.
+Geht der Computer mitten in der Show aus, öffne die Show wieder. Lichtwerk fragt, ob es zurückholen soll, was an war. Klick auf **Wiederherstellen**. Mit **Immer** passiert das jedes Mal ohne Nachfrage. Später änderst du das mit **Ansicht > Letzten Stand immer wiederherstellen, ja/nein**.
 
 ## Controller, Musik und andere Programme
 
@@ -648,6 +653,10 @@ Mit Tastenbelegungen können dieselben Tasten bei einem anderen Song oder für e
 2. Öffne in Lichtwerk **Verbindungen** und setz den Haken bei **Ableton Link folgen**.
 
 Alle Effekte und Sequenzen, die auf **Im Beat** stehen, folgen jetzt der Musik. Mit **Cueliste mit der Musik starten und stoppen** startet und stoppt auch die gerade gezeigte Cueliste zusammen mit dem Song. Schalte dafür in Ableton Live **Start Stop Sync** ein.
+
+### Tempo von einer MIDI-Clock
+
+Drumcomputer, Keyboards und viele Musikprogramme können ihr Tempo als MIDI-Clock senden. Öffne **Datei > MIDI und Tasten** und setz den Haken bei **Tempo von der MIDI-Clock übernehmen**. Alles, was **Im Beat** läuft, folgt dann diesem Gerät.
 
 ### Songs und Filme mit Timecode
 
@@ -720,7 +729,13 @@ Oben im Chat wählst du, wie viel er darf:
 | **Nur bei Wichtigem fragen** | Er fragt, bevor er etwas löscht oder etwas für alle Lampen ändert |
 | **Nie fragen** | Alles, was er tut, ist sofort auf den Lampen. Besser nicht während einer Show |
 
-**Alles erlauben** gilt, bis die Antwort fertig ist. **Antwort stoppen** beendet sie sofort. Änderungen an der Show kannst du rückgängig machen wie deine eigenen.
+**Erlauben** tut genau diese eine Sache, **Nicht erlauben** lässt sie weg. **Alles erlauben** gilt, bis die Antwort fertig ist. **Antwort stoppen** beendet sie sofort. Änderungen an der Show kannst du rückgängig machen wie deine eigenen.
+
+**Ein anderes Modell oder ein anderer Dienst:**
+
+Darüber ist die Liste der Modelle. Größere sind oft besser, aber langsamer und teurer. Am Ende der Liste fügst du mit **Dienst wechseln …** einen weiteren Dienst hinzu. Mit **Trennen** entfernst du dort einen, zusammen mit seinem Schlüssel.
+
+**Neuer Chat** vergisst alles Gesagte und beginnt neu. Mach das, wenn du mit etwas anderem anfängst: Ein langer Chat kostet mehr, und die Antworten werden schlechter.
 
 Eine KI macht Fehler. Nimm **Ausprobieren**, wenn du ihre Ideen vor dem Publikum sehen willst.
 
@@ -770,6 +785,7 @@ Die meisten Probleme haben eine von vier Ursachen: Strom, Kabel, Adresse oder Mo
 | Ab einer bestimmten Lampe tut sich nichts mehr | Ein Kabel ist kaputt, oder die Lampe davor hat keinen Strom | Tausch das Kabel und prüfe die Lampe, bei der das Problem anfängt |
 | Lampen flackern oder springen | Kein Endwiderstand, ein schlechtes Kabel oder ein schlichtes USB-Kabel an einem ausgelasteten Computer | Steck einen Endwiderstand in die letzte Lampe. Tausch Kabel. Schließ andere Programme oder nimm ein Interface mit eigenem Prozessor |
 | Ein Moving Head fährt in die falsche Richtung | Er hängt anders herum | Nimm im Tab Patch **Links drehen** und **Rechts drehen** oder setz dort den Haken bei **Pan umkehren** |
+| Der Assistent antwortet nicht | Kein Internet, ein falscher Schlüssel oder kein Guthaben mehr beim Dienst | Lies die Meldung im Chat. Prüfe den Schlüssel unter **Dienst wechseln …** und dein Konto auf der Website des Dienstes |
 | Eine Lampe ignoriert einen Button | Sie ist von Hand gesetzt, oder ein Cue mit höherer Priorität ist an | Klick auf **Zurücksetzen** und schau dann nach der **Priorität** |
 
 ### Das USB-Interface wird nicht gefunden
@@ -886,6 +902,7 @@ Auf dem Mac drückst du in diesen Tabellen Cmd statt Strg. Nur `Strg+Tab` ist au
 | Cue | Ein oder mehrere Presets mit Blendzeiten, gestartet mit einem Button oder aus einer Liste |
 | Cueliste | Cues in fester Reihenfolge |
 | DMX | Die Sprache zwischen Computer und Bühnenlampen |
+| Dienst | Beim Assistenten: die Firma oder das Programm, dessen KI antwortet |
 | Effekt | Ein Look, der sich von selbst bewegt oder verändert |
 | Endwiderstand (Terminator) | Ein Stecker für das Ende der DMX-Kette |
 | GDTF | Eine Datei, die ein Lampenmodell beschreibt, oft vom Hersteller |
@@ -902,5 +919,6 @@ Auf dem Mac drückst du in diesen Tabellen Cmd statt Strg. Nur `Strg+Tab` ist au
 | PAR | Ein schlichter, runder Scheinwerfer |
 | Patch | Die Liste der Lampen mit ihren Adressen |
 | Preset | Ein gespeicherter Look oder ein Teil davon |
+| Timecode | Die genaue Zeit in einem Song oder Film, gesendet an andere Programme |
 | Traverse | Das Metallgerüst, an dem die Lampen hängen |
 | Universum | Ein Satz von 512 Kanälen |

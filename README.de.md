@@ -17,8 +17,8 @@ wirklich hängt, und was sie gerade macht. Klick eine Lampe an, such eine Farbe 
 sie auf einen Button. Das geht mit vier Lampen im Proberaum genauso wie mit einer Halle voller Moving Heads.
 
 > [!NOTE]
-> **Lichtwerk ist noch jung.** Es gibt noch keinen fertigen Download, und es wurde noch nicht mit echten
-> Lampen ausprobiert. Wenn du gern früh dabei bist, kannst du es [selbst bauen](#selbst-bauen).
+> **Lichtwerk ist noch jung.** Du kannst es [herunterladen](#download) und ausprobieren, aber es wurde noch
+> nicht mit echten Lampen getestet. Verlass dich bei einer Veranstaltung bitte noch nicht darauf.
 
 ## Was du damit machen kannst
 
@@ -48,13 +48,18 @@ nach der Tabelle in ihrer Anleitung, oder importiere eine GDTF-Datei vom Herstel
 
 Leg deine Looks auf Buttons und Fader oder in eine Liste, durch die du Schritt für Schritt gehst. Bedien
 sie mit der Tastatur, einem MIDI-Controller mit leuchtenden Tasten, Ableton Live, VirtualDJ oder einem
-Lichtpult. Effekte folgen dem Beat.
+Lichtpult. Effekte folgen dem Beat. Eine Liste kann auch dem Timecode eines Songs oder Films folgen,
+dann kommt jeder Cue in der richtigen Sekunde.
 
 ### Eine KI fragen
 
-KI-Assistenten können sich mit der offenen Show verbinden. Sie wissen, wo jede Lampe hängt und was
-daneben steht. Du kannst also um *„ein warmes Licht auf die Sängerin, und die hintere Traverse langsam
-blau"* bitten. Sie arbeiten mit denselben Werkzeugen wie du, und mit Rückgängig nimmst du alles zurück.
+Ein Chat neben der Bühne weiß, wo jede Lampe hängt und was daneben steht. Du kannst also um *„ein warmes
+Licht auf die Sängerin, und die hintere Traverse langsam blau“* bitten. Verbinde Claude, ChatGPT, Gemini,
+Mistral oder ein Modell auf deinem eigenen Computer. Der Assistent fragt, bevor er etwas ändert, und
+Änderungen an der Show kannst du rückgängig machen. Ohne einen Dienst wird nichts an eine KI gesendet.
+Andere KI-Programme können sich über MCP verbinden.
+
+![Der Assistent neben der Bühne: Nach einem Cue für den Refrain gefragt, wartet er auf ein Ja, bevor er ihn einschaltet](docs/manual/pictures/de/assistant.webp)
 
 ### Deine Lightkey-Shows behalten
 
@@ -71,6 +76,23 @@ kommen mit. Das Projekt selbst wird nie verändert.
 Die meisten dieser Verbindungen warten noch auf ihren ersten Test mit einem echten Gerät.
 [Was geht und was noch nicht](docs/features.md) sagt, welche (auf Englisch).
 
+## Download
+
+Alle Dateien liegen auf der [Seite mit den Veröffentlichungen](https://github.com/mbirnbach/Lichtwerk/releases) (auf Englisch):
+
+| System | Datei |
+|---|---|
+| Ubuntu 24.04, Mint 22, Debian 13 oder neuer | `.deb` |
+| Andere Linux-Systeme | `.AppImage` oder `.flatpak`, dazu `70-lichtwerk.rules` für USB-Interfaces |
+| macOS | `.dmg`, für Intel und Apple-Chips |
+| Windows | `-setup.exe`, oder `-portable.zip` ohne Installation |
+
+Windows warnt vor einem unbekannten Herausgeber: Wähle „Weitere Informationen“, dann „Trotzdem ausführen“.
+Das Handbuch führt dich Schritt für Schritt durch [die Installation](docs/manual/de.md#installieren) und
+[deine erste Show](docs/manual/de.md#deine-erste-show-in-zehn-minuten).
+
+An deine Lampen wird nichts gesendet, bis du sie unter Verbindungen hinzufügst.
+
 ## Selbst bauen
 
 Du brauchst [Rust](https://rustup.rs), CMake, einen C++-Compiler und libclang. Dann:
@@ -84,8 +106,6 @@ Unter Ubuntu, Mint und Debian holt das alles außer Rust:
 ```bash
 sudo apt install build-essential cmake clang libclang-dev pkg-config libasound2-dev libudev-dev libfontconfig-dev libxkbcommon-dev libwayland-dev
 ```
-
-An deine Lampen wird nichts gesendet, bis du sie unter Verbindungen hinzufügst.
 
 ## Weiterlesen
 

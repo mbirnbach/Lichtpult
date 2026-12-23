@@ -159,8 +159,8 @@ along while you hang and set the lights.
 ## MIDI, Ableton Live and VirtualDJ
 
 Right-click a cue, preset, page, the master or a button like Blackout, choose "Assign MIDI
-control" and press a button or move a fader on your controller. Lit buttons and motor
-faders follow the show. File > MIDI lists all assignments, and can take the tempo from
+or key" and press a button or move a fader on your controller. Lit buttons and motor
+faders follow the show. File > MIDI and keys lists all assignments, and can take the tempo from
 MIDI clock. Cuelists can follow MIDI time code: tick it there and give the cues a time under
 "At time code". "Add" there has jobs without a button in the window: next page, next cue in a frame,
 half or double tempo, choosing lights and more. "Faders for the selected lights" has hue,
@@ -220,7 +220,7 @@ port "Lichtwerk Output".
 ### Ableton Live
 
 Lichtwerk appears as the MIDI port "Lichtwerk Input" (macOS and Linux;
-on Windows you need a virtual MIDI cable). Click "Make clips" in File > MIDI, and Live's User
+on Windows you need a virtual MIDI cable). Click "Make clips" in File > MIDI and keys, and Live's User
 Library gets a clip for every cue, page and cuelist action. Drag them into your set and send their
 track to that port, channel 16. A button's cue stays on as long as its clip plays. Right-click
 a cue and choose "Make no clip for Ableton" to leave it out. After adding

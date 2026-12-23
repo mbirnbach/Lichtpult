@@ -20,6 +20,6 @@
 | MIDI controllers with feedback and a Shift button, several sets of controls, also as files for other shows, sending MIDI, MIDI clock, Ableton Link, VirtualDJ (OS2L), clips for Ableton Live, Lightkey's Live Triggers | |
 | DMX monitor and a log of everything controllers and other programs send, with what it did | |
 | OSC for cues, sliders, presets, single lights, output and beat, over UDP and TCP; AI over MCP | |
-| A chat with an AI in the window: services with a key, models on this computer, Claude Code, Codex and others; asks before it changes something (only tried with simulated services so far) | |
+| A chat with an AI in the window: services with a key, models on this computer, Claude Code, Codex and others; asks before it changes something (tried with Claude so far, the others only simulated) | |
 
 The comparison with Lightkey, point by point: [lightkey-parity.md](lightkey-parity.md).
