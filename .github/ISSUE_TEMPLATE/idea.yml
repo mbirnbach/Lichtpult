@@ -1,0 +1,18 @@
+name: Idea
+description: Something Lichtpult should be able to do
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: Du kannst gern auf Deutsch schreiben.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What do you want to do at your venue or show?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could Lichtpult help with that?
+      description: If another program does it well, tell us how it works there.

@@ -1,0 +1,43 @@
+name: Tried it with real lights
+description: Tell us which lights, interfaces or controllers work, and which do not
+labels: [hardware]
+body:
+  - type: markdown
+    attributes:
+      value: Reports that everything worked help just as much. Du kannst gern auf Deutsch schreiben.
+  - type: input
+    id: device
+    attributes:
+      label: Which device?
+      description: The exact name on the label of the interface, light or controller
+      placeholder: Eurolite USB-DMX512 PRO MK2
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Did it work?
+      options: [Everything, Partly, Not at all]
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What did you try, and what happened?
+      description: For example which connection you chose, how many lights, and which channels were wrong
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options: [Linux, macOS, Windows]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of Lichtpult and of your system
+      placeholder: Lichtpult 0.2.1, Ubuntu 26.04
+    validations:
+      required: true

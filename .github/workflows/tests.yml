@@ -1,0 +1,62 @@
+# Runs all tests on Linux, Windows and macOS: for every pull request, for every
+# push to main, and as the first part of a release (release.yml).
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  # A newer push to a pull request makes the older run pointless.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The same as in release.yml.
+  RUSTUP_TOOLCHAIN: "1.99.1"
+  CARGO_TERM_COLOR: always
+  LINUX_LIBRARIES: build-essential cmake clang libclang-dev pkg-config libasound2-dev libudev-dev libfontconfig-dev libxkbcommon-dev libwayland-dev
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Libraries, and MIDI ports for the tests
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $LINUX_LIBRARIES mesa-vulkan-drivers
+          sudo apt-get install -y "linux-modules-extra-$(uname -r)" && sudo modprobe snd-seq && sudo chmod a+rw /dev/snd/seq || echo "::notice::No MIDI here, so its test is left out."
+      - run: rustup toolchain install $RUSTUP_TOOLCHAIN --profile minimal
+      # The show runs in real time, so tests that share too few processors get in each other's way.
+      - run: cargo test --workspace --locked --no-fail-fast -- --test-threads=2
+
+  site:
+    name: Website
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Also checks the links and pictures of the manual, and that both languages are complete.
+      - run: node site/build.mjs

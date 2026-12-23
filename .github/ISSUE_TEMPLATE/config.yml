@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Manual
+    url: https://lichtpult.app/manual/
+    about: Step by step, from the first cable to the running show.
+  - name: Handbuch
+    url: https://lichtpult.app/de/handbuch/
+    about: Schritt für Schritt, vom ersten Kabel bis zur laufenden Show.
+  - name: Security problem
+    url: https://github.com/mbirnbach/Lichtpult/security/advisories/new
+    about: Please report these privately.

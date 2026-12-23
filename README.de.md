@@ -116,6 +116,12 @@ sudo apt install build-essential cmake clang libclang-dev pkg-config libasound2-
 
 `cargo test` startet die Tests. Mit `LIGHTKEY_PROJECTS=/pfad/zum/ordner` öffnen sie auch deine eigenen Projekte.
 
+## Mithelfen
+
+Hast du Lichtpult mit echten Lampen ausprobiert? [Erzähl uns, wie es lief](https://github.com/mbirnbach/Lichtpult/issues/new?template=hardware.yml),
+das hilft gerade am meisten. Wie du Fehler meldest, Texte verbesserst oder am Code mitarbeitest, steht
+unter [Mitmachen](CONTRIBUTING.md) (auf Englisch). Schreiben kannst du uns auf Deutsch.
+
 ## Lizenz
 
 Lichtpult ist freie Software unter der [GNU General Public License](LICENSE), Version 3 oder neuer. Du darfst

@@ -22,8 +22,7 @@ until someone allows it in System Settings > Privacy & Security.
 To try the builds without a release: Actions > Release > Run workflow. The downloads and pictures of
 the running app are then at the bottom of the run, for three days.
 
-In a private repository, runs use up the free minutes of the account, and those on macOS and Windows
-count several times. That is why it does not run for every push.
+The tests alone also run for every pull request and every push to `main`, see [tests.yml](../.github/workflows/tests.yml).
 
 ## Signing for macOS, once
 

@@ -112,6 +112,12 @@ sudo apt install build-essential cmake clang libclang-dev pkg-config libasound2-
 
 `cargo test` runs the tests. With `LIGHTKEY_PROJECTS=/path/to/folder`, they also open your own projects.
 
+## Help out
+
+Tried Lichtpult with real lights? [Tell us how it went](https://github.com/mbirnbach/Lichtpult/issues/new?template=hardware.yml),
+that helps most right now. [Contributing](CONTRIBUTING.md) explains how to report problems, improve texts or
+change the code.
+
 ## License
 
 Lichtpult is free software under the [GNU General Public License](LICENSE), version 3 or later. You may

@@ -1,0 +1,11 @@
+# Keeps the actions used for tests and releases up to date. Rust packages are only
+# reported when one has a known security problem.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
