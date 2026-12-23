@@ -15,7 +15,7 @@ real show first.
 - [x] Operating buttons, faders and the list of the Live page with the keyboard
 - [x] Moving the sliders of cues and typing exact values with the keyboard
 - [x] Locking with a password, also down to the Live page only; buttons that need unlocking
-- [x] Unlocking with Touch ID or Apple Watch (not yet tried with a real finger)
+- [x] Unlocking with Touch ID or Apple Watch (Touch ID tried on a real Mac, the watch not yet)
 - [x] Full screen
 - [x] Live pages and the preview in windows of their own, several pages playing at once; the
   windows come back with the show
