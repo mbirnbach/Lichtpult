@@ -179,8 +179,8 @@ fn the_cuelist_starts_with_the_music() {
     let (s, id) = show();
     let playing = Arc::new(Mutex::new(true));
     let play = |on| *playing.lock().unwrap() = on;
-    let rest = || std::thread::sleep(Duration::from_millis(120));
     let (live, _) = Live::start(Arc::new(s));
+    let rest = || live.settle(Duration::from_millis(120));
     live.share_beat(Box::new(Song(playing.clone())));
     live.apply(Command::Page { page: "Two".into(), fade: None }).unwrap();
     live.set_link(true).unwrap();

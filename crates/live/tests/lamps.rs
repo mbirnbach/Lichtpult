@@ -36,8 +36,8 @@ impl lichtwerk_output::Output for Tape {
     }
 }
 
-fn a_while() {
-    std::thread::sleep(Duration::from_millis(80));
+fn a_while(live: &Live) {
+    live.settle(Duration::from_millis(80));
 }
 
 #[test]
@@ -53,11 +53,11 @@ fn an_assistant_runs_programs_and_sends_commands() {
     assert_eq!(r[0]["commands"], json!(["Lamp on", "Lamp off", "Reset all"]));
     let set = |v: Json| call(true, "set_lights", json!({ "fixtures": ["Spot 1"], "values": { "own": v } }));
     assert_eq!(set(json!({ "auto program": { "choice": "chase", "level": 0.4 }, "Program Speed": 0.7 })).0, false);
-    a_while();
+    a_while(&live);
     assert_eq!(rig()[0]["now"]["own"], json!({ "Auto Program": { "choice": "Chase", "level": 0.4 }, "Program Speed": 0.7 }));
     assert!(!set(json!({ "Auto Program": 0.9 })).0, "only the level");
     assert!(!set(json!({ "Auto Program": "off" })).0);
-    a_while();
+    a_while(&live);
     assert_eq!(rig()[0]["now"]["own"]["Auto Program"], "off");
     for bad in [json!({ "Laser": 1 }), json!({ "Auto Program": "Party" }), json!({ "Program Speed": 3 }), json!({ "Program Speed": "Fast" }), json!("Chase"), json!({ "Auto Program": true })] {
         let (is, text) = set(bad.clone());
@@ -67,7 +67,7 @@ fn an_assistant_runs_programs_and_sends_commands() {
 
     let (bad, text) = call(true, "command_lights", json!({ "fixtures": ["Spot 1"], "command": "reset_all" }));
     assert!(!bad && text.contains("Reset all sent to 1 light"), "{text}");
-    a_while();
+    a_while(&live);
     assert_eq!((rig()[0]["now"]["hears_command"].as_str(), rig()[1]["now"]["hears_command"].as_str()), (Some("Reset all"), None));
     std::thread::sleep(Duration::from_millis(400));
     assert!(rig()[0]["now"]["hears_command"].is_null());
@@ -133,7 +133,7 @@ fn lamps_go_on_with_the_first_connection() {
     let (live, _) = Live::start(Arc::new(show(0.3)));
     let seen: Seen = Default::default();
     live.add_output("tape".into(), Box::new(Tape(seen.clone())));
-    std::thread::sleep(Duration::from_millis(600));
+    live.settle(Duration::from_millis(600));
     let n = {
         let seen = seen.lock().unwrap();
         assert_eq!((seen[1][3], seen[1][7], seen.last().unwrap()[3]), (204, 204, 0));
@@ -141,14 +141,14 @@ fn lamps_go_on_with_the_first_connection() {
     };
     // The next one finds them on already.
     live.add_output("tape 2".into(), Box::new(Tape(Default::default())));
-    std::thread::sleep(Duration::from_millis(150));
+    live.settle(Duration::from_millis(150));
     assert!(seen.lock().unwrap()[n..].iter().all(|d| d[3] == 0));
 
     let mut s = show(0.3);
     s.lamps.on_at_start = false;
     let n = seen.lock().unwrap().len();
     live.load(Arc::new(s));
-    std::thread::sleep(Duration::from_millis(150));
+    live.settle(Duration::from_millis(150));
     assert!(seen.lock().unwrap()[n..].iter().all(|d| d[3] == 0), "the show does not want it");
     live.stop();
 }
@@ -162,7 +162,7 @@ fn lamps_go_off_at_the_very_end() {
         let seen: Seen = Default::default();
         live.add_output("tape".into(), Box::new(Tape(seen.clone())));
         live.apply(Command::SetFixtures { fixtures: vec!["Spot 1".into()], values: [("dimmer".to_string(), json!(1.0))].into(), leds: vec![] }).unwrap();
-        a_while();
+        a_while(&live);
         let start = std::time::Instant::now();
         live.stop();
         thread.join().unwrap();
@@ -195,7 +195,7 @@ fn pulses_have_a_speed() {
     let (live, _) = Live::start(Arc::new(s));
     let set = |v: Json| live.apply(Command::SetFixtures { fixtures: vec!["Beam".into()], values: serde_json::from_value(v).unwrap(), leds: vec![] });
     let now = || {
-        std::thread::sleep(Duration::from_millis(60));
+        live.settle(Duration::from_millis(60));
         let r = mcp::rpc(&live, true, &json!({ "id": 1, "method": "tools/call", "params": { "name": "list_fixtures", "arguments": {} } })).unwrap();
         let all: Json = serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
         all[2]["now"].clone()

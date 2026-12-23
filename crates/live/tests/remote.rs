@@ -74,7 +74,7 @@ fn lightkey_addresses() {
     assert_eq!(on(&live), [id(41)]);
     // A pause lasts while another page is shown, and can be given from there.
     let songs = |a: &str| run(&format!("/live/Songs/cuelist/{a}"), &[]).unwrap();
-    let to = |p: &str| { run(&format!("/live/{p}/select"), &[OscType::Float(0.0)]).unwrap(); std::thread::sleep(Duration::from_millis(60)); };
+    let to = |p: &str| { run(&format!("/live/{p}/select"), &[OscType::Float(0.0)]).unwrap(); live.settle(Duration::from_millis(60)); };
     let paused = || live.cuelist().map(|c| c.paused);
     songs("pause");
     to("Main_Page");
@@ -258,7 +258,7 @@ fn stopping_leaves_the_rig_dark() {
     let (live, thread) = Live::start(Arc::new(show()));
     live.add_output("spy".into(), Box::new(Spy(seen.clone())));
     live.apply(Command::Activate { cue: "Front Lights".into(), fade: None }).unwrap();
-    std::thread::sleep(Duration::from_millis(150));
+    live.settle(Duration::from_millis(150));
     live.stop();
     thread.join().unwrap();
     let seen = seen.lock().unwrap();
@@ -287,7 +287,7 @@ fn assistant_builds_cues() {
     assert_eq!(on(&live), [dim.id]);
     assert!(live.read(|e| e.overrides.is_empty()));
     let level = || {
-        std::thread::sleep(Duration::from_millis(80));
+        live.settle(Duration::from_millis(80));
         live.read(|e| e.resolved()[&id(12)][0].get(&Prop::Dimmer).and_then(Value::num)).unwrap_or(0.0)
     };
     assert_eq!(level(), 0.4);
@@ -399,10 +399,10 @@ fn a_universe_that_goes_ends_dark() {
     let profile = patch::generic().remove(0);
     live.edit("Add", |s| s.add_lights(patch::NewLights { profile, mode: 0, name: "D1".into(), count: 1, pixels: 1, universe: 7, address: 0 })).unwrap();
     live.apply(Command::SetFixtures { fixtures: vec!["D1".into()], values: [("dimmer".to_string(), 1.into())].into(), leds: vec![] }).unwrap();
-    std::thread::sleep(Duration::from_millis(120));
+    live.settle(Duration::from_millis(120));
     assert_eq!(seen.lock().unwrap().get(&7), Some(&255));
     live.undo(false).unwrap();
-    std::thread::sleep(Duration::from_millis(120));
+    live.settle(Duration::from_millis(120));
     assert_eq!(seen.lock().unwrap().get(&7), Some(&0));
     live.stop();
 }
@@ -504,7 +504,7 @@ fn gobos_by_name_speed_and_angle() {
     let (live, _) = Live::start(Arc::new(s));
     let set = |v: Json| {
         let r = mcp::rpc(&live, true, &json!({ "id": 1, "method": "tools/call", "params": { "name": "set_lights", "arguments": { "fixtures": ["Spot"], "values": v } } })).unwrap();
-        std::thread::sleep(Duration::from_millis(80));
+        live.settle(Duration::from_millis(80));
         (!r["result"]["isError"].as_bool().unwrap(), r["result"]["content"][0]["text"].as_str().unwrap().to_string())
     };
     let look = || live.fixtures_json().to_string();
@@ -641,7 +641,7 @@ fn a_cuelist_fades_as_the_cue_it_leaves() {
     live.apply(Command::Page { page: "Songs".into(), fade: Some(0.0) }).unwrap();
     live.apply(Command::Go { page: Some("Songs".into()), back: false, fade: None }).unwrap();
     live.apply(Command::Go { page: Some("Songs".into()), back: false, fade: None }).unwrap();
-    std::thread::sleep(Duration::from_millis(120));
+    live.settle(Duration::from_millis(120));
     // Straight, the new cue would still be next to nothing.
     let level = |n: u128| live.read(|e| e.resolved()[&id(n)][0].get(&Prop::Dimmer).and_then(Value::num)).unwrap_or(0.0);
     assert!((level(12) - 0.5).abs() < 0.01 && (level(11) - 0.5).abs() < 0.01, "{} {}", level(12), level(11));
@@ -685,7 +685,7 @@ fn follows_a_shared_beat() {
     assert!(live.set_link(true).is_err(), "nothing to follow");
     let band = Arc::new(std::sync::Mutex::new(Band::default()));
     live.share_beat(Box::new(Wire(band.clone())));
-    let frames = || std::thread::sleep(Duration::from_millis(100));
+    let frames = || live.settle(Duration::from_millis(100));
     frames();
     let on = || band.lock().unwrap().on;
     assert!(!on() && live.link_peers().is_none(), "silent until asked for");
@@ -734,7 +734,7 @@ fn wheels_spin_and_shake_by_name() {
     let (live, _) = Live::start(Arc::new(s));
     let set = |v: Json| {
         let r = mcp::rpc(&live, true, &json!({ "id": 1, "method": "tools/call", "params": { "name": "set_lights", "arguments": { "fixtures": ["Spot"], "values": v } } })).unwrap();
-        std::thread::sleep(Duration::from_millis(80));
+        live.settle(Duration::from_millis(80));
         !r["result"]["isError"].as_bool().unwrap()
     };
     let hand = |k: &str| live.read(|e| e.overrides[&spot].all.get(&Prop::from(k.to_string())).cloned());
@@ -835,7 +835,7 @@ fn blind_changes_wait() {
     run("/output/enterBlind");
     run("/live/selected/cue/Front_Lights/deactivate");
     run("/live/selected/cue/Back/activate");
-    std::thread::sleep(Duration::from_millis(120));
+    live.settle(Duration::from_millis(120));
     lights([255, 0, 0], "nothing changes on stage");
     assert_eq!(on(&live), [id(31)]);
     assert_eq!(live.state_json()["blind"], true);
@@ -902,7 +902,7 @@ fn xfade_over_osc() {
     slide(0.5).unwrap();
     assert_eq!((on(&live), live.crossfader()), (vec![id(41)], 0.5));
     // The list does not move on by itself meanwhile, and a pause is not needed.
-    std::thread::sleep(Duration::from_millis(80));
+    live.settle(Duration::from_millis(80));
     assert_eq!(live.cuelist().map(|c| c.cue), Some(id(41)));
     slide(0.0).unwrap();
     assert_eq!(on(&live), [id(40)]);
@@ -996,7 +996,7 @@ fn spread_group_and_paste() {
     // What an effect or cue does can be copied, not only what was set by hand.
     live.apply(Command::ClearFixtures { fixtures: vec![], leds: vec![] }).unwrap();
     live.apply(Command::Activate { cue: "Front Lights".into(), fade: Some(0.0) }).unwrap();
-    std::thread::sleep(Duration::from_millis(80));
+    live.settle(Duration::from_millis(80));
     let (look, beams) = live.copy_light(id(10)).unwrap();
     live.apply(Command::Paste { fixtures: vec![id(12), led], look, beams }).unwrap();
     assert_eq!((dim(12), hand(led).all[&Prop::Dimmer].num()), (Some(1.0), Some(1.0)));
@@ -1037,7 +1037,7 @@ fn the_end_of_a_show() {
     let tape = Arc::new(std::sync::Mutex::new(vec![]));
     live.add_output("tape".into(), Box::new(Tape(tape.clone())));
     live.apply(Command::Activate { cue: play.to_string(), fade: Some(0.0) }).unwrap();
-    std::thread::sleep(Duration::from_millis(100));
+    live.settle(Duration::from_millis(100));
     // Another show opens: the old one ends as it should, and nothing of it comes after.
     let other = Show::clone(&live.show());
     live.load(Arc::new(other));
@@ -1051,7 +1051,7 @@ fn the_end_of_a_show() {
         assert!(t[dark..].iter().all(|f| f[dim] == 0));
         t.len()
     };
-    std::thread::sleep(Duration::from_millis(60));
+    live.settle(Duration::from_millis(60));
     let from = end(0);
     live.stop();
     thread.join().unwrap();
@@ -1109,7 +1109,7 @@ fn assistant_sets_leds_defaults_and_curves() {
     ok("clear_lights", json!({}));
 
     ok("set_defaults", json!({ "fixtures": ["L0", "L1"], "values": { "dimmer": 0.2 } }));
-    std::thread::sleep(Duration::from_millis(80));
+    live.settle(Duration::from_millis(80));
     assert_eq!(live.read(|e| e.resolved()[&Uuid::from_u128(10)][0][&Prop::Dimmer].clone()), Value::Num(0.2));
     assert!(ok("list_fixtures", json!({})).contains(r#""own_defaults":["dimmer"]"#));
     ok("set_defaults", json!({ "fixtures": ["L0"], "reset": ["dimmer"] }));

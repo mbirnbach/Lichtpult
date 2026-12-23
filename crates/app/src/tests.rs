@@ -151,7 +151,7 @@ fn draws_local_projects() {
         if let Ok(cue) = std::env::var("LICHTWERK_CUE") {
             let _ = live.apply(lichtwerk_live::Command::Activate { cue, fade: Some(0.0) });
         }
-        std::thread::sleep(Duration::from_millis(400));
+        live.settle(Duration::from_millis(400));
         h.run_steps(3);
         let stem = f.file_stem().unwrap().to_string_lossy().replace(' ', "_");
         h.render().unwrap().save(format!("{shots}/{stem}_live.png")).unwrap();
@@ -419,7 +419,7 @@ fn draws_midi() {
     live.edit("Hold", |s| { s.cues.get_mut(&first).unwrap().hold = Some(4.0); Ok(()) }).unwrap();
     h.run_steps(3);
     click(&mut h, "Start");
-    std::thread::sleep(Duration::from_millis(1500));
+    live.settle(Duration::from_millis(1500));
     h.run_steps(3);
     h.render().unwrap().save(format!("{shots}/cuelist.png")).unwrap();
     h.get_by_role_and_label(Role::Slider, "Master").click_secondary();
@@ -894,7 +894,7 @@ fn draws_gobos() {
         live.apply(serde_json::from_value(serde_json::json!({ "do": "set_fixtures", "fixtures": [f], "values": { "dimmer": 1, "color": "#ffc040", "gobo": g } })).unwrap()).unwrap();
     }
     click(&mut h, "MH1");
-    std::thread::sleep(Duration::from_millis(100));
+    live.settle(Duration::from_millis(100));
     h.run_steps(3);
     shot(&mut h, "gobo_demo");
 }
@@ -1525,7 +1525,7 @@ fn spread_and_copy_in_the_window() {
     // The colour of the outer lights is what a new spread starts from.
     live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec!["P1".into()], values: [("color".to_string(), serde_json::json!("#ff0000"))].into(), leds: vec![] }).unwrap();
     live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec!["P5".into()], values: [("color".to_string(), serde_json::json!("#0000ff"))].into(), leds: vec![] }).unwrap();
-    std::thread::sleep(Duration::from_millis(60));
+    live.settle(Duration::from_millis(60));
     h.run_steps(2);
     click(&mut h, "Outside to middle");
     click(&mut h, "Colour");
@@ -1545,7 +1545,7 @@ fn spread_and_copy_in_the_window() {
 
     // Keep its colour, and use it on the strip.
     // The lights show it from the next frame of the engine on.
-    std::thread::sleep(Duration::from_millis(60));
+    live.settle(Duration::from_millis(60));
     h.run_steps(2);
     click(&mut h, "Add favourite");
     assert_eq!(live.show().favorites.len(), 1);
@@ -1756,7 +1756,7 @@ fn single_leds_and_default_values() {
     h.get_by_role_and_label(Role::Slider, "Dimmer").click();
     h.run_steps(3);
     assert_eq!(beams(0), [2, 4, 5, 6]);
-    std::thread::sleep(Duration::from_millis(60));
+    live.settle(Duration::from_millis(60));
     h.run_steps(2);
     shot(&mut h, "leds");
 
@@ -2134,7 +2134,7 @@ fn a_broken_light() {
     h.run_steps(3);
     assert_eq!(live.selected().iter().copied().collect::<Vec<_>>(), [Uuid::from_u128(11)]);
     live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec![id.to_string()], values: [("dimmer".to_string(), serde_json::json!(1.0))].into(), leds: vec![] }).unwrap();
-    std::thread::sleep(Duration::from_millis(60));
+    live.settle(Duration::from_millis(60));
     assert_eq!(level(&live, 10), 0.0);
     // Its own menu brings it back.
     h.get_by_label("L10").click_secondary();
@@ -2974,7 +2974,7 @@ fn pulses_and_their_speed() {
     let hand = |p: Prop| live.read(|e| e.overrides.get(&beam).and_then(|l| l.all.get(&p).cloned()));
     let other = |s: &str| Prop::Other(s.into());
     let settle = |h: &mut Harness<'static, Option<App>>| {
-        std::thread::sleep(Duration::from_millis(60));
+        live.settle(Duration::from_millis(60));
         h.run_steps(3);
     };
     let right = |h: &mut Harness<'static, Option<App>>, slider: &str| {

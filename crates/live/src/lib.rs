@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, MutexGuard},
+    sync::{atomic::{AtomicBool, AtomicU64, Ordering}, Arc, Mutex, MutexGuard},
     thread::JoinHandle,
     time::{Duration, Instant},
 };
@@ -255,6 +255,8 @@ pub struct Live {
     sent: Mutex<engine::DmxFrame>,
     pub log: log::Log,
     stop: AtomicBool,
+    /// How many frames were sent.
+    frames: AtomicU64,
     guard: Mutex<Guard>,
 }
 
@@ -307,6 +309,7 @@ impl Live {
             sent: Mutex::default(),
             log: log::Log::default(),
             stop: AtomicBool::new(false),
+            frames: AtomicU64::new(0),
             guard: Mutex::default(),
         });
         let l = live.clone();
@@ -341,6 +344,7 @@ impl Live {
                 sent = now;
                 l.emit(&mut outs, frame);
                 drop(outs);
+                l.frames.fetch_add(1, Ordering::SeqCst);
                 if let Some(on) = music {
                     // A page without a cuelist has nothing to start.
                     let _ = l.apply(Command::RunCuelist { page: None, on: Some(on) });
@@ -798,6 +802,18 @@ impl Live {
     /// Looks at the engine between two frames. Keep it short.
     pub fn read<R>(&self, f: impl FnOnce(&Engine) -> R) -> R {
         f(&lock(&self.engine))
+    }
+
+    /// Waits at least this long, and until everything done before has reached
+    /// the lights, however slow the computer is.
+    pub fn settle(&self, least: Duration) {
+        let start = Instant::now();
+        // The one being made now may not know yet.
+        let enough = self.frames.load(Ordering::SeqCst) + 2;
+        std::thread::sleep(least);
+        while self.frames.load(Ordering::SeqCst) < enough && !self.stop.load(Ordering::SeqCst) && start.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
 
     pub fn is_blind(&self) -> bool {

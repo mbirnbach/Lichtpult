@@ -135,14 +135,18 @@ fn follows_midi_clock() {
     // 150 bpm, for two and a half beats.
     let start = Instant::now();
     m.receive("DAW", &[0xfa]);
+    let mut sent = vec![];
     for i in 0..60 {
         let at = Duration::from_secs_f64(i as f64 * 0.4 / 24.0);
         std::thread::sleep(at.saturating_sub(start.elapsed()));
+        sent.push(start.elapsed().as_secs_f64());
         m.receive("DAW", &[0xf8]);
         m.receive("Other", &[0xf8]);
     }
     let bpm = live.read(|e| e.bpm);
-    assert!((bpm - 150.0).abs() < 4.0, "{bpm}");
+    // A busy computer sends the clock slower than asked, so what counts is how fast it was.
+    let real = 60.0 * 2.0 / (sent[48] - sent[0]);
+    assert!((bpm - real).abs() < 4.0, "{bpm}, not {real}");
     assert!(m.status().clock.is_some());
     live.stop();
 }
@@ -166,7 +170,7 @@ fn cuelist_moves_on() {
     live.apply(Command::PauseCuelist { page: None, on: None }).unwrap();
     wait("the third cue, past the skipped one", 1.0, || on() == [list[2]]);
     // No hold time: it stays. Behind the last cue the list ends.
-    std::thread::sleep(Duration::from_millis(100));
+    live.settle(Duration::from_millis(100));
     assert_eq!(on(), [list[2]]);
     live.apply(Command::Go { page: None, back: false, fade: None }).unwrap();
     assert!(on().is_empty());
@@ -196,7 +200,7 @@ fn a_cue_ends_with_its_sequence() {
     let (mut s, id) = show();
     let step = Step { preset: Uuid::nil(), hold: None, fade: None, beats: 1.0, fade_curve: None };
     let seq = Sequence {
-        steps: vec![step.clone(), step], hold: 0.1, fade: 0.0, time_scale: 1.0, beat_multiplier: None, repeat: 2,
+        steps: vec![step.clone(), step], hold: 0.3, fade: 0.0, time_scale: 1.0, beat_multiplier: None, repeat: 2,
         reversed: false, autoreverse: false, random: false, freeze_at_end: false, smooth_moves: false, even_speed: false, fade_curve: None, fade_parts: vec![],
     };
     let p = Uuid::new_v4();
@@ -206,8 +210,9 @@ fn a_cue_ends_with_its_sequence() {
     live.apply(Command::Page { page: "Two".into(), fade: None }).unwrap();
     let start = Instant::now();
     live.apply(Command::RunCuelist { page: None, on: None }).unwrap();
-    wait("the next cue", 2.0, || live.read(|e| e.active_cues()) == [id[4]]);
-    assert!((0.38..0.6).contains(&start.elapsed().as_secs_f64()), "{:?}", start.elapsed());
+    wait("the next cue", 4.0, || live.read(|e| e.active_cues()) == [id[4]]);
+    // Two rounds of 0.6 seconds, not one or three.
+    assert!((1.18..1.75).contains(&start.elapsed().as_secs_f64()), "{:?}", start.elapsed());
     live.stop();
 }
 
@@ -519,7 +524,7 @@ fn pages_side_by_side() {
     assert!(live.cuelist().is_none());
     live.apply(Command::PauseCuelist { page: Some("Two".into()), on: None }).unwrap();
     assert!(live.cuelist_of(two).unwrap().paused);
-    std::thread::sleep(Duration::from_millis(80));
+    live.settle(Duration::from_millis(80));
     assert!(live.cuelist_of(two).unwrap().paused, "it stays so");
     let state = live.state_json();
     assert_eq!((&state["page"], &state["other_pages_on_show"]), (&serde_json::json!("One"), &serde_json::json!(["Two"])));
