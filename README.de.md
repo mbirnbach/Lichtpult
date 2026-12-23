@@ -1,8 +1,5 @@
 <p align="center">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-  <img src="assets/logo-light.svg" alt="Lichtpult" height="80">
-</picture>
+<img src="assets/logo.svg" alt="Lichtpult" height="80">
 </p>
 
 <p align="center"><b>Lichtsteuerung, bei der du siehst, was du bekommst.</b><br>
