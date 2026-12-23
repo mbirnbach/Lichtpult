@@ -5,7 +5,7 @@ export default {
 
   // Set to true once downloads exist. Until then the site says that Lichtwerk is still being tested.
   released: false,
-  version: '0.1.0',
+  version: '0.2.0',
 
   // Set to true once the repository is public. Until then nothing links to it.
   repoPublic: false,

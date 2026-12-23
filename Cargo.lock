@@ -2329,7 +2329,7 @@ dependencies = [
 
 [[package]]
 name = "lichtwerk-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "block2 0.6.2",
  "eframe",
@@ -2359,7 +2359,7 @@ dependencies = [
 
 [[package]]
 name = "lichtwerk-chat"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lichtwerk-core",
  "lichtwerk-live",
@@ -2372,7 +2372,7 @@ dependencies = [
 
 [[package]]
 name = "lichtwerk-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2389,7 +2389,7 @@ dependencies = [
 
 [[package]]
 name = "lichtwerk-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "serde",
@@ -2399,7 +2399,7 @@ dependencies = [
 
 [[package]]
 name = "lichtwerk-hue"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lichtwerk-core",
  "lichtwerk-output",
@@ -2413,7 +2413,7 @@ dependencies = [
 
 [[package]]
 name = "lichtwerk-lightkey"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hayro-jpeg2000",
  "lichtwerk-core",
@@ -2426,7 +2426,7 @@ dependencies = [
 
 [[package]]
 name = "lichtwerk-link"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lichtwerk-live",
  "rusty_link",
@@ -2434,7 +2434,7 @@ dependencies = [
 
 [[package]]
 name = "lichtwerk-live"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "core-foundation 0.10.1",
  "lichtwerk-core",
@@ -2454,7 +2454,7 @@ dependencies = [
 
 [[package]]
 name = "lichtwerk-ofl"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lichtwerk-core",
  "regex-lite",
@@ -2466,7 +2466,7 @@ dependencies = [
 
 [[package]]
 name = "lichtwerk-output"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lichtwerk-core",
  "serde",
