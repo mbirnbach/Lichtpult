@@ -357,9 +357,18 @@ pub(crate) mod tests {
             // The one that comes with macOS knows no DTLS with a shared key.
             Command::new(p).arg("version").output().is_ok_and(|o| o.stdout.starts_with(b"OpenSSL"))
         })?;
-        let child = Command::new(program)
+        let mut child = Command::new(program)
             .args(["s_server", "-dtls1_2", "-listen", "-accept", &format!("127.0.0.1:{port}"), "-nocert", "-psk", psk, "-psk_identity", "me", "-cipher", "PSK-AES128-GCM-SHA256", "-quiet"])
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+        // On Windows it waits for its input before it looks at the network, so it gets some.
+        #[cfg(windows)]
+        if let Some(mut input) = child.stdin.take() {
+            std::thread::spawn(move || while std::io::Write::write_all(&mut input, b"\n").is_ok() {
+                std::thread::sleep(Duration::from_millis(20));
+            });
+        }
+        #[cfg(not(windows))]
+        let _ = &mut child;
         std::thread::sleep(Duration::from_millis(500));
         Some(child)
     }

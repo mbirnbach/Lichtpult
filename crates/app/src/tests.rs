@@ -2262,8 +2262,10 @@ fn programs_commands_and_lamps() {
     h.run_steps(4);
     click(&mut h, "Chase");
     assert_eq!(hand(choice("Auto program")), state("Chase"));
-    std::thread::sleep(Duration::from_millis(60));
-    h.run_steps(3);
+    wait("the slider of the program", || {
+        h.run_steps(1);
+        h.query_by_role_and_label(Role::Slider, "Auto program: how much").is_some()
+    });
     h.get_by_role_and_label(Role::Slider, "Auto program: how much").focus();
     h.run_steps(2);
     h.key_press(Key::ArrowRight);
