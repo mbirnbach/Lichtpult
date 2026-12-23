@@ -95,7 +95,7 @@ export default {
   },
   download: {
     h2: 'Download',
-    ready: 'Version {v}. No account, no e-mail address.',
+    ready: 'Version {v}. No account, no e-mail address. It has not been tested on real lights yet, so please do not rely on it for an event.',
     soon: 'Lichtpult has to prove itself on real lights first. After that, the first version will appear here.',
     yours: 'your system',
     mobile: 'Lichtpult runs on a computer. Open this page there to download it.',

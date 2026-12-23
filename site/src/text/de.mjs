@@ -95,7 +95,7 @@ export default {
   },
   download: {
     h2: 'Download',
-    ready: 'Version {v}. Ohne Konto und ohne Anmeldung.',
+    ready: 'Version {v}. Ohne Konto und ohne Anmeldung. Es wurde noch nicht mit echten Lampen getestet, verlass dich bei einer Veranstaltung also bitte noch nicht darauf.',
     soon: 'Erst muss sich Lichtpult an echten Lampen bewähren. Danach erscheint hier die erste Version.',
     yours: 'dein System',
     mobile: 'Lichtpult läuft auf dem Computer. Öffne diese Seite dort, um es zu laden.',

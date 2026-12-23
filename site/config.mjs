@@ -4,11 +4,11 @@ export default {
   url: 'https://lichtpult.app',
 
   // Set to true once downloads exist. Until then the site says that Lichtpult is still being tested.
-  released: false,
-  version: '0.2.0',
+  released: true,
+  version: '0.2.1',
 
   // Set to true once the repository is public. Until then nothing links to it.
-  repoPublic: false,
+  repoPublic: true,
   repo: 'https://github.com/mbirnbach/Lichtpult',
 
   // File names in the GitHub release. {v} is the version.

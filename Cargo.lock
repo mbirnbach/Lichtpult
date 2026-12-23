@@ -2329,7 +2329,7 @@ dependencies = [
 
 [[package]]
 name = "lichtpult-app"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "block2 0.6.2",
  "eframe",
@@ -2359,7 +2359,7 @@ dependencies = [
 
 [[package]]
 name = "lichtpult-chat"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "lichtpult-core",
  "lichtpult-live",
@@ -2372,7 +2372,7 @@ dependencies = [
 
 [[package]]
 name = "lichtpult-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2389,7 +2389,7 @@ dependencies = [
 
 [[package]]
 name = "lichtpult-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64",
  "serde",
@@ -2399,7 +2399,7 @@ dependencies = [
 
 [[package]]
 name = "lichtpult-hue"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "lichtpult-core",
  "lichtpult-output",
@@ -2413,7 +2413,7 @@ dependencies = [
 
 [[package]]
 name = "lichtpult-lightkey"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "hayro-jpeg2000",
  "lichtpult-core",
@@ -2426,7 +2426,7 @@ dependencies = [
 
 [[package]]
 name = "lichtpult-link"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "lichtpult-live",
  "rusty_link",
@@ -2434,7 +2434,7 @@ dependencies = [
 
 [[package]]
 name = "lichtpult-live"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "core-foundation 0.10.1",
  "lichtpult-core",
@@ -2454,7 +2454,7 @@ dependencies = [
 
 [[package]]
 name = "lichtpult-ofl"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "lichtpult-core",
  "regex-lite",
@@ -2466,7 +2466,7 @@ dependencies = [
 
 [[package]]
 name = "lichtpult-output"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "lichtpult-core",
  "serde",
