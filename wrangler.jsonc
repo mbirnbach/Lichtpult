@@ -1,0 +1,12 @@
+// How Cloudflare serves the website (site/). The build command and the domain are
+// set in the Cloudflare dashboard; `routes` is left out here so that they stay there.
+{
+  "name": "lichtpult",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "assets": {
+    "directory": "site/dist",
+    // Shows 404.html for addresses that do not exist, instead of an empty page.
+    "not_found_handling": "404-page"
+  }
+}

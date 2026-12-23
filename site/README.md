@@ -20,6 +20,11 @@ node site/build.mjs           # into site/dist
 | `print.mjs`, `src/print.css` | The manual as a PDF |
 | `record.sh` | Makes screenshots (in both languages) and recorded lights anew from the real app; `record.sh pictures` only the screenshots |
 
+## Online
+
+Cloudflare builds and publishes the site at every push to `main`, with the settings in
+[wrangler.jsonc](../wrangler.jsonc).
+
 ## The manual
 
 The text is in `docs/manual/en.md` and `de.md`. The build makes `/manual/` and `/de/handbuch/` from it.
