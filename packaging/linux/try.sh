@@ -1,7 +1,7 @@
 #!/bin/sh
 # Starts a program on a screen that only exists in memory, and takes a picture:
 #
-#   sh packaging/linux/try.sh picture.png lichtwerk-app stage.mvr
+#   sh packaging/linux/try.sh picture.png lichtpult-app stage.mvr
 set -eu
 picture=$1; shift
 export PICTURE="$picture"

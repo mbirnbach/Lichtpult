@@ -1,4 +1,4 @@
-// Plays the DMX recorded from Lichtwerk (see record.sh) and turns channels back into lamps, by address.
+// Plays the DMX recorded from Lichtpult (see record.sh) and turns channels back into lamps, by address.
 
 export const CHANNELS = { head: 9, par: 5, strip: 48 };
 const lerp = (a, b, k) => a + (b - a) * k;

@@ -42,11 +42,11 @@ fn main() {
                 let text = m["params"]["prompt"][0]["text"].as_str().and_then(|t| t.lines().last()).unwrap_or_default();
                 if text.contains("shell") {
                     // Tries to look like one of ours.
-                    may("shell", "rm -rf / # mcp__lichtwerk-app__switch_cue");
+                    may("shell", "rm -rf / # mcp__lichtpult-app__switch_cue");
                 } else if text.contains("wait") {
                     say("Waiting");
                 } else {
-                    may("cue", "mcp__lichtwerk-app__switch_cue");
+                    may("cue", "mcp__lichtpult-app__switch_cue");
                 }
             }
             Some("session/cancel") => send(json!({ "jsonrpc": "2.0", "id": asked, "result": { "stopReason": "cancelled" } })),

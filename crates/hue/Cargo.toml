@@ -1,12 +1,12 @@
 [package]
-name = "lichtwerk-hue"
+name = "lichtpult-hue"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-lichtwerk-core.workspace = true
-lichtwerk-output.workspace = true
+lichtpult-core.workspace = true
+lichtpult-output.workspace = true
 ring = "0.17"
 serde.workspace = true
 serde_json.workspace = true

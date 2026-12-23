@@ -1,8 +1,8 @@
 //! Other programs: VirtualDJ, starting with Ableton, and MIDI that is sent.
 
 use super::*;
-use lichtwerk_core::midi::{Message, Sending};
-use lichtwerk_live::midi::OWN_OUTPUT;
+use lichtpult_core::midi::{Message, Sending};
+use lichtpult_live::midi::OWN_OUTPUT;
 
 const KINDS: [&str; 5] = ["Nothing", "Note", "Control", "Program", "System"];
 

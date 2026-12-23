@@ -1,7 +1,7 @@
 //! The Patch tab: which lights there are, their addresses and their places.
 
 use super::*;
-use lichtwerk_core::patch::{generic, NewLights, LAST_UNIVERSE};
+use lichtpult_core::patch::{generic, NewLights, LAST_UNIVERSE};
 
 const COLS: u32 = 32;
 const LIBRARY: &str = k("Library");
@@ -31,7 +31,7 @@ struct Swap {
     /// Type, mode and LEDs, once one is picked on the left.
     to: Option<(Profile, usize, u16)>,
     /// What it would mean, and for which show, lights and mode.
-    means: Option<(Arc<Show>, Vec<Uuid>, usize, u16, Result<lichtwerk_core::swap::Swapped, String>)>,
+    means: Option<(Arc<Show>, Vec<Uuid>, usize, u16, Result<lichtpult_core::swap::Swapped, String>)>,
 }
 
 #[derive(Default)]
@@ -48,7 +48,7 @@ pub struct Patch {
     draft: Option<Fixture>,
     /// The thing on the stage that is picked, and changes to it.
     pub picked: Option<Uuid>,
-    pub object: Option<lichtwerk_core::stage::StageObject>,
+    pub object: Option<lichtpult_core::stage::StageObject>,
 }
 
 impl Patch {
@@ -138,7 +138,7 @@ impl App {
     fn types(&self) -> Types {
         let lib = generic();
         // Hue lights are chosen by their bridge.
-        let known = |p: &&Profile| lichtwerk_core::smart::Kind::of(p).is_none() && !lib.iter().any(|g| g.id == p.id);
+        let known = |p: &&Profile| lichtpult_core::smart::Kind::of(p).is_none() && !lib.iter().any(|g| g.id == p.id);
         let mine = self.show.profiles.values().filter(known).cloned().map(Arc::new).collect();
         let more = self.live.library().types().iter().filter(|p| !self.show.profiles.contains_key(&p.id)).cloned().collect();
         vec![(k("In this show"), mine), (LIBRARY, more), (k("Generic"), lib.into_iter().map(Arc::new).collect())]
@@ -284,7 +284,7 @@ impl App {
         if ui.button(t("Philips Hue lights")).on_hover_text(t("Lamps and strips that belong to a Hue Bridge")).clicked() {
             self.open_hue();
         }
-        if ui.button(t("Import light types")).on_hover_text(t("GDTF files from the maker's website, other light files you have, Lightkey projects or other Lichtwerk shows. You can also drop them on the window.")).clicked() {
+        if ui.button(t("Import light types")).on_hover_text(t("GDTF files from the maker's website, other light files you have, Lightkey projects or other Lichtpult shows. You can also drop them on the window.")).clicked() {
             if let Some(f) = rfd::FileDialog::new().add_filter(t("Light types and shows"), &["gdtf", "json", "zip", "mvr", "lightkeyproj"]).pick_files() {
                 self.take_types(&f);
             }
@@ -299,9 +299,9 @@ impl App {
         let (mut new, mut problems): (Vec<Profile>, Vec<String>) = (vec![], vec![]);
         for f in files {
             let found = if holds_types(f) {
-                std::fs::read(f).map_err(|e| tf!("cannot read it: {e}")).and_then(|b| lichtwerk_ofl::read(&b))
+                std::fs::read(f).map_err(|e| tf!("cannot read it: {e}")).and_then(|b| lichtpult_ofl::read(&b))
             } else {
-                load(f).map(|(show, _)| lichtwerk_ofl::Found { types: show.profiles.into_values().collect(), problems: vec![] })
+                load(f).map(|(show, _)| lichtpult_ofl::Found { types: show.profiles.into_values().collect(), problems: vec![] })
             };
             match found {
                 Ok(found) => {
@@ -370,7 +370,7 @@ impl App {
             ui.label(RichText::new(mode_label(&p, 0)).color(DIM));
         }
         if !p.lights_up(f.mode) {
-            ui.label(RichText::new(t("In this mode Lichtwerk can't set brightness or colour. Pick another one if there is one.")).color(ALERT));
+            ui.label(RichText::new(t("In this mode Lichtpult can't set brightness or colour. Pick another one if there is one.")).color(ALERT));
         }
         if p.manufacturer == "Own" && ui.button(t("Change this light type")).clicked() && !self.refuse() {
             self.describe(&p, f.mode, true);
@@ -549,7 +549,7 @@ impl App {
                 number(ui, t("LEDs each"), leds, 1..=512);
             }
             if !p.lights_up(*mode) {
-                ui.label(RichText::new(t("In this mode Lichtwerk can't set brightness or colour. Pick another one if there is one.")).color(ALERT));
+                ui.label(RichText::new(t("In this mode Lichtpult can't set brightness or colour. Pick another one if there is one.")).color(ALERT));
             }
             // Tried on a copy, so that nobody is surprised.
             if s.means.as_ref().is_none_or(|m| !Arc::ptr_eq(&m.0, &self.show) || (&m.1, m.2, m.3) != (&ids, *mode, *leds)) {
@@ -697,8 +697,8 @@ impl App {
     }
 }
 
-/// What [`lichtwerk_core::swap::Swapped::note`] says, put together in the language of the app.
-fn note(w: &lichtwerk_core::swap::Swapped) -> Option<String> {
+/// What [`lichtpult_core::swap::Swapped::note`] says, put together in the language of the app.
+fn note(w: &lichtpult_core::swap::Swapped) -> Option<String> {
     let moved = match w.moved.len() {
         0 => None,
         1 => Some(t("1 light gets a new address, so set it on the light too.").to_string()),

@@ -1,6 +1,6 @@
 //! Groups, spreading and copying between lights.
 
-use lichtwerk_core::{patch::{generic, NewLights}, several::{Along, Order}, *};
+use lichtpult_core::{patch::{generic, NewLights}, several::{Along, Order}, *};
 use uuid::Uuid;
 
 fn light(what: impl Fn(&Function) -> bool) -> Profile {

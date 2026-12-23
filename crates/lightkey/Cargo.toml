@@ -1,11 +1,11 @@
 [package]
-name = "lichtwerk-lightkey"
+name = "lichtpult-lightkey"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-lichtwerk-core.workspace = true
+lichtpult-core.workspace = true
 plist = "1.11"
 serde_json.workspace = true
 uuid.workspace = true

@@ -1,21 +1,21 @@
 export default {
   lang: 'en', path: '/', other: { lang: 'de', path: '/de/', label: 'Deutsch' },
-  title: 'Lichtwerk: free, open source DMX lighting control',
-  description: 'Lichtwerk is a free, open source DMX lighting program for macOS, Windows and Linux. Patch, effects, cues, MIDI, Ableton Link, Art-Net and sACN, from a rehearsal room to a hall.',
+  title: 'Lichtpult: free, open source DMX lighting control',
+  description: 'Lichtpult is a free, open source DMX lighting program for macOS, Windows and Linux. Patch, effects, cues, MIDI, Ableton Link, Art-Net and sACN, from a rehearsal room to a hall.',
   skip: 'Skip to content',
   nav: { play: 'Try it', app: 'The app', connect: 'Connections', download: 'Download', menu: 'Pages' },
   hero: {
     h1: 'Lighting control for every stage.',
-    lead: 'Lichtwerk runs your DMX lights from macOS, Windows or Linux. It is open source and free, with no paid version behind it.',
+    lead: 'Lichtpult runs your DMX lights from macOS, Windows or Linux. It is open source and free, with no paid version behind it.',
     stage: 'A venue with moving heads, PARs, LED strips and an audience, playing the selected cue',
     rigs: { room: 'Rehearsal room', club: 'Club', hall: 'Hall' }, choose: 'Venue',
     lights: 'lights', channels: 'channels',
   },
   scenes: {
-    patch: { h2: 'Every lamp has an address.', text: 'Type in the maker or model, and Lichtwerk gives each light the next free DMX address. Hang it on the plan where it hangs in the room. These labels show the real addresses in this rig, and how bright each head is right now.' },
-    aim: { h2: 'Point, and they look.', text: 'Move across the stage and the back row follows. In Lichtwerk you drag on the position pad for one head, or for twenty at once.', touch: 'Tap the stage and the back row turns there. In Lichtwerk you drag on the position pad for one head, or for twenty at once.' },
-    curve: { h2: 'Draw the effect.', text: 'Most brightness effects in Lichtwerk are a curve like this one. Pull its points and watch it run through the back row.', point: 'Point', of: 'of', time: 'time', level: 'brightness', reset: 'Reset curve', label: 'Brightness curve with draggable points' },
-    live: { h2: 'Your turn.', text: 'Six cues, fading into each other. The lights play DMX recorded from Lichtwerk itself, and the strip below shows the channels as they change.', keys: 'Cues', names: ['Doors', 'Verse', 'Chorus', 'Break', 'Ballad', 'Encore'], freeze: 'Freeze', blackout: 'Blackout' },
+    patch: { h2: 'Every lamp has an address.', text: 'Type in the maker or model, and Lichtpult gives each light the next free DMX address. Hang it on the plan where it hangs in the room. These labels show the real addresses in this rig, and how bright each head is right now.' },
+    aim: { h2: 'Point, and they look.', text: 'Move across the stage and the back row follows. In Lichtpult you drag on the position pad for one head, or for twenty at once.', touch: 'Tap the stage and the back row turns there. In Lichtpult you drag on the position pad for one head, or for twenty at once.' },
+    curve: { h2: 'Draw the effect.', text: 'Most brightness effects in Lichtpult are a curve like this one. Pull its points and watch it run through the back row.', point: 'Point', of: 'of', time: 'time', level: 'brightness', reset: 'Reset curve', label: 'Brightness curve with draggable points' },
+    live: { h2: 'Your turn.', text: 'Six cues, fading into each other. The lights play DMX recorded from Lichtpult itself, and the strip below shows the channels as they change.', keys: 'Cues', names: ['Doors', 'Verse', 'Chorus', 'Break', 'Ballad', 'Encore'], freeze: 'Freeze', blackout: 'Blackout' },
   },
   get: {
     ready: { mac: 'Download for macOS', windows: 'Download for Windows', linux: 'Download for Linux', other: 'Download' },
@@ -25,9 +25,9 @@ export default {
   tour: [
     {
       id: 'patch', shot: 'patch', name: 'Patch',
-      alt: 'The Patch tab of Lichtwerk with a club stage at the top and the lights with their DMX addresses below',
+      alt: 'The Patch tab of Lichtpult with a club stage at the top and the lights with their DMX addresses below',
       h2: 'Put the lights where they hang.',
-      text: 'Type the maker or model of your light and pick the mode it is set to. Lichtwerk gives it the next free address and shows who has which of the 512 channels. Then drag it to its place on the plan, between the trusses and the drum riser.',
+      text: 'Type the maker or model of your light and pick the mode it is set to. Lichtpult gives it the next free address and shows who has which of the 512 channels. Then drag it to its place on the plan, between the trusses and the drum riser.',
       rows: [
         ['Light types', 'More than 650 models from the Open Fixture Library, GDTF files from the makers, or typed in from the channel list in the manual.'],
         ['Stage plans', 'MVR files from Vectorworks, Capture, grandMA3 or Depence open with the lights already hanging in place.'],
@@ -37,7 +37,7 @@ export default {
     },
     {
       id: 'design', shot: 'design', name: 'Design',
-      alt: 'The Design tab of Lichtwerk: selected moving heads with colour, dimmer and position, and the preset palette',
+      alt: 'The Design tab of Lichtpult: selected moving heads with colour, dimmer and position, and the preset palette',
       h2: 'Click a light, then make it do something.',
       text: 'Select lights on the plan and set colour, brightness and direction. Keep the result as a preset, drag presets onto a page and they become cues. Every edit can be undone.',
       rows: [
@@ -49,14 +49,14 @@ export default {
     },
     {
       id: 'live', shot: 'live', name: 'Live',
-      alt: 'The Live tab of Lichtwerk with cue buttons, two of them lit, below the preview of the stage',
+      alt: 'The Live tab of Lichtpult with cue buttons, two of them lit, below the preview of the stage',
       h2: 'Then play the show.',
       text: 'Buttons and faders for playing freely, a cuelist for a fixed running order. Fade to the next cue by time, on its own after a hold, or by hand with a crossfader.',
       rows: [
         ['Hands on', 'Assign any MIDI controller or key. Lit buttons and motor faders follow the show.'],
         ['Blind mode', 'Try out the next look in the preview while the stage keeps the current one.'],
         ['Lock', 'Keep other people’s fingers out of the show, with a password if you like. Cues still play.'],
-        ['After a restart', 'Lichtwerk remembers which cues, sliders and master level were on, and offers to bring them back.'],
+        ['After a restart', 'Lichtpult remembers which cues, sliders and master level were on, and offers to bring them back.'],
         ['Songs and films', 'A cuelist can follow MIDI time code. Each cue comes at its second of the song, even after a jump.'],
         ['More screens', 'Up to four pages side by side, and more pages or the stage in windows of their own.'],
       ],
@@ -81,38 +81,38 @@ export default {
     ai: {
       quote: '“Warm light on the singer, the rest dark blue.”', h3: 'Say it to the assistant',
       text: 'A chat beside the stage, if you want one. The assistant sees the same plan you do: which truss a light is on, who stands next to it, what it is doing right now. Connect Claude, ChatGPT, Gemini, Mistral or a model on your own computer. It asks before it changes something, and changes to the show can be undone. Without a service, nothing is sent to any AI.',
-      alt: 'The assistant beside the stage in Lichtwerk: asked for a cue for the chorus, it wants a yes before switching it on',
+      alt: 'The assistant beside the stage in Lichtpult: asked for a cue for the chorus, it wants a yes before switching it on',
       others: 'Other AI programs on your computer can connect over MCP. One switch limits all of them to looking. For Claude Code:',
     },
   },
   open: {
     h2: 'Free, and it stays that way',
-    text: 'Lichtwerk is under the GNU General Public License, version 3 or later. You may use it for paid jobs, read the code, change it and pass it on. If you pass on a changed version, its source has to come along.',
+    text: 'Lichtpult is under the GNU General Public License, version 3 or later. You may use it for paid jobs, read the code, change it and pass it on. If you pass on a changed version, its source has to come along.',
     repo: 'Source code on GitHub',
     repoSoon: 'The source code goes public on GitHub together with the first version.',
     notYet: 'Not in there yet',
-    missing: 'RDM and the Stage-Profi interface. Lichtwerk has not been tested on real lights yet, and interfaces and Philips Hue only with simulated devices.',
+    missing: 'RDM and the Stage-Profi interface. Lichtpult has not been tested on real lights yet, and interfaces and Philips Hue only with simulated devices.',
   },
   download: {
     h2: 'Download',
     ready: 'Version {v}. No account, no e-mail address.',
-    soon: 'Lichtwerk has to prove itself on real lights first. After that, the first version will appear here.',
+    soon: 'Lichtpult has to prove itself on real lights first. After that, the first version will appear here.',
     yours: 'your system',
-    mobile: 'Lichtwerk runs on a computer. Open this page there to download it.',
+    mobile: 'Lichtpult runs on a computer. Open this page there to download it.',
     names: { mac: 'macOS', windows: 'Windows', linux: 'Linux' },
     kinds: { app: 'Download', portable: 'Without installing', deb: 'For Ubuntu and Mint', appimage: 'AppImage', flatpak: 'Flatpak', usb: 'USB access for AppImage and Flatpak' }, wait: 'not out yet',
     help: 'How to install it, step by step',
   },
   foot: {
-    lightkey: 'Lichtwerk is not affiliated with Lightkey or Monospace GmbH. Other names belong to their owners.',
+    lightkey: 'Lichtpult is not affiliated with Lightkey or Monospace GmbH. Other names belong to their owners.',
     privacy: 'This site sets no cookies, counts no visitors and loads nothing from other servers. It only remembers your choice of language, in your browser.',
     imprint: 'Imprint',
   },
   manual: {
-    path: '/manual/', pdf: '/manual/lichtwerk-manual.pdf', installing: 'installing', name: 'Manual', contents: 'Contents', page: 'page',
+    path: '/manual/', pdf: '/manual/lichtpult-manual.pdf', installing: 'installing', name: 'Manual', contents: 'Contents', page: 'page',
     lead: 'From the first cable to the running show. Also for people who have never plugged in a stage light.',
     print: 'PDF to print', version: 'For version {v}',
-    legal: 'You may copy this manual, hand it out and change it, under the GNU General Public License, version 3 or later, like Lichtwerk itself.',
+    legal: 'You may copy this manual, hand it out and change it, under the GNU General Public License, version 3 or later, like Lichtpult itself.',
   },
   missing: { h1: 'No light at this address', text: 'This page does not exist.', back: 'To the start page' },
 };

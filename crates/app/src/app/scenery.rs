@@ -2,7 +2,7 @@
 
 use super::*;
 use super::patch::capital;
-use lichtwerk_core::stage::{Picture, StageObject, Thing, THINGS};
+use lichtpult_core::stage::{Picture, StageObject, Thing, THINGS};
 
 impl App {
     /// The things on the plan, with what is being changed right now.

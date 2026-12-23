@@ -66,7 +66,7 @@ impl ArtNet {
 }
 
 /// Universe numbers are sent as they are, like Lightkey does. Nodes that count
-/// from 1 show Lichtwerk universe 1 as 2.
+/// from 1 show Lichtpult universe 1 as 2.
 pub fn artnet_packet(universe: u16, seq: u8, dmx: &[u8; 512]) -> Vec<u8> {
     let port = universe & 0x7fff;
     let mut p = Vec::with_capacity(530);
@@ -426,7 +426,7 @@ mod tests {
     fn sacn_layout() {
         let mut dmx = [0; 512];
         dmx[511] = 9;
-        let p = sacn_packet(258, 3, 100, "Lichtwerk", Uuid::nil(), &dmx);
+        let p = sacn_packet(258, 3, 100, "Lichtpult", Uuid::nil(), &dmx);
         assert_eq!(p.len(), 638);
         // Offsets from E1.31 table 4-1.
         assert_eq!(&p[16..18], &[0x72, 0x6e]);

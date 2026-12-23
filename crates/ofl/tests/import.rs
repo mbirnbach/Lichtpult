@@ -1,7 +1,7 @@
 //! Light types written for these tests, in the format of the library.
 
-use lichtwerk_core::{patch::NewLights, *};
-use lichtwerk_ofl::{import, is_light_type, read};
+use lichtpult_core::{patch::NewLights, *};
+use lichtpult_ofl::{import, is_light_type, read};
 use std::{io::Write, sync::Arc};
 
 fn par() -> String {
@@ -304,7 +304,7 @@ fn color_temperature_channels() {
 
 #[test]
 fn programs_speeds_and_commands() {
-    use lichtwerk_core::extra::{amount, choice, LAMP_OFF, LAMP_ON};
+    use lichtpult_core::extra::{amount, choice, LAMP_OFF, LAMP_ON};
     let text = r##"{"name":"Party","modes":[{"name":"M","channels":["Dimmer","Strobe","Program","Extra","Move","Control","Pan"]}],"availableChannels":{
         "Dimmer":{"capability":{"type":"Intensity"}},
         "Strobe":{"capabilities":[{"dmxRange":[0,9],"type":"ShutterStrobe","shutterEffect":"Open"},{"dmxRange":[10,200],"type":"ShutterStrobe","shutterEffect":"Strobe","speedStart":"slow","speedEnd":"fast"},
@@ -359,7 +359,7 @@ fn pulses_of_frost_and_shutter() {
     // The same after a GDTF file.
     let mut s = Show::default();
     s.add_lights(NewLights { profile: p.clone(), mode: 0, name: "L".into(), count: 1, pixels: 1, universe: 1, address: 0 }).unwrap();
-    let (back, _) = lichtwerk_ofl::stage("S", &lichtwerk_ofl::mvr(&s).unwrap().0).unwrap();
+    let (back, _) = lichtpult_ofl::stage("S", &lichtpult_ofl::mvr(&s).unwrap().0).unwrap();
     let ways = |s: &Show, n: usize| -> Vec<_> {
         let c = &s.mode(&s.fixtures[0]).unwrap().1.channels;
         let mut v: Vec<_> = c.iter().filter(|c| c.offset == n as u16).flat_map(|c| &c.ranges).map(|r| (r.from.min(r.to), r.state.clone())).collect();
@@ -397,7 +397,7 @@ fn programs_give_channels_another_job() {
     assert_eq!(e.tick(10.0)[&1][..2], [0, 0]);
 
     // A type of one's own made from it keeps all that.
-    let own = lichtwerk_core::own::Own::read(&p, 0).unwrap();
+    let own = lichtpult_core::own::Own::read(&p, 0).unwrap();
     assert_eq!(own.build().unwrap().modes[0].channels, p.modes[0].channels);
 }
 

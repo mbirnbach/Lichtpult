@@ -79,7 +79,7 @@ impl Wire {
         let plain = |output: Box<dyn Output + Send>| Ok(Opened { output, remark: None, loose: !matches!(self, Wire::Ola { .. } | Wire::Usb { .. }) });
         match self {
             Wire::ArtNet { address } => plain(Box::new(ArtNet::new(*address)?)),
-            Wire::Sacn { address, priority } => plain(Box::new(Sacn::new(*address, "Lichtwerk", *priority)?)),
+            Wire::Sacn { address, priority } => plain(Box::new(Sacn::new(*address, "Lichtpult", *priority)?)),
             Wire::EspNet { address } => plain(Box::new(EspNet::new(address.unwrap_or(Ipv4Addr::BROADCAST))?)),
             Wire::Ola { address } => plain(Box::new(Ola::new((address.unwrap_or(Ipv4Addr::LOCALHOST), Ola::PORT).into())?)),
             Wire::Usb { port, device, universe } => match device {

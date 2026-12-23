@@ -435,8 +435,8 @@ fn artnet_reply(own: Ipv4Addr, index: u8, universe: u16) -> Vec<u8> {
     let [high, low] = universe.to_be_bytes();
     put(18, &[high & 0x7f, low >> 4]);
     put(20, &[0x00, 0xff]); // no maker's code
-    put(26, b"Lichtwerk");
-    put(44, b"Lichtwerk lighting control");
+    put(26, b"Lichtpult");
+    put(44, b"Lichtpult lighting control");
     put(108, b"#0001 [0000] ok");
     put(172, &[0, 1]);
     // One port that takes DMX from the network, and does so.

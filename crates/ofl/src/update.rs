@@ -1,8 +1,8 @@
 //! Brings a show up to date with a newer version of its stage plan. Looks,
-//! cues and everything else that Lichtwerk adds stay.
+//! cues and everything else that Lichtpult adds stay.
 
 use super::{mvr::{self, About, Plan, METRE}, write, write_type::{clean, mode_names}};
-use lichtwerk_core::{stage::StageObject, *};
+use lichtpult_core::{stage::StageObject, *};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 

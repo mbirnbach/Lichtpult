@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Ticks per beat in the files.
 const TICKS: u32 = 96;
 /// Written into every file, so that ours can be told from others.
-const MARK: &[u8] = b"Made by Lichtwerk";
+const MARK: &[u8] = b"Made by Lichtpult";
 
 pub struct Clip {
     /// The page, or "Actions".

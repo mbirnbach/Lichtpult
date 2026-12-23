@@ -1,8 +1,8 @@
 //! Programs of a light's own, commands and lamps: by an assistant, over OSC,
 //! and at the beginning and end of a show.
 
-use lichtwerk_core::{extra::*, own::*, patch::NewLights, *};
-use lichtwerk_live::{mcp, osc, Command, Guard, Live};
+use lichtpult_core::{extra::*, own::*, patch::NewLights, *};
+use lichtpult_live::{mcp, osc, Command, Guard, Live};
 use rosc::OscType;
 use serde_json::{json, Value as Json};
 use std::{sync::{Arc, Mutex}, time::Duration};
@@ -29,7 +29,7 @@ fn show(secs: f64) -> Show {
 type Seen = Arc<Mutex<Vec<[u8; 8]>>>;
 struct Tape(Seen);
 
-impl lichtwerk_output::Output for Tape {
+impl lichtpult_output::Output for Tape {
     fn send(&mut self, _: u16, dmx: &[u8; 512]) -> std::io::Result<()> {
         self.0.lock().unwrap().push(std::array::from_fn(|i| dmx[i]));
         Ok(())

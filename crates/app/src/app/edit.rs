@@ -1,8 +1,8 @@
 //! Edit mode of the Live view: arrange buttons, change cues, frames and pages.
 
 use super::*;
-use lichtwerk_core::{edit::{BUTTON, GRID, OWN}, modify::SPEEDS, Modifiers as Sliders};
-use lichtwerk_live::Place;
+use lichtpult_core::{edit::{BUTTON, GRID, OWN}, modify::SPEEDS, Modifiers as Sliders};
+use lichtpult_live::Place;
 
 /// What the inspector shows. Changes stay here until the user is done with a
 /// field, so one edit is one undo step.
@@ -333,7 +333,7 @@ impl App {
                 }
             }
             let resized = |r: &[f64; 4]| [r[0], r[1], (r[2] + dx).max(3.0 * GRID), (r[3] + dy).max(2.0 * GRID)];
-            let place = |b: &lichtwerk_core::Button| match self.editor.drag {
+            let place = |b: &lichtpult_core::Button| match self.editor.drag {
                 Some((What::Buttons, _)) if cues.contains(&b.cue) => [b.rect[0] + dx, b.rect[1] + dy, b.rect[2], b.rect[3]],
                 Some((What::Size(c), _)) if c == b.cue => resized(&b.rect),
                 Some((What::Frame(f), _)) if page.frames.get(f).is_some_and(|f| f.cues.contains(&b.cue)) => [b.rect[0] + dx, b.rect[1] + dy, b.rect[2], b.rect[3]],
@@ -763,7 +763,7 @@ impl App {
             }
             ui.checkbox(&mut cue.startup, t("Goes on when the show opens"));
             ui.checkbox(&mut cue.shutdown, t("Lit briefly when the show closes")).on_hover_text(t("For half a second, then all goes dark. Moving heads stay where this cue puts them."));
-            ui.checkbox(&mut cue.guarded, t("Not while Lichtwerk is locked")).on_hover_text(t("Nobody can switch it on or off until it is unlocked"));
+            ui.checkbox(&mut cue.guarded, t("Not while Lichtpult is locked")).on_hover_text(t("Nobody can switch it on or off until it is unlocked"));
         }
         if fader.is_some() && cue.group.is_some() {
             ui.label(RichText::new(t("Touches other buttons, so only one of them can be on.")).color(DIM));

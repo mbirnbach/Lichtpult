@@ -37,23 +37,23 @@ A release that is not a pre-release needs these secrets in the repository. Only 
 3. In the folder of the two files, one after the other. Those without a file ask for the value:
 
 ```bash
-base64 -i certificate.p12 | gh secret set MACOS_CERTIFICATE --repo mbirnbach/Lichtwerk
+base64 -i certificate.p12 | gh secret set MACOS_CERTIFICATE --repo mbirnbach/Lichtpult
 ```
 
 ```bash
-gh secret set MACOS_CERTIFICATE_PASSWORD --repo mbirnbach/Lichtwerk
+gh secret set MACOS_CERTIFICATE_PASSWORD --repo mbirnbach/Lichtpult
 ```
 
 ```bash
-gh secret set APPLE_API_KEY --repo mbirnbach/Lichtwerk < AuthKey_XXXXXXXXXX.p8
+gh secret set APPLE_API_KEY --repo mbirnbach/Lichtpult < AuthKey_XXXXXXXXXX.p8
 ```
 
 ```bash
-gh secret set APPLE_API_KEY_ID --repo mbirnbach/Lichtwerk
+gh secret set APPLE_API_KEY_ID --repo mbirnbach/Lichtpult
 ```
 
 ```bash
-gh secret set APPLE_API_ISSUER --repo mbirnbach/Lichtwerk
+gh secret set APPLE_API_ISSUER --repo mbirnbach/Lichtpult
 ```
 
 Then delete `certificate.p12`, and keep the `.p8` file somewhere safe.
@@ -69,13 +69,13 @@ projects at some providers.
 The `.deb` sets up access to USB DMX interfaces. For the AppImage and Flatpak, once:
 
 ```bash
-sudo cp 70-lichtwerk.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=tty --action=change
+sudo cp 70-lichtpult.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=tty --action=change
 ```
 
 The file is with the downloads.
 
 ## On this computer
 
-- macOS: `sh packaging/macos/build.sh` builds `target/Lichtwerk.app`
+- macOS: `sh packaging/macos/build.sh` builds `target/Lichtpult.app`
 - Linux: `sh packaging/linux/build.sh deb`
 - Windows: `packaging\windows\build.ps1`

@@ -1,6 +1,6 @@
 //! Making effects and sequences, up to the DMX they give.
 
-use lichtwerk_core::{effect::*, patch::*, *};
+use lichtpult_core::{effect::*, patch::*, *};
 use std::{collections::BTreeSet, sync::Arc};
 use uuid::Uuid;
 

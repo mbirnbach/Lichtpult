@@ -1,8 +1,8 @@
-# Handbuch für Lichtwerk
+# Handbuch für Lichtpult
 
 ## Willkommen
 
-Lichtwerk ist ein freies Programm, mit dem du Bühnenlicht vom Computer aus steuerst. Du siehst deine Bühne auf dem Bildschirm, jede Lampe dort, wo sie wirklich hängt. Klick eine Lampe an, such eine Farbe aus, speichere sie und leg sie auf einen Button. Während der Show drückst du die Buttons.
+Lichtpult ist ein freies Programm, mit dem du Bühnenlicht vom Computer aus steuerst. Du siehst deine Bühne auf dem Bildschirm, jede Lampe dort, wo sie wirklich hängt. Klick eine Lampe an, such eine Farbe aus, speichere sie und leg sie auf einen Button. Während der Show drückst du die Buttons.
 
 Es läuft auf Linux, macOS und Windows. Es passt zu vier Lampen im Proberaum genauso wie zu einer Halle mit vielen Moving Heads.
 
@@ -21,7 +21,7 @@ Bühnenlicht ist neu für dich? Dann lies zuerst [Die Grundlagen](#die-grundlage
 
 **Fett** gedruckte Wörter stehen genau so auf dem Bildschirm. **Datei > Öffnen…** heißt: Öffne das Menü **Datei** und wähle dort **Öffnen…**. Tasten sehen so aus: `Strg+S`. Auf dem Mac drückst du Cmd statt Strg. „Rechtsklick“ heißt: Klick mit der rechten Maustaste. Auf dem Trackpad eines Macs klickst du dafür mit zwei Fingern.
 
-> **Achtung:** Lichtwerk ist noch jung. Die meisten Lampen und Interfaces, die es ansprechen kann, wurden noch nicht damit ausprobiert. Bau alles rechtzeitig vor deiner Veranstaltung auf und teste es gründlich, nicht erst am Abend selbst.
+> **Achtung:** Lichtpult ist noch jung. Die meisten Lampen und Interfaces, die es ansprechen kann, wurden noch nicht damit ausprobiert. Bau alles rechtzeitig vor deiner Veranstaltung auf und teste es gründlich, nicht erst am Abend selbst.
 
 ## Die Grundlagen
 
@@ -37,7 +37,7 @@ Jede Lampe muss wissen, wo ihr Teil der Liste anfängt. Das ist ihre **Adresse**
 
 Viele Lampen können wahlweise wenige oder viele Kanäle benutzen. Diese Einstellungen heißen **Modi**. In einem Modus mit mehr Kanälen kannst du mehr steuern. Ein Modus mit weniger Kanälen spart Platz. Auch den Modus stellst du an der Lampe selbst ein.
 
-> **Achtung:** Adresse und Modus müssen in Lichtwerk und an der Lampe gleich sein. Sonst bleibt die Lampe dunkel oder macht seltsame Dinge.
+> **Achtung:** Adresse und Modus müssen in Lichtpult und an der Lampe gleich sein. Sonst bleibt die Lampe dunkel oder macht seltsame Dinge.
 
 ### Ein kleines Beispiel
 
@@ -48,7 +48,7 @@ Du hast zwei LED-Scheinwerfer. Beide stehen auf einem Modus mit vier Kanälen: H
 | Links | 1 | 1 Helligkeit, 2 Rot, 3 Grün, 4 Blau |
 | Rechts | 5 | 5 Helligkeit, 6 Rot, 7 Grün, 8 Blau |
 
-Damit die rechte Lampe grün leuchtet, müssen die Kanäle 5 und 7 hoch. Ausrechnen musst du das nicht. Du klickst die rechte Lampe an und wählst Grün, und Lichtwerk sendet die passenden Zahlen.
+Damit die rechte Lampe grün leuchtet, müssen die Kanäle 5 und 7 hoch. Ausrechnen musst du das nicht. Du klickst die rechte Lampe an und wählst Grün, und Lichtpult sendet die passenden Zahlen.
 
 Gibst du beiden Lampen die Adresse 1, machen beide dasselbe. Das kann praktisch sein, aber dann kannst du sie nicht mehr einzeln steuern.
 
@@ -75,32 +75,32 @@ In welcher Reihenfolge die Lampen in der Kette hängen, ist egal. Es zählt nur 
 
 ## Installieren
 
-Lade die Datei für deinen Computer von der Download-Seite von Lichtwerk herunter. Auf einem geliehenen Notebook ist Lichtwerk vielleicht schon installiert.
+Lade die Datei für deinen Computer von der Download-Seite von Lichtpult herunter. Auf einem geliehenen Notebook ist Lichtpult vielleicht schon installiert.
 
 ### Linux
 
 Es gibt drei Varianten. Mit Ubuntu, Mint oder Debian nimmst du die erste.
 
-**Deb-Paket**, für Ubuntu 24.04, Mint 22, Debian 13 und neuer: Mach einen Doppelklick auf die `.deb`-Datei und installiere sie. Das Paket richtet auch den Zugriff auf USB-DMX-Interfaces ein. Danach findest du Lichtwerk bei deinen Programmen.
+**Deb-Paket**, für Ubuntu 24.04, Mint 22, Debian 13 und neuer: Mach einen Doppelklick auf die `.deb`-Datei und installiere sie. Das Paket richtet auch den Zugriff auf USB-DMX-Interfaces ein. Danach findest du Lichtpult bei deinen Programmen.
 
 **AppImage**, für andere Linux-Systeme: Das ist eine einzelne Datei, die du nicht installieren musst. Mach einen Rechtsklick darauf, öffne die Eigenschaften und erlaube, die Datei als Programm auszuführen. Öffne sie danach mit einem Doppelklick.
 
 **Flatpak**: Mach einen Doppelklick auf die `.flatpak`-Datei, falls dein System solche Dateien öffnet. Oder öffne im Ordner der Datei ein Terminal und gib das hier ein, mit dem Namen deiner Datei:
 
 ```
-flatpak install --user Lichtwerk.flatpak
+flatpak install --user Lichtpult.flatpak
 ```
 
 ### USB-Zugriff für AppImage und Flatpak
 
 Unter Linux darf nicht jedes Programm USB-Interfaces benutzen. Das Deb-Paket kümmert sich darum. Beim AppImage und beim Flatpak machst du es selbst, einmal pro Computer. Du brauchst dafür ein Passwort mit Administratorrechten.
 
-1. Lade zusätzlich die Datei `70-lichtwerk.rules` herunter. Du findest sie bei den anderen Downloads.
+1. Lade zusätzlich die Datei `70-lichtpult.rules` herunter. Du findest sie bei den anderen Downloads.
 2. Öffne ein Terminal im Ordner dieser Datei.
 3. Gib diese Zeile ein und drück die Eingabetaste:
 
 ```
-sudo cp 70-lichtwerk.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=tty --action=change
+sudo cp 70-lichtpult.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=tty --action=change
 ```
 
 Zieh danach das Interface ab und steck es wieder ein.
@@ -108,8 +108,8 @@ Zieh danach das Interface ab und steck es wieder ein.
 ### macOS
 
 1. Öffne die `.dmg`-Datei.
-2. Zieh Lichtwerk auf den Ordner **Programme**.
-3. Öffne Lichtwerk aus deinen Programmen. Beim ersten Mal fragt der Mac, ob du ein Programm aus dem Internet öffnen möchtest. Bestätige das.
+2. Zieh Lichtpult auf den Ordner **Programme**.
+3. Öffne Lichtpult aus deinen Programmen. Beim ersten Mal fragt der Mac, ob du ein Programm aus dem Internet öffnen möchtest. Bestätige das.
 
 Dieselbe Datei läuft auf Macs mit Apple-Chip und mit Intel-Prozessor.
 
@@ -118,21 +118,21 @@ Dieselbe Datei läuft auf Macs mit Apple-Chip und mit Intel-Prozessor.
 Es gibt zwei Varianten:
 
 - **Mit Installation:** Öffne die Datei, die auf `-setup.exe` endet, und folge den Schritten.
-- **Ohne Installation:** Entpacke die Datei, die auf `-portable.zip` endet, zum Beispiel auf einen USB-Stick, und öffne `Lichtwerk.exe`. Die Einstellungen liegen im Ordner `Data` daneben. Lass diesen Ordner also dort, wo er ist.
+- **Ohne Installation:** Entpacke die Datei, die auf `-portable.zip` endet, zum Beispiel auf einen USB-Stick, und öffne `Lichtpult.exe`. Die Einstellungen liegen im Ordner `Data` daneben. Lass diesen Ordner also dort, wo er ist.
 
-Vielleicht warnt Windows vor einem unbekannten Herausgeber. Wenn du die Datei von der Download-Seite von Lichtwerk hast, klick auf **Weitere Informationen** und dann auf **Trotzdem ausführen**.
+Vielleicht warnt Windows vor einem unbekannten Herausgeber. Wenn du die Datei von der Download-Seite von Lichtpult hast, klick auf **Weitere Informationen** und dann auf **Trotzdem ausführen**.
 
 ### Sprache
 
-Lichtwerk spricht Deutsch und Englisch. Es richtet sich nach der Sprache deines Computers. Wenn du eine andere möchtest, öffne **Ansicht** und wähle **Deutsch** oder **English**. Mit **Sprache dieses Computers** richtet es sich wieder nach dem Computer.
+Lichtpult spricht Deutsch und Englisch. Es richtet sich nach der Sprache deines Computers. Wenn du eine andere möchtest, öffne **Ansicht** und wähle **Deutsch** oder **English**. Mit **Sprache dieses Computers** richtet es sich wieder nach dem Computer.
 
 ## Deine erste Show in zehn Minuten
 
 Hier kommst du Schritt für Schritt vom leeren Fenster bis zu einem Button, der einen Look einschaltet. Lampen brauchst du erst im letzten Schritt.
 
-### 1. Lichtwerk starten
+### 1. Lichtpult starten
 
-Beim ersten Start bietet Lichtwerk an, fertige Lampen zu laden. Es sind über 650 Modelle von vielen Herstellern. Klick auf **Lampen laden**. Das dauert ein paar Sekunden, danach brauchst du kein Internet mehr. Hast du gerade kein Internet, klick auf **Jetzt nicht**. Mit **Lampen > Mehr Lampen laden…** kannst du es später nachholen.
+Beim ersten Start bietet Lichtpult an, fertige Lampen zu laden. Es sind über 650 Modelle von vielen Herstellern. Klick auf **Lampen laden**. Das dauert ein paar Sekunden, danach brauchst du kein Internet mehr. Hast du gerade kein Internet, klick auf **Jetzt nicht**. Mit **Lampen > Mehr Lampen laden…** kannst du es später nachholen.
 
 ![Der Startbildschirm mit den Buttons zum Öffnen einer Show und zum Hinzufügen von Lampen](pictures/de/start.webp)
 
@@ -145,7 +145,7 @@ Beim ersten Start bietet Lichtwerk an, fertige Lampen zu laden. Es sind über 65
 5. Gib bei **Anzahl** eine 4 ein.
 6. Klick auf **4 Lampen hinzufügen**.
 
-Lichtwerk sucht für jede Lampe eine freie Adresse. Die Karte in der Mitte zeigt, welche Kanäle sie benutzen.
+Lichtpult sucht für jede Lampe eine freie Adresse. Die Karte in der Mitte zeigt, welche Kanäle sie benutzen.
 
 ![Der Tab Patch mit einem gewählten Lampentyp und den Angaben für vier neue Lampen](pictures/de/add-lights.webp)
 
@@ -191,7 +191,7 @@ Drück jetzt `Strg+S`, um die Show zu speichern.
 
 Diesen Schritt machst du, wenn die Lampen vor dir stehen.
 
-1. Stell an jeder Lampe den Modus und die Adresse ein, die Lichtwerk im Tab **Patch** zeigt. Klick eine Lampe auf der Bühne an, um ihre Adresse zu sehen.
+1. Stell an jeder Lampe den Modus und die Adresse ein, die Lichtpult im Tab **Patch** zeigt. Klick eine Lampe auf der Bühne an, um ihre Adresse zu sehen.
 2. Verbinde die Lampen mit DMX-Kabeln und schalte sie ein.
 3. Steck dein USB-Interface ein.
 4. Klick oben auf **Verbindungen**. Das ist das Symbol mit dem Stecker.
@@ -204,7 +204,7 @@ Drück einen Button auf deiner Seite. Die echten Lampen sollten jetzt dasselbe t
 
 ![Das Fenster Verbindungen mit einem gewählten USB-Interface](pictures/de/connections.webp)
 
-> **Tipp:** An deine Lampen wird nichts gesendet, bis du einen Ausgang verbindest. Du kannst in Lichtwerk alles ausprobieren, ohne etwas kaputt zu machen.
+> **Tipp:** An deine Lampen wird nichts gesendet, bis du einen Ausgang verbindest. Du kannst in Lichtpult alles ausprobieren, ohne etwas kaputt zu machen.
 
 ## Das Fenster
 
@@ -326,7 +326,7 @@ Du kannst auch einen Rechtsklick auf den Plan machen und **Hier hinzufügen** w�
 
 Planungsprogramme für Bühnen wie Vectorworks, Capture oder grandMA3 können **MVR-Dateien** speichern. Öffne so eine Datei mit **Datei > Öffnen…** oder zieh sie auf das Fenster. Alle Lampen sind dann an ihrem Platz, mit Typ und Adresse, ebenso Traversen und andere Teile der Bühne. Der Plan öffnet sich als neue Show.
 
-Ändert sich der Plan später, wähle **Datei > Aus neuerem Bühnenplan aktualisieren…**. Lichtwerk listet auf, was anders ist. Hak an, was du übernehmen willst, und klick auf **Show aktualisieren**. Deine Presets und Cues bleiben.
+Ändert sich der Plan später, wähle **Datei > Aus neuerem Bühnenplan aktualisieren…**. Lichtpult listet auf, was anders ist. Hak an, was du übernehmen willst, und klick auf **Show aktualisieren**. Deine Presets und Cues bleiben.
 
 **Datei > Bühnenplan für andere Programme…** macht aus deiner Show eine MVR-Datei.
 
@@ -481,15 +481,15 @@ Du kannst auch Lampen von Hand einstellen und auf **Gesetzte Werte hinzufügen**
 
 ### Programme und Befehle
 
-Viele Lampen haben eigene Programme, zum Beispiel einen eingebauten Farbwechsel. Wenn Lichtwerk sie kennt, findest du sie im Tab Design unter **Programme und Einstellungen**. Die Bühne auf dem Bildschirm kann sie nicht zeigen, denn nur die Lampe weiß, wie sie aussehen.
+Viele Lampen haben eigene Programme, zum Beispiel einen eingebauten Farbwechsel. Wenn Lichtpult sie kennt, findest du sie im Tab Design unter **Programme und Einstellungen**. Die Bühne auf dem Bildschirm kann sie nicht zeigen, denn nur die Lampe weiß, wie sie aussehen.
 
 Wähle ein Programm aus der Liste. Bei manchen erscheint darunter ein Regler, zum Beispiel für die Geschwindigkeit. **Aus** beendet das Programm. Du kannst ein Programm in einem Preset speichern, genau wie eine Farbe.
 
-Bei manchen Lampen bekommen andere Kanäle eine neue Aufgabe, solange ein Programm läuft. Dann stellt zum Beispiel der Dimmer die Geschwindigkeit des Programms ein. Wenn Lichtwerk das von deiner Lampe weiß, kümmert es sich darum. Bei diesen Lampen beendet **Blackout** auch das Programm, damit die Lampe wirklich dunkel wird.
+Bei manchen Lampen bekommen andere Kanäle eine neue Aufgabe, solange ein Programm läuft. Dann stellt zum Beispiel der Dimmer die Geschwindigkeit des Programms ein. Wenn Lichtpult das von deiner Lampe weiß, kümmert es sich darum. Bei diesen Lampen beendet **Blackout** auch das Programm, damit die Lampe wirklich dunkel wird.
 
 Unter **Befehle** gibt es Dinge wie einen Reset. Wähle einen Befehl und klick auf **Senden**.
 
-Manche älteren Moving Heads haben ein Leuchtmittel, das extra eingeschaltet werden muss. Das machen **Lampen > Leuchtmittel an** und **Lampen > Leuchtmittel aus**. Unter **Verbindungen** kannst du einstellen, dass es von selbst passiert, wenn die Lampen verbunden werden und wenn Lichtwerk beendet wird.
+Manche älteren Moving Heads haben ein Leuchtmittel, das extra eingeschaltet werden muss. Das machen **Lampen > Leuchtmittel an** und **Lampen > Leuchtmittel aus**. Unter **Verbindungen** kannst du einstellen, dass es von selbst passiert, wenn die Lampen verbunden werden und wenn Lichtpult beendet wird.
 
 ### Presets aus einer anderen Show
 
@@ -528,7 +528,7 @@ Die nützlichsten Einstellungen für einen Button:
 | **Priorität** | Wollen zwei Cues dieselbe Lampe, gewinnt die höhere Zahl |
 | **Beim Öffnen der Show einschalten** | Für ein Grundlicht, das immer da sein soll |
 | **Leuchtet kurz beim Schließen der Show** | Moving Heads bleiben dort, wo dieser Cue sie hinstellt, bevor alles dunkel wird |
-| **Nicht, solange Lichtwerk gesperrt ist** | Für Buttons, die nicht alle drücken sollen |
+| **Nicht, solange Lichtpult gesperrt ist** | Für Buttons, die nicht alle drücken sollen |
 
 ### Buttons, die sich berühren
 
@@ -597,23 +597,23 @@ Du kannst auch jedem Cue eine eigene Taste geben. Mehr dazu unter [Tasten für C
 
 Klick oben auf **Sperren**, damit niemand aus Versehen die Show ändert. Die Buttons funktionieren weiter. Du kannst ein Passwort setzen oder das Feld leer lassen. **Nur die Live-Seite erlauben** blendet auch den Tab Design und die Palette aus. Das ist gut, wenn Gäste oder jüngere Kinder die Buttons drücken.
 
-Zum Entsperren klickst du noch einmal auf dasselbe Symbol. **Datei > Passwort entfernen** schafft das Passwort ganz ab. Hast du das Passwort vergessen, beende Lichtwerk und lösch die Datei `lock.json` im Ordner mit den Einstellungen:
+Zum Entsperren klickst du noch einmal auf dasselbe Symbol. **Datei > Passwort entfernen** schafft das Passwort ganz ab. Hast du das Passwort vergessen, beende Lichtpult und lösch die Datei `lock.json` im Ordner mit den Einstellungen:
 
-- Linux: `.local/share/Lichtwerk` in deinem persönlichen Ordner. Er ist versteckt. In den meisten Dateimanagern zeigt `Strg+H` versteckte Ordner an. Das Flatpak hat einen eigenen Ordner für seine Einstellungen, unter `.var/app/org.lichtwerk.app`.
-- macOS: `Library/Application Support/Lichtwerk` in deinem Benutzerordner.
-- Windows: `%APPDATA%\Lichtwerk`, oder der Ordner `Data` bei der Variante ohne Installation.
+- Linux: `.local/share/Lichtpult` in deinem persönlichen Ordner. Er ist versteckt. In den meisten Dateimanagern zeigt `Strg+H` versteckte Ordner an. Das Flatpak hat einen eigenen Ordner für seine Einstellungen, unter `.var/app/app.lichtpult.Lichtpult`.
+- macOS: `Library/Application Support/Lichtpult` in deinem Benutzerordner.
+- Windows: `%APPDATA%\Lichtpult`, oder der Ordner `Data` bei der Variante ohne Installation.
 
 Die Sperre schützt vor Versehen und neugierigen Händen. Wer dein Benutzerkonto benutzen kann, lässt sich davon nicht aufhalten.
 
 ### Nach einem Neustart
 
-Geht der Computer mitten in der Show aus, öffne die Show wieder. Lichtwerk fragt, ob es zurückholen soll, was an war. Klick auf **Wiederherstellen**. Mit **Immer** passiert das jedes Mal ohne Nachfrage. Später änderst du das mit **Ansicht > Letzten Stand immer wiederherstellen, ja/nein**.
+Geht der Computer mitten in der Show aus, öffne die Show wieder. Lichtpult fragt, ob es zurückholen soll, was an war. Klick auf **Wiederherstellen**. Mit **Immer** passiert das jedes Mal ohne Nachfrage. Später änderst du das mit **Ansicht > Letzten Stand immer wiederherstellen, ja/nein**.
 
 ## Controller, Musik und andere Programme
 
 ### Ein MIDI-Controller
 
-Ein MIDI-Controller ist ein Gerät mit Tasten, Fadern oder Drehreglern. Steck ihn ein, und Lichtwerk findet ihn von selbst.
+Ein MIDI-Controller ist ein Gerät mit Tasten, Fadern oder Drehreglern. Steck ihn ein, und Lichtpult findet ihn von selbst.
 
 1. Mach einen Rechtsklick auf einen Cue, eine Seite, den Master oder einen Button wie **Blackout**.
 2. Wähle **MIDI oder Taste zuweisen**.
@@ -650,7 +650,7 @@ Mit Tastenbelegungen können dieselben Tasten bei einem anderen Song oder für e
 Über Ableton Link teilen sich Musikprogramme im selben Netzwerk das Tempo. Viele Programme und Apps können das.
 
 1. Starte das Musikprogramm und schalte dort Link ein. In Ableton Live klickst du dafür oben links auf **Link**.
-2. Öffne in Lichtwerk **Verbindungen** und setz den Haken bei **Ableton Link folgen**.
+2. Öffne in Lichtpult **Verbindungen** und setz den Haken bei **Ableton Link folgen**.
 
 Alle Effekte und Sequenzen, die auf **Im Beat** stehen, folgen jetzt der Musik. Mit **Cueliste mit der Musik starten und stoppen** startet und stoppt auch die gerade gezeigte Cueliste zusammen mit dem Song. Schalte dafür in Ableton Live **Start Stop Sync** ein.
 
@@ -662,21 +662,21 @@ Drumcomputer, Keyboards und viele Musikprogramme können ihr Tempo als MIDI-Cloc
 
 Timecode sagt anderen Programmen, an welcher Stelle ein Song oder Film gerade ist, auf den Bruchteil einer Sekunde genau. Kann dein Musik- oder Videoprogramm MIDI-Timecode senden, folgt ihm eine Cueliste. Such in seinen MIDI-Einstellungen nach „MTC“. Ableton Live kann ihn nicht senden, nimm dort Clips.
 
-1. Schick im anderen Programm den MIDI-Timecode an **Lichtwerk Input**. Unter Windows brauchst du dafür ein virtuelles MIDI-Kabel, das ist ein kleines Zusatzprogramm.
-2. Öffne in Lichtwerk **Datei > MIDI und Tasten** und setz den Haken bei **Cuelisten folgen dem MIDI-Timecode**. Während der Song läuft, siehst du dort seine Zeit.
+1. Schick im anderen Programm den MIDI-Timecode an **Lichtpult Input**. Unter Windows brauchst du dafür ein virtuelles MIDI-Kabel, das ist ein kleines Zusatzprogramm.
+2. Öffne in Lichtpult **Datei > MIDI und Tasten** und setz den Haken bei **Cuelisten folgen dem MIDI-Timecode**. Während der Song läuft, siehst du dort seine Zeit.
 3. Klick auf **Seite bearbeiten**, wähle einen Cue in der Liste und setz den Haken bei **Bei Timecode**.
 4. Gib die Zeit ein, zum Beispiel 0:01:23.5. Oder spiel den Song ab und klick im richtigen Moment auf **Jetzt**.
 
-Kommt der Song bei dieser Zeit an, geht der Cue an. Springst du an eine andere Stelle im Song, geht Lichtwerk zu dem Cue, der dort hingehört. Stoppt der Song, bleibt das Licht, wie es ist. Dazwischen kannst du weiter **Go** benutzen: Der nächste Cue mit einer Zeit übernimmt dann wieder.
+Kommt der Song bei dieser Zeit an, geht der Cue an. Springst du an eine andere Stelle im Song, geht Lichtpult zu dem Cue, der dort hingehört. Stoppt der Song, bleibt das Licht, wie es ist. Dazwischen kannst du weiter **Go** benutzen: Der nächste Cue mit einer Zeit übernimmt dann wieder.
 
 ### Clips für Ableton Live
 
-Lichtwerk kann für jeden Cue einen Clip machen. Diese Clips legst du in dein Set in Ableton Live, und das Licht folgt dem Song.
+Lichtpult kann für jeden Cue einen Clip machen. Diese Clips legst du in dein Set in Ableton Live, und das Licht folgt dem Song.
 
 1. Klick in **MIDI und Tasten** auf **Clips erzeugen**.
-2. In Ableton Live findest du die Clips in der User Library, im Ordner **Lichtwerk**.
+2. In Ableton Live findest du die Clips in der User Library, im Ordner **Lichtpult**.
 3. Zieh sie in dein Set.
-4. Schick ihre Spur an **Lichtwerk Input**, Kanal 16.
+4. Schick ihre Spur an **Lichtpult Input**, Kanal 16.
 
 Ein Cue bleibt an, solange sein Clip läuft. Wenn du Cues hinzugefügt hast, klick auf **Clips aktualisieren**.
 
@@ -684,18 +684,18 @@ Unter Windows brauchst du zusätzlich ein Programm, das ein virtuelles MIDI-Kabe
 
 ### VirtualDJ
 
-1. Öffne in Lichtwerk **Verbindungen** und setz den Haken bei **VirtualDJ den Beat vorgeben und Cues schalten lassen**.
+1. Öffne in Lichtpult **Verbindungen** und setz den Haken bei **VirtualDJ den Beat vorgeben und Cues schalten lassen**.
 2. Such in den Einstellungen von VirtualDJ nach `os2l` und wähle **Ja**.
 
 Die Effekte folgen jetzt dem Beat der Musik. Um einen Cue mit einem Pad zu schalten, gib dem Pad diese Aktion, mit dem Namen deines Cues: `os2l_button 'Blau'`.
 
-### Ein Lichtpult
+### Ein DMX-Pult
 
-Du kannst deine Cues mit den Fadern und Tasten eines Lichtpults steuern. Verbinde das Pult über das Netzwerk oder mit einem USB-Interface, das DMX empfangen kann. Wähle in **Verbindungen** unter **DMX-Eingang** den Weg, stell das Universum ein und klick auf **Empfangen**. Mach dann einen Rechtsklick auf einen Cue, wähle **MIDI oder Taste zuweisen** und beweg etwas am Pult.
+Du kannst deine Cues mit den Fadern und Tasten eines DMX-Pults steuern. Verbinde das Pult über das Netzwerk oder mit einem USB-Interface, das DMX empfangen kann. Wähle in **Verbindungen** unter **DMX-Eingang** den Weg, stell das Universum ein und klick auf **Empfangen**. Mach dann einen Rechtsklick auf einen Cue, wähle **MIDI oder Taste zuweisen** und beweg etwas am Pult.
 
 ### OSC
 
-Programme, die OSC sprechen, können Lichtwerk steuern, aber nur, wenn sie auf demselben Computer laufen. Die Adresse für einen Cue sieht so aus, mit den Namen deiner Seite und deines Cues:
+Programme, die OSC sprechen, können Lichtpult steuern, aber nur, wenn sie auf demselben Computer laufen. Die Adresse für einen Cue sieht so aus, mit den Namen deiner Seite und deines Cues:
 
 ```
 /live/Hauptseite/cue/Rotes_Gegenlicht/activate
@@ -707,7 +707,7 @@ Den Port findest du unter **Verbindungen** bei **Fernsteuerung**.
 
 ![Der Assistent neben der Bühne fragt, bevor er einen Cue einschaltet](pictures/de/assistant.webp)
 
-Der Assistent ist ein Chat mit einer KI neben deiner Bühne. Er sieht, wo deine Lampen hängen und was sie können. Bitte ihn zum Beispiel um „ein warmes Licht auf die Sängerin“ oder frag ihn, was ein Cue macht. Du brauchst ihn für nichts: Ohne einen Dienst sendet Lichtwerk nichts an eine KI.
+Der Assistent ist ein Chat mit einer KI neben deiner Bühne. Er sieht, wo deine Lampen hängen und was sie können. Bitte ihn zum Beispiel um „ein warmes Licht auf die Sängerin“ oder frag ihn, was ein Cue macht. Du brauchst ihn für nichts: Ohne einen Dienst sendet Lichtpult nichts an eine KI.
 
 Zum Öffnen klickst du oben rechts auf **Assistent**. Beim ersten Mal wählst du, wer antwortet:
 
@@ -739,17 +739,17 @@ Darüber ist die Liste der Modelle. Größere sind oft besser, aber langsamer un
 
 Eine KI macht Fehler. Nimm **Ausprobieren**, wenn du ihre Ideen vor dem Publikum sehen willst.
 
-Dein Schlüssel liegt bei den Passwörtern des Computers, nicht in der Show. Unter Linux braucht es dafür das Programm `secret-tool` aus dem Paket `libsecret-tools`. Fehlt es, fragt Lichtwerk nach jedem Start wieder nach dem Schlüssel. Solange Lichtwerk gesperrt ist, ist der Assistent geschlossen.
+Dein Schlüssel liegt bei den Passwörtern des Computers, nicht in der Show. Unter Linux braucht es dafür das Programm `secret-tool` aus dem Paket `libsecret-tools`. Fehlt es, fragt Lichtpult nach jedem Start wieder nach dem Schlüssel. Solange Lichtpult gesperrt ist, ist der Assistent geschlossen.
 
-### KI-Programme außerhalb von Lichtwerk
+### KI-Programme außerhalb von Lichtpult
 
-Auch ein KI-Assistent außerhalb von Lichtwerk kann mit der offenen Show arbeiten, wenn er MCP kann. Das ist ein verbreiteter Weg, auf dem Assistenten mit Programmen arbeiten. Die Adresse dafür steht unter **Verbindungen** bei **Fernsteuerung**. Er fragt in Lichtwerk nicht, bevor er etwas ändert.
+Auch ein KI-Assistent außerhalb von Lichtpult kann mit der offenen Show arbeiten, wenn er MCP kann. Das ist ein verbreiteter Weg, auf dem Assistenten mit Programmen arbeiten. Die Adresse dafür steht unter **Verbindungen** bei **Fernsteuerung**. Er fragt in Lichtpult nicht, bevor er etwas ändert.
 
-Wenn keine KI etwas ändern soll, nimm den Haken bei **KI darf das Licht ändern** weg. Das gilt auch für den Assistenten in Lichtwerk.
+Wenn keine KI etwas ändern soll, nimm den Haken bei **KI darf das Licht ändern** weg. Das gilt auch für den Assistenten in Lichtpult.
 
 ## Umstieg von Lightkey
 
-Öffne dein Lightkey-Projekt mit **Datei > Öffnen…** oder zieh es auf das Fenster. Lampen, Plätze, Bühne, Presets, Sequenzen, Cues, Cuelisten, MIDI-Zuweisungen und Tastenkürzel kommen mit. Lichtwerk speichert die Show in einer eigenen Datei. Dein Lightkey-Projekt wird nie verändert.
+Öffne dein Lightkey-Projekt mit **Datei > Öffnen…** oder zieh es auf das Fenster. Lampen, Plätze, Bühne, Presets, Sequenzen, Cues, Cuelisten, MIDI-Zuweisungen und Tastenkürzel kommen mit. Lichtpult speichert die Show in einer eigenen Datei. Dein Lightkey-Projekt wird nie verändert.
 
 Wenn etwas anders funktioniert oder noch nicht geht, erscheint oben das Symbol **Importhinweise**. Lies diese Hinweise, bevor du die Show benutzt.
 
@@ -761,7 +761,7 @@ Prüfe dann diese Dinge:
 
 Das ist neu:
 
-- Lichtwerk läuft auch auf Linux und Windows.
+- Lichtpult läuft auch auf Linux und Windows.
 - Es liest GDTF-Dateien der Hersteller und liest und schreibt Bühnenpläne als MVR-Dateien.
 - Ein Assistent im Fenster hilft bei der Show, wenn du einen KI-Dienst verbindest. Auch andere KI-Programme können mit der offenen Show arbeiten.
 
@@ -797,7 +797,7 @@ Die meisten Probleme haben eine von vier Ursachen: Strom, Kabel, Adresse oder Mo
 
 ### Das Interface ist verbunden, aber nichts passiert
 
-Viele Interfaces sehen für den Computer gleich aus. Lichtwerk kann deshalb nur raten, welche Art du hast, und dabei falschliegen. Trenn die Verbindung, wähle eine andere Art und verbinde das Interface neu.
+Viele Interfaces sehen für den Computer gleich aus. Lichtpult kann deshalb nur raten, welche Art du hast, und dabei falschliegen. Trenn die Verbindung, wähle eine andere Art und verbinde das Interface neu.
 
 | Dein Interface | Das wählst du |
 |---|---|
@@ -822,7 +822,7 @@ Viele Interfaces sehen für den Computer gleich aus. Lichtwerk kann deshalb nur 
 
 ### Sehen, was hereinkommt
 
-Tut ein Controller oder ein anderes Programm nicht, was du erwartest, öffne **Ansicht > Protokoll**. Dort steht jede Nachricht, die hereinkommt, und was Lichtwerk damit gemacht hat. Erscheint nichts, wenn du eine Taste drückst, kommt die Nachricht nicht bei Lichtwerk an. Steht dort „dem ist nichts zugewiesen“, dann weise etwas zu. **Zeigen** bringt dich zur Zuweisung.
+Tut ein Controller oder ein anderes Programm nicht, was du erwartest, öffne **Ansicht > Protokoll**. Dort steht jede Nachricht, die hereinkommt, und was Lichtpult damit gemacht hat. Erscheint nichts, wenn du eine Taste drückst, kommt die Nachricht nicht bei Lichtpult an. Steht dort „dem ist nichts zugewiesen“, dann weise etwas zu. **Zeigen** bringt dich zur Zuweisung.
 
 ![Das Protokoll mit Nachrichten von einem Controller](pictures/de/control-log.webp)
 

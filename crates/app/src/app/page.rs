@@ -247,7 +247,7 @@ impl App {
     }
 
     /// The line with the name of a group of cues. A click on the triangle opens or closes it.
-    pub fn group_row(&mut self, ui: &mut Ui, r: Rect, g: &lichtwerk_core::list::CueGroup, on: Option<&str>) -> Response {
+    pub fn group_row(&mut self, ui: &mut Ui, r: Rect, g: &lichtpult_core::list::CueGroup, on: Option<&str>) -> Response {
         let open = !self.closed.contains(&g.id);
         let k = ui.interact(r, ui.scope_id().with(("cue group", g.id)), Sense::click());
         k.widget_info(|| WidgetInfo::selected(Role::Button, true, open, tf!("Group {}", g.name)));

@@ -1,7 +1,7 @@
 //! Remembers for each show file what was on, for after a restart or a crash.
 
 use super::*;
-use lichtwerk_live::Snapshot;
+use lichtpult_live::Snapshot;
 use serde::{Deserialize, Serialize};
 
 /// How many shows are remembered.

@@ -4,16 +4,16 @@
 set -eu
 cd "$(dirname "$0")/../.."
 out=$PWD/docs/pictures
-export LICHTWERK_README="$PWD/target/readme" LICHTWERK_SITE="$PWD/target/readme/stills"
-rm -rf "$LICHTWERK_README"
-mkdir -p "$LICHTWERK_SITE"
-cargo test -q -p lichtwerk-app shots:: -- --skip website_room --skip website_club --skip website_hall --skip website_tabs_german
+export LICHTPULT_README="$PWD/target/readme" LICHTPULT_SITE="$PWD/target/readme/stills"
+rm -rf "$LICHTPULT_README"
+mkdir -p "$LICHTPULT_SITE"
+cargo test -q -p lichtpult-app shots:: -- --skip website_room --skip website_club --skip website_hall --skip website_tabs_german
 for film in live colour; do
     # shellcheck disable=SC2046
-    (cd "$LICHTWERK_README/$film" && img2webp -loop 0 -lossy -q 60 -m 3 $(cat list.txt) -o "$out/$film.webp") &
+    (cd "$LICHTPULT_README/$film" && img2webp -loop 0 -lossy -q 60 -m 3 $(cat list.txt) -o "$out/$film.webp") &
 done
 wait
 for still in patch; do
-    cwebp -quiet -q 82 -crop 16 16 2728 1688 -resize 1840 0 "$LICHTWERK_SITE/en/$still.png" -o "$out/$still.webp"
+    cwebp -quiet -q 82 -crop 16 16 2728 1688 -resize 1840 0 "$LICHTPULT_SITE/en/$still.png" -o "$out/$still.webp"
 done
 ls -lh "$out"

@@ -44,24 +44,28 @@ pub struct System {
 
 impl Keys for System {
     fn get(&self, id: &str) -> Option<String> {
-        let key = self.here.get(id).or_else(|| system::get(id))?;
+        let key = self.here.get(id).or_else(|| system::get(NAME, id)).or_else(|| system::get(OLD_NAME, id))?;
         self.here.set(id, &key);
         Some(key)
     }
 
     fn set(&self, id: &str, key: &str) -> bool {
         self.here.set(id, key);
-        system::remove(id);
+        system::remove(NAME, id);
+        system::remove(OLD_NAME, id);
         system::set(id, key)
     }
 
     fn remove(&self, id: &str) {
         self.here.remove(id);
-        system::remove(id);
+        system::remove(NAME, id);
+        system::remove(OLD_NAME, id);
     }
 }
 
-const NAME: &str = "Lichtwerk";
+const NAME: &str = "Lichtpult";
+/// Until 0.2.0. Its keys are still found, and go when they are changed or removed.
+const OLD_NAME: &str = "Lichtwerk";
 
 #[cfg(target_os = "macos")]
 mod system {
@@ -81,10 +85,10 @@ mod system {
         fn CFRelease(thing: *const c_void);
     }
 
-    pub fn get(id: &str) -> Option<String> {
+    pub fn get(app: &str, id: &str) -> Option<String> {
         let (mut len, mut data) = (0u32, null_mut());
         // SAFETY: the texts live through the call; the system fills `len` and `data`.
-        let code = unsafe { SecKeychainFindGenericPassword(null(), NAME.len() as u32, NAME.as_ptr(), id.len() as u32, id.as_ptr(), &mut len, &mut data, null_mut()) };
+        let code = unsafe { SecKeychainFindGenericPassword(null(), app.len() as u32, app.as_ptr(), id.len() as u32, id.as_ptr(), &mut len, &mut data, null_mut()) };
         if code != 0 || data.is_null() {
             return None;
         }
@@ -101,11 +105,11 @@ mod system {
         unsafe { SecKeychainAddGenericPassword(null(), NAME.len() as u32, NAME.as_ptr(), id.len() as u32, id.as_ptr(), key.len() as u32, key.as_ptr(), null_mut()) == 0 }
     }
 
-    pub fn remove(id: &str) {
+    pub fn remove(app: &str, id: &str) {
         let mut item = null_mut();
         // SAFETY: as above; `item` is ours to release if it was found.
         unsafe {
-            if SecKeychainFindGenericPassword(null(), NAME.len() as u32, NAME.as_ptr(), id.len() as u32, id.as_ptr(), null_mut(), null_mut(), &mut item) == 0 && !item.is_null() {
+            if SecKeychainFindGenericPassword(null(), app.len() as u32, app.as_ptr(), id.len() as u32, id.as_ptr(), null_mut(), null_mut(), &mut item) == 0 && !item.is_null() {
                 SecKeychainItemDelete(item);
                 CFRelease(item);
             }
@@ -145,12 +149,12 @@ mod system {
         fn CredFree(buffer: *const c_void);
     }
 
-    fn target(id: &str) -> Vec<u16> {
-        format!("{NAME}/{id}").encode_utf16().chain([0]).collect()
+    fn target(app: &str, id: &str) -> Vec<u16> {
+        format!("{app}/{id}").encode_utf16().chain([0]).collect()
     }
 
-    pub fn get(id: &str) -> Option<String> {
-        let (name, mut found) = (target(id), null_mut::<Credential>());
+    pub fn get(app: &str, id: &str) -> Option<String> {
+        let (name, mut found) = (target(app, id), null_mut::<Credential>());
         // SAFETY: `name` ends with a zero; a found credential is read before it is freed, once.
         unsafe {
             if CredReadW(name.as_ptr(), GENERIC, 0, &mut found) == 0 || found.is_null() {
@@ -164,7 +168,7 @@ mod system {
     }
 
     pub fn set(id: &str, key: &str) -> bool {
-        let (name, user) = (target(id), target(id));
+        let (name, user) = (target(NAME, id), target(NAME, id));
         let c = Credential {
             flags: 0, kind: GENERIC, target: name.as_ptr(), comment: null(), written: [0; 2], size: key.len() as u32, blob: key.as_ptr(),
             persist: THIS_COMPUTER, attribute_count: 0, attributes: null(), alias: null(), user: user.as_ptr(),
@@ -173,8 +177,8 @@ mod system {
         unsafe { CredWriteW(&c, 0) != 0 }
     }
 
-    pub fn remove(id: &str) {
-        let name = target(id);
+    pub fn remove(app: &str, id: &str) {
+        let name = target(app, id);
         // SAFETY: `name` ends with a zero.
         unsafe { CredDeleteW(name.as_ptr(), GENERIC, 0) };
     }
@@ -186,30 +190,30 @@ mod system {
     use super::NAME;
     use std::{io::Write, process::{Command, Stdio}};
 
-    fn tool(what: &str, id: &str) -> Command {
+    fn tool(what: &str, app: &str, id: &str) -> Command {
         let mut c = Command::new("secret-tool");
         c.arg(what);
         if what == "store" {
-            c.arg(format!("--label={NAME} ({id})"));
+            c.arg(format!("--label={app} ({id})"));
         }
-        c.args(["application", "lichtwerk", "service", id]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        c.args(["application", &app.to_lowercase(), "service", id]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         c
     }
 
-    pub fn get(id: &str) -> Option<String> {
-        let out = tool("lookup", id).stdout(Stdio::piped()).output().ok().filter(|o| o.status.success())?;
+    pub fn get(app: &str, id: &str) -> Option<String> {
+        let out = tool("lookup", app, id).stdout(Stdio::piped()).output().ok().filter(|o| o.status.success())?;
         String::from_utf8(out.stdout).ok().filter(|k| !k.is_empty())
     }
 
     pub fn set(id: &str, key: &str) -> bool {
         // The key goes through a pipe, as others can see the words of a command.
-        let Ok(mut child) = tool("store", id).stdin(Stdio::piped()).spawn() else { return false };
+        let Ok(mut child) = tool("store", NAME, id).stdin(Stdio::piped()).spawn() else { return false };
         let sent = child.stdin.take().is_some_and(|mut i| i.write_all(key.as_bytes()).is_ok());
         child.wait().is_ok_and(|s| s.success()) && sent
     }
 
-    pub fn remove(id: &str) {
-        let _ = tool("clear", id).status();
+    pub fn remove(app: &str, id: &str) {
+        let _ = tool("clear", app, id).status();
     }
 }
 
@@ -217,7 +221,7 @@ mod system {
 #[cfg(test)]
 #[test]
 fn system_keeps_keys() {
-    if std::env::var("LICHTWERK_KEYS").is_err() {
+    if std::env::var("LICHTPULT_KEYS").is_err() {
         return;
     }
     let id = format!("test-{}", uuid::Uuid::new_v4());

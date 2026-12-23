@@ -2,7 +2,7 @@
 //! whenever the user asks for it.
 
 use super::*;
-use lichtwerk_live::download::{Download, State, URL};
+use lichtpult_live::download::{Download, State, URL};
 
 pub struct More {
     pub open: bool,
@@ -94,11 +94,11 @@ impl App {
             let title = |ui: &mut Ui, t: &str| ui.label(RichText::new(t).size(18.0).strong());
             match &state {
                 None | Some(State::Cancelled) => {
-                    title(ui, if welcome { t("Welcome to Lichtwerk") } else if again { t("Update your lights") } else { t("Get more lights") });
+                    title(ui, if welcome { t("Welcome to Lichtpult") } else if again { t("Update your lights") } else { t("Get more lights") });
                     ui.label(if again && !welcome {
                         t("Download the newest list of ready-made lights. Your own lights and shows stay as they are.")
                     } else {
-                        t("Would you like to download ready-made lights? There are more than 650 models from many makers. You pick yours by name, and Lichtwerk knows how to control it.")
+                        t("Would you like to download ready-made lights? There are more than 650 models from many makers. You pick yours by name, and Lichtpult knows how to control it.")
                     });
                     ui.label(RichText::new(t("It's free, about 3 MB, and takes a few seconds. After that you don't need the internet.")).color(DIM));
                     if welcome {

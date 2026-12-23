@@ -1,7 +1,7 @@
 //! MIDI in and out, and cuelists that run by themselves.
 
-use lichtwerk_core::{midi::*, *};
-use lichtwerk_live::{midi::{self, Midi}, Command, Live, Place};
+use lichtpult_core::{midi::*, *};
+use lichtpult_live::{midi::{self, Midi}, Command, Live, Place};
 use std::{sync::{Arc, Mutex}, time::{Duration, Instant}};
 use uuid::Uuid;
 

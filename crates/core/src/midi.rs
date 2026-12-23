@@ -245,6 +245,7 @@ impl Action {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Binding {
     /// Name of the MIDI input; `None` listens to all.
+    #[serde(default, deserialize_with = "input_now")]
     pub input: Option<String>,
     pub control: Control,
     /// An endless knob that sends steps instead of its position.
@@ -548,15 +549,15 @@ impl Show {
         let text = serde_json::to_string(&midi).unwrap_or_default();
         let names: BTreeMap<Uuid, String> = self.names().into_iter().filter(|(id, _)| text.contains(&id.to_string())).collect();
         let name = if set.is_empty() { "Controls" } else { set };
-        serde_json::to_vec_pretty(&Controls { lichtwerk_controls: 1, name: name.into(), midi: serde_json::to_value(&midi).unwrap_or_default(), names }).unwrap_or_default()
+        serde_json::to_vec_pretty(&Controls { lichtpult_controls: 1, name: name.into(), midi: serde_json::to_value(&midi).unwrap_or_default(), names }).unwrap_or_default()
     }
 
     /// Adds the control set of such a file. Tells its name, and how many of
     /// its controls are for something this show does not have.
     pub fn read_controls(&mut self, file: &[u8]) -> Result<(String, usize), String> {
-        let c: Controls = serde_json::from_slice(file).map_err(|_| "this is no file with controls from Lichtwerk")?;
-        if c.lichtwerk_controls > 1 {
-            return Err("this file is from a newer version of Lichtwerk".into());
+        let c: Controls = serde_json::from_slice(file).map_err(|_| "this is no file with controls from Lichtpult")?;
+        if c.lichtpult_controls > 1 {
+            return Err("this file is from a newer version of Lichtpult".into());
         }
         let ours = self.names();
         let by_name: BTreeMap<&str, Uuid> = ours.iter().rev().map(|(id, n)| (n.as_str(), *id)).collect();
@@ -635,11 +636,18 @@ impl Show {
     }
 }
 
+/// Our own input had another name until 0.2.0.
+fn input_now<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let name = Option::<String>::deserialize(d)?;
+    Ok(name.map(|n| if n == "Lichtwerk Input" { "Lichtpult Input".into() } else { n }))
+}
+
 /// A control set as a file.
 #[derive(Serialize, Deserialize)]
 struct Controls {
     /// The version, which also tells it from other files.
-    lichtwerk_controls: u32,
+    #[serde(alias = "lichtwerk_controls")]
+    lichtpult_controls: u32,
     name: String,
     midi: serde_json::Value,
     #[serde(default)]
@@ -744,7 +752,11 @@ mod tests {
         assert_eq!((b.midi.len(), b.midi_sets.len()), (5, 3));
         // Back into its own show, all find what they are for.
         assert_eq!(a.read_controls(&file).unwrap().1, 0);
-        for bad in [&b"{}"[..], b"junk", br#"{"lichtwerk_controls":2,"name":"x","midi":[]}"#, br#"{"lichtwerk_controls":1,"name":"x","midi":7}"#] {
+        // Files from before the program had its name.
+        let old = String::from_utf8(file).unwrap().replace("lichtpult_controls", "lichtwerk_controls").replace("\"input\": null", "\"input\": \"Lichtwerk Input\"");
+        assert_eq!(b.read_controls(old.as_bytes()).unwrap(), ("Controls 3".into(), 1));
+        assert_eq!(b.midi.last().unwrap().input.as_deref(), Some("Lichtpult Input"));
+        for bad in [&b"{}"[..], b"junk", br#"{"lichtpult_controls":2,"name":"x","midi":[]}"#, br#"{"lichtpult_controls":1,"name":"x","midi":7}"#] {
             assert!(b.read_controls(bad).is_err());
         }
     }

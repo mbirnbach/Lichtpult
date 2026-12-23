@@ -1,4 +1,4 @@
-use lichtwerk_core::{edit::{attached, OWN}, *};
+use lichtpult_core::{edit::{attached, OWN}, *};
 use uuid::Uuid;
 
 fn show() -> Show {

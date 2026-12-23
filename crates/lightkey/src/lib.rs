@@ -7,7 +7,7 @@ mod archive;
 mod picture;
 
 use archive::{number, Archive, Node};
-use lichtwerk_core::{effect::{By, Order, Start}, extra, feature::{Curves, FadePart, Feature}, list::CueGroup, midi::{Action, Binding, Choice, Control, How, Message, Pick, Shortcut, DMX_INPUT, LIVE_TRIGGERS}, modify::SPEEDS, motion::{Curve, Path, PathKind}, pattern::{ColorModel, Pattern}, reuse::Template, stage::{Picture, StageObject, Thing}, *};
+use lichtpult_core::{effect::{By, Order, Start}, extra, feature::{Curves, FadePart, Feature}, list::CueGroup, midi::{Action, Binding, Choice, Control, How, Message, Pick, Shortcut, DMX_INPUT, LIVE_TRIGGERS}, modify::SPEEDS, motion::{Curve, Path, PathKind}, pattern::{ColorModel, Pattern}, reuse::Template, stage::{Picture, StageObject, Thing}, *};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde_json::Value as J;
 use uuid::Uuid;
@@ -1283,7 +1283,7 @@ impl Reader {
     /// Buttons that touch each other are "attached": only one can be active.
     fn buttons(&mut self, items: &[Node], page: i32, frame: i32, out: &mut Page) {
         let items: Vec<_> = items.iter().copied().filter(|n| n.class() == "LXCpanButton").collect();
-        let cluster = lichtwerk_core::edit::clusters(&items.iter().map(|n| rect(*n)).collect::<Vec<_>>());
+        let cluster = lichtpult_core::edit::clusters(&items.iter().map(|n| rect(*n)).collect::<Vec<_>>());
         let mut ids = HashMap::new();
         for (i, b) in items.iter().enumerate() {
             let Some(cue) = b.get("cue") else { continue };

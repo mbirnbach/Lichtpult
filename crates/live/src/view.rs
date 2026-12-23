@@ -1,7 +1,7 @@
 //! JSON views of the show for the UI and for AI clients.
 
 use std::sync::Arc;
-use lichtwerk_core::{feature::{FadePart, FEATURES}, render::{pulses, random_shutter, PULSES, SHAKES}, effect::Kind, modify::MODIFIERS, motion::{Curve, FADES}, stage::Thing, *};
+use lichtpult_core::{feature::{FadePart, FEATURES}, render::{pulses, random_shutter, PULSES, SHAKES}, effect::Kind, modify::MODIFIERS, motion::{Curve, FADES}, stage::Thing, *};
 use serde_json::{json, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
@@ -405,7 +405,7 @@ pub fn parse_values_on(show: &Show, f: &Fixture, values: &BTreeMap<String, Json>
                 } else if values.contains_key("color") {
                     return Err(format!("{} mixes its white from its colours, so give either color or color_temperature", f.name));
                 } else {
-                    out.insert(Prop::Color, Value::Rgb(lichtwerk_core::modify::white(kelvin.num().unwrap_or(5600.0))));
+                    out.insert(Prop::Color, Value::Rgb(lichtpult_core::modify::white(kelvin.num().unwrap_or(5600.0))));
                 }
             }
             "green" => drop(out.insert(Prop::GreenSaturation, num(-1.0, 1.0)?)),
@@ -613,7 +613,7 @@ pub fn shutter_name(state: &str) -> &str {
 /// What a light has default values of its own for.
 fn defaults_of(show: &Show, f: &Fixture) -> Vec<&'static str> {
     let Some(own) = show.defaults.get(&f.id) else { return vec![] };
-    FEATURES.iter().filter(|x| !lichtwerk_core::feature::part(own, &[x.0]).is_empty()).map(|x| x.1).collect()
+    FEATURES.iter().filter(|x| !lichtpult_core::feature::part(own, &[x.0]).is_empty()).map(|x| x.1).collect()
 }
 
 /// Extent of the plan: (min x, max x, min y, max y).
@@ -1121,7 +1121,7 @@ pub fn cues(show: &Show) -> Json {
             "group": c.group,
             // Names it stands under in the cuelist, the outer one first.
             "list_groups": p.groups_of(c.id).map(|g| &g.name).collect::<Vec<_>>(),
-            "time_code": c.at.map(lichtwerk_core::timecode::written),
+            "time_code": c.at.map(lichtpult_core::timecode::written),
             "at_start": c.startup,
             "at_end": c.shutdown,
             "fade_in": c.fade_in,

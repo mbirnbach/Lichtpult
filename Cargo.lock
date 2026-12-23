@@ -2328,21 +2328,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "lichtwerk-app"
+name = "lichtpult-app"
 version = "0.2.0"
 dependencies = [
  "block2 0.6.2",
  "eframe",
  "egui_kittest",
  "image",
- "lichtwerk-chat",
- "lichtwerk-core",
- "lichtwerk-hue",
- "lichtwerk-lightkey",
- "lichtwerk-link",
- "lichtwerk-live",
- "lichtwerk-ofl",
- "lichtwerk-output",
+ "lichtpult-chat",
+ "lichtpult-core",
+ "lichtpult-hue",
+ "lichtpult-lightkey",
+ "lichtpult-link",
+ "lichtpult-live",
+ "lichtpult-ofl",
+ "lichtpult-output",
  "muda",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
@@ -2358,11 +2358,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "lichtwerk-chat"
+name = "lichtpult-chat"
 version = "0.2.0"
 dependencies = [
- "lichtwerk-core",
- "lichtwerk-live",
+ "lichtpult-core",
+ "lichtpult-live",
  "serde",
  "serde_json",
  "tiny_http",
@@ -2371,24 +2371,24 @@ dependencies = [
 ]
 
 [[package]]
-name = "lichtwerk-cli"
+name = "lichtpult-cli"
 version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
  "ctrlc",
- "lichtwerk-core",
- "lichtwerk-hue",
- "lichtwerk-lightkey",
- "lichtwerk-link",
- "lichtwerk-live",
- "lichtwerk-ofl",
- "lichtwerk-output",
+ "lichtpult-core",
+ "lichtpult-hue",
+ "lichtpult-lightkey",
+ "lichtpult-link",
+ "lichtpult-live",
+ "lichtpult-ofl",
+ "lichtpult-output",
  "serde_json",
 ]
 
 [[package]]
-name = "lichtwerk-core"
+name = "lichtpult-core"
 version = "0.2.0"
 dependencies = [
  "base64",
@@ -2398,11 +2398,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "lichtwerk-hue"
+name = "lichtpult-hue"
 version = "0.2.0"
 dependencies = [
- "lichtwerk-core",
- "lichtwerk-output",
+ "lichtpult-core",
+ "lichtpult-output",
  "ring",
  "serde",
  "serde_json",
@@ -2412,11 +2412,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "lichtwerk-lightkey"
+name = "lichtpult-lightkey"
 version = "0.2.0"
 dependencies = [
  "hayro-jpeg2000",
- "lichtwerk-core",
+ "lichtpult-core",
  "plist",
  "png 0.18.1",
  "serde_json",
@@ -2425,23 +2425,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "lichtwerk-link"
+name = "lichtpult-link"
 version = "0.2.0"
 dependencies = [
- "lichtwerk-live",
+ "lichtpult-live",
  "rusty_link",
 ]
 
 [[package]]
-name = "lichtwerk-live"
+name = "lichtpult-live"
 version = "0.2.0"
 dependencies = [
  "core-foundation 0.10.1",
- "lichtwerk-core",
- "lichtwerk-hue",
- "lichtwerk-lightkey",
- "lichtwerk-ofl",
- "lichtwerk-output",
+ "lichtpult-core",
+ "lichtpult-hue",
+ "lichtpult-lightkey",
+ "lichtpult-ofl",
+ "lichtpult-output",
  "midir",
  "rosc",
  "serde",
@@ -2453,10 +2453,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "lichtwerk-ofl"
+name = "lichtpult-ofl"
 version = "0.2.0"
 dependencies = [
- "lichtwerk-core",
+ "lichtpult-core",
  "regex-lite",
  "roxmltree",
  "serde_json",
@@ -2465,10 +2465,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "lichtwerk-output"
+name = "lichtpult-output"
 version = "0.2.0"
 dependencies = [
- "lichtwerk-core",
+ "lichtpult-core",
  "serde",
  "serde_json",
  "serialport",

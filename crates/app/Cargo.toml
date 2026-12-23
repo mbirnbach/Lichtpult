@@ -1,18 +1,18 @@
 [package]
-name = "lichtwerk-app"
+name = "lichtpult-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-lichtwerk-chat.workspace = true
-lichtwerk-core.workspace = true
-lichtwerk-lightkey.workspace = true
-lichtwerk-link.workspace = true
-lichtwerk-hue.workspace = true
-lichtwerk-live.workspace = true
-lichtwerk-ofl.workspace = true
-lichtwerk-output.workspace = true
+lichtpult-chat.workspace = true
+lichtpult-core.workspace = true
+lichtpult-lightkey.workspace = true
+lichtpult-link.workspace = true
+lichtpult-hue.workspace = true
+lichtpult-live.workspace = true
+lichtpult-ofl.workspace = true
+lichtpult-output.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
@@ -37,5 +37,5 @@ egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
 winresource = { version = "0.1.34", default-features = false }
 
 [[bin]]
-name = "lichtwerk-app"
+name = "lichtpult-app"
 path = "src/main.rs"

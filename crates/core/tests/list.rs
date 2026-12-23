@@ -1,6 +1,6 @@
 //! Groups of cues in a list.
 
-use lichtwerk_core::{list::Row, *};
+use lichtpult_core::{list::Row, *};
 use uuid::Uuid;
 
 fn show(n: usize) -> (Show, Vec<Uuid>) {

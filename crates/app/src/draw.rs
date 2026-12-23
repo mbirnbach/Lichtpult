@@ -2,7 +2,7 @@
 
 use crate::{lang::{k, t}, tf, theme::*};
 use eframe::egui::*;
-use lichtwerk_core::{feature::{FadePart, Feature, FEATURES}, motion::{Curve, Path, PathKind, FADES}};
+use lichtpult_core::{feature::{FadePart, Feature, FEATURES}, motion::{Curve, Path, PathKind, FADES}};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
@@ -179,7 +179,7 @@ pub fn path(ui: &mut Ui, w: &mut Path, size: Vec2) -> bool {
             w.points[i] = new;
             return changed;
         }
-        Some(Act::Add(s)) if w.points.len() < lichtwerk_core::motion::MOST => {
+        Some(Act::Add(s)) if w.points.len() < lichtpult_core::motion::MOST => {
             let i = gap(&corners, &line, s, w.kind);
             w.points.insert(i, back(s));
             follow(ui, &area, Some(i));

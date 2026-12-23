@@ -1,8 +1,8 @@
-# Lichtwerk user manual
+# Lichtpult user manual
 
 ## Welcome
 
-Lichtwerk is a free program for controlling stage lights from a computer. You see your stage on the screen, with every light where it really hangs. Click a light, choose a colour, save it, and put it on a button. During the show, you press the buttons.
+Lichtpult is a free program for controlling stage lights from a computer. You see your stage on the screen, with every light where it really hangs. Click a light, choose a colour, save it, and put it on a button. During the show, you press the buttons.
 
 It runs on Linux, macOS and Windows. It suits four lights in a rehearsal room as well as a hall with many moving heads.
 
@@ -21,7 +21,7 @@ If you are new to stage lighting, read [The basics of light](#the-basics-of-ligh
 
 Words in **bold** are written like this on the screen. **File > Open…** means: open the menu **File**, then choose **Open…**. Keys look like this: `Ctrl+S`. On a Mac, press Cmd instead of Ctrl. "Right-click" means a click with the right mouse button. On a Mac trackpad, click with two fingers.
 
-> **Careful:** Lichtwerk is still young. Most of the lights and interfaces it can talk to have not been tried with it yet. Set everything up and test it well before your event, not on the evening itself.
+> **Careful:** Lichtpult is still young. Most of the lights and interfaces it can talk to have not been tried with it yet. Set everything up and test it well before your event, not on the evening itself.
 
 ## The basics of light
 
@@ -37,7 +37,7 @@ Each light needs to know where its part of the list begins. This is its **addres
 
 Many lights can be set to use few or many channels. These settings are called **modes**. A mode with more channels gives you more control. A mode with fewer channels saves space. You also choose the mode on the light itself.
 
-> **Careful:** The address and the mode in Lichtwerk must be the same as on the light. If they are not, the light stays dark or does strange things.
+> **Careful:** The address and the mode in Lichtpult must be the same as on the light. If they are not, the light stays dark or does strange things.
 
 ### A small example
 
@@ -48,7 +48,7 @@ You have two LED spotlights. Both are set to a mode with four channels: brightne
 | Left | 1 | 1 brightness, 2 red, 3 green, 4 blue |
 | Right | 5 | 5 brightness, 6 red, 7 green, 8 blue |
 
-To make the right light green, channels 5 and 7 must go up. You do not have to work this out. You click the right light and choose green, and Lichtwerk sends the correct numbers.
+To make the right light green, channels 5 and 7 must go up. You do not have to work this out. You click the right light and choose green, and Lichtpult sends the correct numbers.
 
 If you give both lights address 1, they both do the same. That can be useful, but then you cannot control them one by one.
 
@@ -75,32 +75,32 @@ The order of the lights in the chain does not matter. Only the address counts.
 
 ## Installing
 
-Download the file for your computer from the Lichtwerk download page. If you use a rented notebook, Lichtwerk may be installed already.
+Download the file for your computer from the Lichtpult download page. If you use a rented notebook, Lichtpult may be installed already.
 
 ### Linux
 
 There are three versions. If you use Ubuntu, Mint or Debian, take the first one.
 
-**Deb package**, for Ubuntu 24.04, Mint 22, Debian 13 and later: Double-click the `.deb` file and choose to install it. It also sets up access to USB DMX interfaces. Lichtwerk is then in your list of programs.
+**Deb package**, for Ubuntu 24.04, Mint 22, Debian 13 and later: Double-click the `.deb` file and choose to install it. It also sets up access to USB DMX interfaces. Lichtpult is then in your list of programs.
 
 **AppImage**, for other Linux systems: This is a single file that needs no installation. Right-click it, open its properties and allow it to run as a program. Then double-click it.
 
 **Flatpak**: Double-click the `.flatpak` file if your system opens such files. Or open a terminal in the folder of the file and type this, with the name of your file:
 
 ```
-flatpak install --user Lichtwerk.flatpak
+flatpak install --user Lichtpult.flatpak
 ```
 
 ### USB access for AppImage and Flatpak
 
 Linux does not let every program use USB interfaces. The deb package takes care of this. With the AppImage or the Flatpak you do it yourself, once for each computer. You need the password of an administrator.
 
-1. Download the file `70-lichtwerk.rules` too. It is with the other downloads.
+1. Download the file `70-lichtpult.rules` too. It is with the other downloads.
 2. Open a terminal in the folder of this file.
 3. Type this line and press Enter:
 
 ```
-sudo cp 70-lichtwerk.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=tty --action=change
+sudo cp 70-lichtpult.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=tty --action=change
 ```
 
 Then unplug the interface and plug it in again.
@@ -108,8 +108,8 @@ Then unplug the interface and plug it in again.
 ### macOS
 
 1. Open the `.dmg` file.
-2. Drag Lichtwerk onto the folder **Applications**.
-3. Open Lichtwerk from your applications. The first time, the Mac asks if you want to open a program from the internet. Confirm it.
+2. Drag Lichtpult onto the folder **Applications**.
+3. Open Lichtpult from your applications. The first time, the Mac asks if you want to open a program from the internet. Confirm it.
 
 The same file works on Macs with Apple silicon and with Intel processors.
 
@@ -118,21 +118,21 @@ The same file works on Macs with Apple silicon and with Intel processors.
 There are two versions:
 
 - **Installer:** Open the file that ends in `-setup.exe` and follow the steps.
-- **Portable version:** Unpack the file that ends in `-portable.zip`, for example onto a USB stick, and open `Lichtwerk.exe`. It keeps its settings in the folder `Data` next to it, so leave this folder where it is.
+- **Portable version:** Unpack the file that ends in `-portable.zip`, for example onto a USB stick, and open `Lichtpult.exe`. It keeps its settings in the folder `Data` next to it, so leave this folder where it is.
 
-Windows may warn you about an unknown publisher. If you downloaded the file from the Lichtwerk download page, click **More info** and then **Run anyway**.
+Windows may warn you about an unknown publisher. If you downloaded the file from the Lichtpult download page, click **More info** and then **Run anyway**.
 
 ### Language
 
-Lichtwerk speaks English and German. It uses the language of your computer. To change it, open **View** and choose **English** or **Deutsch**. **Language of this computer** goes back to the automatic choice.
+Lichtpult speaks English and German. It uses the language of your computer. To change it, open **View** and choose **English** or **Deutsch**. **Language of this computer** goes back to the automatic choice.
 
 ## Your first show in ten minutes
 
 This walk-through goes from an empty window to a button that switches a look on. You need lights only for the last step.
 
-### 1. Start Lichtwerk
+### 1. Start Lichtpult
 
-At the first start, Lichtwerk offers to download ready-made lights. There are more than 650 models from many makers. Click **Download lights**. It takes a few seconds, and after that you do not need the internet. If you have no internet now, click **Not now**. You can do it later with **Lights > Get more lights…**.
+At the first start, Lichtpult offers to download ready-made lights. There are more than 650 models from many makers. Click **Download lights**. It takes a few seconds, and after that you do not need the internet. If you have no internet now, click **Not now**. You can do it later with **Lights > Get more lights…**.
 
 ![The start screen with the buttons Open a show and Add lights](pictures/en/start.webp)
 
@@ -145,7 +145,7 @@ At the first start, Lichtwerk offers to download ready-made lights. There are mo
 5. Under **How many**, enter 4.
 6. Click **Add 4 lights**.
 
-Lichtwerk finds a free address for each light. The map in the middle shows which channels they use.
+Lichtpult finds a free address for each light. The map in the middle shows which channels they use.
 
 ![The Patch tab with a light type chosen and the form for four new lights](pictures/en/add-lights.webp)
 
@@ -191,7 +191,7 @@ Now press `Ctrl+S` to save the show.
 
 Do this step when you have the lights in front of you.
 
-1. On each light, set the mode and the address that Lichtwerk shows in the **Patch** tab. Click a light on the stage to see its address.
+1. On each light, set the mode and the address that Lichtpult shows in the **Patch** tab. Click a light on the stage to see its address.
 2. Connect the lights with DMX cables and switch them on.
 3. Plug in your USB interface.
 4. Click **Connections** at the top. It is the symbol with the plug.
@@ -204,7 +204,7 @@ Press a button on your page. The real lights should now do what you see on the s
 
 ![The Connections window with a USB interface chosen](pictures/en/connections.webp)
 
-> **Tip:** Nothing is sent to your lights until you connect an output. You can try out everything in Lichtwerk without breaking anything.
+> **Tip:** Nothing is sent to your lights until you connect an output. You can try out everything in Lichtpult without breaking anything.
 
 ## The window
 
@@ -326,7 +326,7 @@ You can also right-click the plan and choose **Add here**.
 
 Programs for planning stages, such as Vectorworks, Capture or grandMA3, can save **MVR files**. Open one with **File > Open…**, or drop it on the window. The lights are then in their places, with their types and addresses, and so are trusses and other parts of the stage. It opens as a new show.
 
-If the plan changes later, choose **File > Update from a newer stage plan…**. Lichtwerk lists what is different. Tick what you want and click **Update show**. Your presets and cues stay.
+If the plan changes later, choose **File > Update from a newer stage plan…**. Lichtpult lists what is different. Tick what you want and click **Update show**. Your presets and cues stay.
 
 **File > Write a stage plan for other programs…** makes an MVR file from your show.
 
@@ -481,15 +481,15 @@ You can also set lights by hand and click **Add what is set by hand**. Each step
 
 ### Programs and commands
 
-Many lights have programs of their own, such as a built-in colour change. If Lichtwerk knows them, you find them under **Programs and settings** in the Design tab. The stage on the screen cannot show them, because only the light knows what they look like.
+Many lights have programs of their own, such as a built-in colour change. If Lichtpult knows them, you find them under **Programs and settings** in the Design tab. The stage on the screen cannot show them, because only the light knows what they look like.
 
 Choose a program from the list. Some have a slider below, for example for their speed. **Off** ends the program. You can save a program in a preset, just like a colour.
 
-In some lights, other channels change their job while a program runs. The dimmer may set the speed of the program then, for example. If Lichtwerk knows this about your light, it takes care of it. With these lights, **Blackout** also ends the program, so that they really go dark.
+In some lights, other channels change their job while a program runs. The dimmer may set the speed of the program then, for example. If Lichtpult knows this about your light, it takes care of it. With these lights, **Blackout** also ends the program, so that they really go dark.
 
 **Commands** has things like a reset. Choose one and click **Send**.
 
-Some older moving heads have a lamp that must be switched on. **Lights > Lamps on** and **Lights > Lamps off** do this. Under **Connections**, you can choose that it happens by itself when the lights are connected and when Lichtwerk quits.
+Some older moving heads have a lamp that must be switched on. **Lights > Lamps on** and **Lights > Lamps off** do this. Under **Connections**, you can choose that it happens by itself when the lights are connected and when Lichtpult quits.
 
 ### Presets from another show
 
@@ -528,7 +528,7 @@ The most useful settings of a button:
 | **Priority** | If two cues want the same light, the higher number wins |
 | **Goes on when the show opens** | For a basic light that should always be there |
 | **Lit briefly when the show closes** | Moving heads stay where this cue puts them, before all goes dark |
-| **Not while Lichtwerk is locked** | For buttons that not everybody should press |
+| **Not while Lichtpult is locked** | For buttons that not everybody should press |
 
 ### Buttons that touch
 
@@ -597,23 +597,23 @@ You can also give a key to any cue. See [Keys for cues](#keys-for-cues).
 
 Click **Lock** at the top so that nobody changes the show by accident. The buttons still work. You can set a password, or leave it empty. **Allow only the Live page** also hides the Design tab and the palette. This is good when guests or younger pupils press the buttons.
 
-To unlock, click the same symbol again. **File > Remove the password** does away with the password for good. If you forget the password, quit Lichtwerk and delete the file `lock.json` in its settings folder:
+To unlock, click the same symbol again. **File > Remove the password** does away with the password for good. If you forget the password, quit Lichtpult and delete the file `lock.json` in its settings folder:
 
-- Linux: `.local/share/Lichtwerk` in your home folder. It is hidden, and `Ctrl+H` shows hidden folders in most file managers. The Flatpak keeps its settings in a folder of its own, under `.var/app/org.lichtwerk.app`.
-- macOS: `Library/Application Support/Lichtwerk` in your home folder.
-- Windows: `%APPDATA%\Lichtwerk`, or the folder `Data` of the portable version.
+- Linux: `.local/share/Lichtpult` in your home folder. It is hidden, and `Ctrl+H` shows hidden folders in most file managers. The Flatpak keeps its settings in a folder of its own, under `.var/app/app.lichtpult.Lichtpult`.
+- macOS: `Library/Application Support/Lichtpult` in your home folder.
+- Windows: `%APPDATA%\Lichtpult`, or the folder `Data` of the portable version.
 
 The lock protects against slips and curious hands. It does not stop someone who can use your account.
 
 ### After a restart
 
-If the computer stops in the middle of a show, open the show again. Lichtwerk asks if it should bring back what was on. Click **Bring it back**. **Always** does this each time without asking. **View > Always bring back what was on, yes or no** changes this later.
+If the computer stops in the middle of a show, open the show again. Lichtpult asks if it should bring back what was on. Click **Bring it back**. **Always** does this each time without asking. **View > Always bring back what was on, yes or no** changes this later.
 
 ## Controllers, music and other programs
 
 ### A MIDI controller
 
-A MIDI controller is a box with buttons, faders or knobs. Plug it in, and Lichtwerk finds it by itself.
+A MIDI controller is a box with buttons, faders or knobs. Plug it in, and Lichtpult finds it by itself.
 
 1. Right-click a cue, a page, the master or a button like **Blackout**.
 2. Choose **Assign MIDI or key**.
@@ -650,7 +650,7 @@ With control sets, the same buttons can do something else for another song or an
 Ableton Link shares the tempo between music programs in the same network. Many programs and apps have it.
 
 1. Start the music program and switch on Link there. In Ableton Live, click **Link** at the top left.
-2. In Lichtwerk, open **Connections** and tick **Follow Ableton Link**.
+2. In Lichtpult, open **Connections** and tick **Follow Ableton Link**.
 
 All effects and sequences that run **On the beat** now follow the music. With **Start and stop the cuelist with the music**, the cuelist on show also starts and stops with the song. In Ableton Live, switch on **Start Stop Sync** for this.
 
@@ -662,21 +662,21 @@ Drum machines, keyboards and many music programs can send their tempo as MIDI cl
 
 Time code tells other programs where a song or film is, down to a fraction of a second. If your music or video program can send MIDI time code, a cuelist can follow it. Look for "MTC" in its MIDI settings. Ableton Live cannot send it, so use clips there.
 
-1. In the other program, send MIDI time code to **Lichtwerk Input**. On Windows, use a virtual MIDI cable, a small extra program.
-2. In Lichtwerk, open **File > MIDI and keys** and tick **Let cuelists follow MIDI time code**. While the song plays, you see its time there.
+1. In the other program, send MIDI time code to **Lichtpult Input**. On Windows, use a virtual MIDI cable, a small extra program.
+2. In Lichtpult, open **File > MIDI and keys** and tick **Let cuelists follow MIDI time code**. While the song plays, you see its time there.
 3. Click **Edit page**, choose a cue in the list and tick **At time code**.
 4. Type the time, such as 0:01:23.5. Or play the song and click **Now** at the right moment.
 
-When the song gets to that time, the cue goes on. If you jump to another place in the song, Lichtwerk goes to the cue that belongs there. If the song stops, the light stays as it is. You can still use **Go** in between: the next cue with a time takes over again.
+When the song gets to that time, the cue goes on. If you jump to another place in the song, Lichtpult goes to the cue that belongs there. If the song stops, the light stays as it is. You can still use **Go** in between: the next cue with a time takes over again.
 
 ### Clips for Ableton Live
 
-Lichtwerk can make a clip for each cue. You put these clips into your Live set, and the lights follow the song.
+Lichtpult can make a clip for each cue. You put these clips into your Live set, and the lights follow the song.
 
 1. In **MIDI and keys**, click **Make clips**.
-2. In Ableton Live, find them in the User Library, in the folder **Lichtwerk**.
+2. In Ableton Live, find them in the User Library, in the folder **Lichtpult**.
 3. Drag them into your set.
-4. Send their track to **Lichtwerk Input**, channel 16.
+4. Send their track to **Lichtpult Input**, channel 16.
 
 A cue stays on as long as its clip plays. After you add cues, click **Update clips**.
 
@@ -684,7 +684,7 @@ On Windows, you also need a program that makes a virtual MIDI cable.
 
 ### VirtualDJ
 
-1. In Lichtwerk, open **Connections** and tick **Let VirtualDJ set the beat and switch cues**.
+1. In Lichtpult, open **Connections** and tick **Let VirtualDJ set the beat and switch cues**.
 2. In the settings of VirtualDJ, search for `os2l` and choose **Yes**.
 
 The effects now follow the beat of the music. To switch a cue from a pad, give the pad this action, with the name of your cue: `os2l_button 'Blue'`.
@@ -695,7 +695,7 @@ The faders and buttons of a lighting desk can control your cues. Connect the des
 
 ### OSC
 
-Programs that speak OSC can control Lichtwerk, but only if they run on the same computer. The address for a cue looks like this, with the names of your page and your cue:
+Programs that speak OSC can control Lichtpult, but only if they run on the same computer. The address for a cue looks like this, with the names of your page and your cue:
 
 ```
 /live/Main_Page/cue/Red_Backlight/activate
@@ -707,7 +707,7 @@ You find the port under **Connections**, at **Remote control**.
 
 ![The assistant beside the stage, asking before it switches on a cue](pictures/en/assistant.webp)
 
-The assistant is a chat with an AI beside your stage. It can see where your lights hang and what they can do. Ask it for "a warm light on the singer", or ask what a cue does. You do not need it for anything: without a service, Lichtwerk sends nothing to any AI.
+The assistant is a chat with an AI beside your stage. It can see where your lights hang and what they can do. Ask it for "a warm light on the singer", or ask what a cue does. You do not need it for anything: without a service, Lichtpult sends nothing to any AI.
 
 To open it, click **Assistant** at the top right. The first time, you choose who answers:
 
@@ -739,17 +739,17 @@ Above that is the list of models. Larger ones are often better, but slower and m
 
 An AI makes mistakes. Use **Try out** if you want to see its ideas before the audience does.
 
-Your key is kept with the passwords of the computer, not in the show. On Linux this needs the program `secret-tool`, from the package `libsecret-tools`. Without it, Lichtwerk asks for the key again after each start. While Lichtwerk is locked, the assistant is closed.
+Your key is kept with the passwords of the computer, not in the show. On Linux this needs the program `secret-tool`, from the package `libsecret-tools`. Without it, Lichtpult asks for the key again after each start. While Lichtpult is locked, the assistant is closed.
 
-### AI programs outside Lichtwerk
+### AI programs outside Lichtpult
 
-An AI assistant outside Lichtwerk can also work with the open show, if it can use MCP. This is a common way for assistants to work with programs. The address for it is under **Connections**, at **Remote control**. It does not ask in Lichtwerk before it changes something.
+An AI assistant outside Lichtpult can also work with the open show, if it can use MCP. This is a common way for assistants to work with programs. The address for it is under **Connections**, at **Remote control**. It does not ask in Lichtpult before it changes something.
 
-Remove the tick at **AI may change the lights** if no AI should change anything. This also counts for the assistant in Lichtwerk.
+Remove the tick at **AI may change the lights** if no AI should change anything. This also counts for the assistant in Lichtpult.
 
 ## Coming from Lightkey
 
-Open your Lightkey project with **File > Open…**, or drop it on the window. Lights, places, the stage, presets, sequences, cues, cuelists, MIDI controls and keyboard shortcuts come along. Lichtwerk saves the show as a file of its own. Your Lightkey project is never changed.
+Open your Lightkey project with **File > Open…**, or drop it on the window. Lights, places, the stage, presets, sequences, cues, cuelists, MIDI controls and keyboard shortcuts come along. Lichtpult saves the show as a file of its own. Your Lightkey project is never changed.
 
 If something works differently or is not possible yet, the symbol **Import notes** appears at the top. Read these notes before you use the show.
 
@@ -761,7 +761,7 @@ Then check these things:
 
 These things are new:
 
-- Lichtwerk also runs on Linux and Windows.
+- Lichtpult also runs on Linux and Windows.
 - It reads GDTF files from makers, and reads and writes stage plans as MVR files.
 - An assistant in the window helps with the show, if you connect an AI service. Other AI programs can work with the open show too.
 
@@ -797,7 +797,7 @@ Most problems have one of four causes: the power, the cable, the address or the 
 
 ### The interface is connected, but nothing happens
 
-Many interfaces look the same to the computer. So Lichtwerk can only guess which kind you have, and the guess can be wrong. Disconnect it, choose another kind and connect it again.
+Many interfaces look the same to the computer. So Lichtpult can only guess which kind you have, and the guess can be wrong. Disconnect it, choose another kind and connect it again.
 
 | Your interface | Choose |
 |---|---|
@@ -822,7 +822,7 @@ If the numbers change there but the light does nothing, the problem is between t
 
 ### See what comes in
 
-If a controller or another program does not do what you expect, open **View > Control log**. It lists every message that comes in, and what Lichtwerk did with it. If nothing appears when you press a button, the message does not reach Lichtwerk. If you see "nothing is assigned to this", assign it. **Show** takes you to the assignment.
+If a controller or another program does not do what you expect, open **View > Control log**. It lists every message that comes in, and what Lichtpult did with it. If nothing appears when you press a button, the message does not reach Lichtpult. If you see "nothing is assigned to this", assign it. **Show** takes you to the assignment.
 
 ![The control log with messages from a controller](pictures/en/control-log.webp)
 

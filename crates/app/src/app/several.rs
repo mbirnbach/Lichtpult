@@ -1,7 +1,7 @@
 //! Several lights at once: groups, spreading values, copying, favourite colours.
 
 use super::*;
-use lichtwerk_core::several::{Along, Order};
+use lichtpult_core::several::{Along, Order};
 use serde_json::Value as Json;
 
 /// A value being spread over the selected lights.

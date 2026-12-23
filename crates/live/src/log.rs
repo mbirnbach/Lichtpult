@@ -1,7 +1,7 @@
 //! What controllers and other programs send, and what came of it, for finding
 //! out why something does not work. Only kept while someone looks.
 
-use lichtwerk_core::midi::Binding;
+use lichtpult_core::midi::Binding;
 use std::{
     collections::VecDeque,
     sync::{atomic::{AtomicBool, Ordering}, Mutex},
@@ -127,7 +127,7 @@ impl Entry {
             Came::Done(s) | Came::Failed(s) => s,
             Came::Nothing(s) => s,
             Came::Sent if self.kind.is_none() => "",
-            Came::Sent => "sent by Lichtwerk",
+            Came::Sent => "sent by Lichtpult",
         }
     }
 

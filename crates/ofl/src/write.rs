@@ -2,12 +2,13 @@
 //! simulate stages.
 
 use super::{mvr::METRE, write_type::{self, clean, esc, mode_names, Kind}};
-use lichtwerk_core::{stage::{StageObject, Thing, THINGS}, *};
+use lichtpult_core::{stage::{StageObject, Thing, THINGS}, *};
 use std::{collections::{BTreeMap, BTreeSet}, fmt::Write as _};
 use uuid::Uuid;
 
 /// Tells the reader what a thing is, whatever its name.
 pub(super) fn class(kind: Thing) -> Uuid {
+    // The old name of the program stays here, so the ids stay the same.
     Uuid::new_v5(&Uuid::NAMESPACE_URL, format!("lichtwerk/{}", kind.name()).as_bytes())
 }
 
@@ -113,7 +114,7 @@ pub fn mvr(show: &Show) -> Result<(Vec<u8>, Vec<String>), String> {
         thing(o, mm, &mut files, &mut things);
     }
 
-    let mut xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<GeneralSceneDescription verMajor=\"1\" verMinor=\"6\" provider=\"Lichtwerk\" providerVersion=\"{}\">\n<Scene>\n<AUXData>{classes}</AUXData>\n<Layers>\n", env!("CARGO_PKG_VERSION"));
+    let mut xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<GeneralSceneDescription verMajor=\"1\" verMinor=\"6\" provider=\"Lichtpult\" providerVersion=\"{}\">\n<Scene>\n<AUXData>{classes}</AUXData>\n<Layers>\n", env!("CARGO_PKG_VERSION"));
     for (name, inside) in [("Stage", things), ("Lights", lights)] {
         if !inside.is_empty() {
             let layer = Uuid::new_v5(&Uuid::NAMESPACE_URL, format!("lichtwerk/layer/{name}").as_bytes());

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collects the licenses of everything that is built into Lichtwerk.
+"""Collects the licenses of everything that is built into Lichtpult.
 
 Usage: licenses.py FILE. Run it after a build, so that all sources are there:
 it downloads nothing itself. (`cargo fetch` gets those of the other systems.)
@@ -10,7 +10,7 @@ meta = json.loads(subprocess.run(["cargo", "metadata", "--format-version=1", "--
 packages = {p["id"]: p for p in meta["packages"]}
 nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
 ours = set(meta["workspace_members"])
-todo, seen = [i for i in ours if packages[i]["name"] in ("lichtwerk-app", "lichtwerk-cli")], set()
+todo, seen = [i for i in ours if packages[i]["name"] in ("lichtpult-app", "lichtpult-cli")], set()
 while todo:
     i = todo.pop()
     if i not in seen:
@@ -31,7 +31,7 @@ for p in sorted((packages[i] for i in seen - ours), key=lambda p: (p["name"], p[
 
 line = "=" * 78
 with open(sys.argv[1], "w", encoding="utf-8") as out:
-    out.write("Lichtwerk is made with the work of many others. Thank you!\n")
+    out.write("Lichtpult is made with the work of many others. Thank you!\n")
     if bare:
         out.write("\nThese come without a license text of their own:\n\n" + "".join(f"  {b}\n" for b in bare))
     for text, names in texts.items():

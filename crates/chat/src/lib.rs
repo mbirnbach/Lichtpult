@@ -1,12 +1,12 @@
 //! A chat with an AI that can run the show. It sees and does what the tools of
-//! `lichtwerk_live::mcp` allow, and asks the operator before it changes something.
+//! `lichtpult_live::mcp` allow, and asks the operator before it changes something.
 
 pub mod keys;
 mod program;
 pub mod service;
 mod wire;
 
-use lichtwerk_live::{mcp::{self, Weight}, Live};
+use lichtpult_live::{mcp::{self, Weight}, Live};
 use program::{Listener, Program};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
@@ -17,7 +17,7 @@ pub use wire::models;
 /// How often the AI may use tools for one answer. Far more than any needs.
 const ROUNDS: usize = 60;
 
-const INTRO: &str = "You are the assistant inside the lighting program Lichtwerk and work through its tools. \
+const INTRO: &str = "You are the assistant inside the lighting program Lichtpult and work through its tools. \
 You talk to its operator, who may never have worked with light before: use plain words, keep answers short, \
 and answer in the language they write in. Lights, cues and presets have names; use those, never ids. \
 Write simple text: short paragraphs and lists, no tables. When the operator just wants something done, do it and say in a sentence what \

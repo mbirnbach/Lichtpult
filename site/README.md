@@ -34,7 +34,7 @@ Bold words must stand in the app exactly like that; a test in `crates/app/src/la
 
 ## The stage
 
-The lights are not a made-up animation. `crates/app/src/shots.rs` builds three rigs in Lichtwerk and
+The lights are not a made-up animation. `crates/app/src/shots.rs` builds three rigs in Lichtpult and
 records the DMX of six cues, 8 seconds each, which repeat without a seam. `show.js` reads the channels
 by address and turns pan and tilt back into degrees. `stage.js` draws the venue with them: beams in
 haze, pools of light, reflections on the floor. It has no library and no 3D files; everything on the

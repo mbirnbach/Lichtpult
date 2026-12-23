@@ -2,8 +2,8 @@
 
 use super::{patch::{capital, title}, *};
 use crate::{lang::{self, say, t, tx}, tf};
-use lichtwerk_core::extra::HOLD;
-use lichtwerk_core::own::{gradual, label, meanings, Own, Part, Slot, KEPT, PARTS};
+use lichtpult_core::extra::HOLD;
+use lichtpult_core::own::{gradual, label, meanings, Own, Part, Slot, KEPT, PARTS};
 
 pub struct Describe {
     own: Own,

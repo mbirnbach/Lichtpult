@@ -1,4 +1,4 @@
-//! Lichtwerk core: the show model and the engine that turns it into DMX.
+//! Lichtpult core: the show model and the engine that turns it into DMX.
 //!
 //! No I/O and no clock in here. Callers pass the time in, which keeps the
 //! engine deterministic and testable.

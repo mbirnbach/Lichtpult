@@ -1,6 +1,6 @@
 /* The manual on paper: A4, black on white, room for holes on the left. */
 @font-face { font-family: Manrope; src: url(manrope.woff2) format('woff2'); font-weight: 200 800; }
-@page { size: A4; margin: 17mm 18mm 18mm 25mm; @bottom-right { content: counter(page); font: 600 9pt Manrope; } @bottom-left { content: "Lichtwerk"; font: 500 9pt Manrope; color: #555; } }
+@page { size: A4; margin: 17mm 18mm 18mm 25mm; @bottom-right { content: counter(page); font: 600 9pt Manrope; } @bottom-left { content: "Lichtpult"; font: 500 9pt Manrope; color: #555; } }
 @page :first { @bottom-right { content: none; } @bottom-left { content: none; } }
 * { box-sizing: border-box; margin: 0; }
 html { print-color-adjust: exact; }

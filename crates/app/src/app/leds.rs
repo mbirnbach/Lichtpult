@@ -2,7 +2,7 @@
 //! can be picked.
 
 use super::*;
-use lichtwerk_core::leds::{numbers, ranges};
+use lichtpult_core::leds::{numbers, ranges};
 
 /// Numbers of the LEDs picked, from 1, by light. Without any, the whole light is meant.
 pub type Picked = BTreeMap<Uuid, BTreeSet<usize>>;

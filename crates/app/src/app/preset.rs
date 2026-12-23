@@ -2,7 +2,7 @@
 //! putting presets into a sequence.
 
 use super::*;
-use lichtwerk_core::{effect::{By, Kind, Start, READY}, motion::{Curve, Path, PathKind, CURVES, PATHS}, pattern::{ColorModel, Pattern}};
+use lichtpult_core::{effect::{By, Kind, Start, READY}, motion::{Curve, Path, PathKind, CURVES, PATHS}, pattern::{ColorModel, Pattern}};
 use crate::draw;
 
 /// What the tab shows.
@@ -304,7 +304,7 @@ impl App {
                 self.run(Command::TogglePreset { preset: id });
             }
             if ui.button(t("New button")).on_hover_text(t("Puts it on the page in the Live view. You can also drag it there from the palette.")).clicked() {
-                self.new_cue(&p.name, Some(vec![id]), lichtwerk_live::Place::Button(None));
+                self.new_cue(&p.name, Some(vec![id]), lichtpult_live::Place::Button(None));
             }
         });
         let mut leave = !Arc::ptr_eq(&self.live.show(), &self.show) || self.tab != Tab::Preset;
@@ -863,7 +863,7 @@ fn shape_editor(ui: &mut Ui, e: &mut Effect) {
             }
         }
         EffectShape::ColorCurve { curves, .. } => {
-            let flat = |c: &lichtwerk_core::motion::Curve| c.points.windows(2).all(|w| w[0].1 == w[1].1);
+            let flat = |c: &lichtpult_core::motion::Curve| c.points.windows(2).all(|w| w[0].1 == w[1].1);
             // Hue runs by itself; the other two are plain values.
             for (i, label) in [(1, t("Saturation")), (2, t("Brightness"))] {
                 if flat(&curves[i].0) {

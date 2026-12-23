@@ -1,13 +1,13 @@
 //! Real projects contain third-party data and are not in the repository.
 //! Point LIGHTKEY_PROJECTS at a folder of .lightkeyproj files to check them.
 
-use lichtwerk_core::Engine;
+use lichtpult_core::Engine;
 use std::sync::Arc;
 
 #[test]
 fn rejects_other_files() {
-    assert!(lichtwerk_lightkey::import("x", b"").is_err());
-    assert!(lichtwerk_lightkey::import("x", b"{\"a\": 1}").is_err());
+    assert!(lichtpult_lightkey::import("x", b"").is_err());
+    assert!(lichtpult_lightkey::import("x", b"{\"a\": 1}").is_err());
 }
 
 #[test]
@@ -23,7 +23,7 @@ fn local_projects_import_and_play() {
             continue;
         }
         seen += 1;
-        let read = lichtwerk_lightkey::import("test", &std::fs::read(&path).unwrap()).unwrap();
+        let read = lichtpult_lightkey::import("test", &std::fs::read(&path).unwrap()).unwrap();
         // Not every cue has a Live Trigger, but none may get lost.
         assert!(!read.warnings.iter().any(|w| w.starts_with("MIDI")), "{path:?} {:?}", read.warnings);
         let show = read.show;
@@ -69,7 +69,7 @@ fn drawings_on_the_plan_come_along() {
         if path.extension().is_none_or(|e| e != "lightkeyproj") {
             continue;
         }
-        let read = lichtwerk_lightkey::import("test", &std::fs::read(&path).unwrap()).unwrap();
+        let read = lichtpult_lightkey::import("test", &std::fs::read(&path).unwrap()).unwrap();
         for o in &read.show.stage {
             println!("{:?} {:?} {:?} at {:.0},{:.0} size {:.0}x{:.0} turned {:.0} line {} picture {:?}",
                 path.file_stem().unwrap(), o.kind, o.name, o.x, o.y, o.size.0, o.size.1, o.rotation_deg, o.line.len(), o.picture);
@@ -91,7 +91,7 @@ fn fade_curves_come_along() {
         if path.extension().is_none_or(|e| e != "lightkeyproj") {
             continue;
         }
-        let read = lichtwerk_lightkey::import("test", &std::fs::read(&path).unwrap()).unwrap();
+        let read = lichtpult_lightkey::import("test", &std::fs::read(&path).unwrap()).unwrap();
         assert!(!read.warnings.iter().any(|w| w.contains("fade curve")), "{:?}", read.warnings);
         for c in read.show.cues.values() {
             for curve in [&c.fade_in_curve, &c.fade_out_curve].into_iter().flatten() {
@@ -107,10 +107,10 @@ fn fade_curves_come_along() {
 /// The moving head of the demo project has every gobo twice, still and shaking.
 #[test]
 fn gobos_shake() {
-    use lichtwerk_core::*;
+    use lichtpult_core::*;
     let Some(dir) = std::env::var_os("LIGHTKEY_PROJECTS") else { return };
     let Some(path) = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).find(|p| p.to_string_lossy().contains("Demo Project")) else { return };
-    let show = lichtwerk_lightkey::import("Demo", &std::fs::read(path).unwrap()).unwrap().show;
+    let show = lichtpult_lightkey::import("Demo", &std::fs::read(path).unwrap()).unwrap().show;
     let f = show.fixtures.iter().find(|f| show.mode(f).is_some_and(|(_, m)| m.channels.iter().any(|c| c.function == Function::Gobo(0)))).unwrap().clone();
     let mut e = Engine::new(std::sync::Arc::new(show));
     let mut gobo = |more: &[(&str, Value)]| {
@@ -130,8 +130,8 @@ fn gobos_shake() {
 fn sliders_come_along() {
     let Ok(dir) = std::env::var("LIGHTKEY_PROJECTS") else { return };
     let path = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).find(|p| p.to_string_lossy().contains("Demo Project")).unwrap();
-    let show = lichtwerk_lightkey::import("demo", &std::fs::read(path).unwrap()).unwrap().show;
-    use lichtwerk_core::Modifier::*;
+    let show = lichtpult_lightkey::import("demo", &std::fs::read(path).unwrap()).unwrap().show;
+    use lichtpult_core::Modifier::*;
     let of: Vec<_> = show.all_modifiers().filter(|m| !m.values.is_empty()).collect();
     let all: std::collections::BTreeSet<_> = of.iter().flat_map(|m| m.values.keys().copied()).collect();
     assert_eq!(all, [Speed, BeatMultiplier, FadeTime, Dimmer, Hue].into());
@@ -144,11 +144,11 @@ fn cues_for_the_start() {
     let Ok(dir) = std::env::var("LIGHTKEY_PROJECTS") else { return };
     for (name, n) in [("Demo Project", 5), ("Effects Showcase", 3)] {
         let path = std::fs::read_dir(&dir).unwrap().flatten().map(|f| f.path()).find(|p| p.to_string_lossy().contains(name)).unwrap();
-        let read = || lichtwerk_lightkey::import("x", &std::fs::read(&path).unwrap()).unwrap().show;
+        let read = || lichtpult_lightkey::import("x", &std::fs::read(&path).unwrap()).unwrap().show;
         let show = read();
         assert_eq!(show.cues.values().filter(|c| c.startup).count(), n, "{name}");
         // What was on can be found again after the next import.
-        let ids = |s: &lichtwerk_core::Show| s.cues.values().map(|c| c.modifiers.id).chain(s.pages.iter().flat_map(|p| p.frames.iter().map(|f| f.modifiers.id))).collect::<Vec<_>>();
+        let ids = |s: &lichtpult_core::Show| s.cues.values().map(|c| c.modifiers.id).chain(s.pages.iter().flat_map(|p| p.frames.iter().map(|f| f.modifiers.id))).collect::<Vec<_>>();
         assert_eq!(ids(&show), ids(&read()));
         let unique: std::collections::BTreeSet<_> = ids(&show).into_iter().collect();
         assert_eq!(unique.len(), ids(&show).len());
@@ -159,10 +159,10 @@ fn cues_for_the_start() {
 fn groups_and_favorites_come_along() {
     let Ok(dir) = std::env::var("LIGHTKEY_PROJECTS") else { return };
     for f in std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "lightkeyproj")) {
-        let show = lichtwerk_lightkey::import("x", &std::fs::read(&f).unwrap()).unwrap().show;
+        let show = lichtpult_lightkey::import("x", &std::fs::read(&f).unwrap()).unwrap().show;
         assert_eq!((show.groups.len(), show.favorites.len()), (3, 9), "{f:?}");
         assert!(show.groups.iter().all(|g| g.lights.len() > 1 && !g.name.is_empty()));
-        use lichtwerk_core::{Prop, Value};
+        use lichtpult_core::{Prop, Value};
         assert_eq!(show.favorites[0][&Prop::Color], Value::Rgb([1.0; 3]));
         assert_eq!(show.favorites[1][&Prop::Color], Value::Rgb([1.0, 0.0, 0.0]));
     }
@@ -182,7 +182,7 @@ fn cues_know_the_end_and_the_lock() {
         }
         let mut bytes = vec![];
         root.to_writer_binary(&mut bytes).unwrap();
-        let show = lichtwerk_lightkey::import("x", &bytes).unwrap().show;
+        let show = lichtpult_lightkey::import("x", &bytes).unwrap().show;
         let listed = |c: &uuid::Uuid| show.pages.iter().any(|p| p.cuelist.contains(c));
         assert!(show.cues.values().all(|c| c.shutdown == !listed(&c.id) && c.guarded == !listed(&c.id)));
         assert!(show.pages.iter().all(|p| p.groups.is_empty()), "the list has no groups");
@@ -193,9 +193,9 @@ fn cues_know_the_end_and_the_lock() {
 #[test]
 fn presets_of_local_projects_fit_other_lights() {
     let Ok(dir) = std::env::var("LIGHTKEY_PROJECTS") else { return };
-    use lichtwerk_core::{patch::{generic, NewLights}, Show};
+    use lichtpult_core::{patch::{generic, NewLights}, Show};
     for path in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "lightkeyproj")) {
-        let from = lichtwerk_lightkey::import("test", &std::fs::read(&path).unwrap()).unwrap().show;
+        let from = lichtpult_lightkey::import("test", &std::fs::read(&path).unwrap()).unwrap().show;
         let mut s = Show::default();
         for (n, mode) in [("LED PAR", 7), ("Moving head", 1)] {
             let profile = generic().into_iter().find(|p| p.name == n).unwrap();

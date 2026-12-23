@@ -2,8 +2,8 @@
 
 use crate::{app::{Ask, STEP}, lang::{k, t, tx}, theme::*, things::{self, Hold}};
 use eframe::egui::*;
-use lichtwerk_core::{several::LightGroup, stage::{StageObject, Thing, THINGS}, Engine, Fixture, Function, Prop, Show, Value};
-use lichtwerk_live::view;
+use lichtpult_core::{several::LightGroup, stage::{StageObject, Thing, THINGS}, Engine, Fixture, Function, Prop, Show, Value};
+use lichtpult_live::view;
 use std::collections::BTreeSet;
 use uuid::Uuid;
 

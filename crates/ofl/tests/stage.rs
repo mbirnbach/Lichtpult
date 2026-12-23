@@ -1,7 +1,7 @@
 //! A stage written for these tests, as other programs export it.
 
-use lichtwerk_core::stage::Thing;
-use lichtwerk_ofl::stage;
+use lichtpult_core::stage::Thing;
+use lichtpult_ofl::stage;
 use std::io::Write;
 
 fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
@@ -74,7 +74,7 @@ fn file(xml: &str) -> Vec<u8> {
 fn a_whole_stage() {
     let (s, notes) = stage("Tour", &file(&rig())).unwrap();
     // For looking at it in the window.
-    if let Some(dir) = std::env::var_os("LICHTWERK_SHOTS") {
+    if let Some(dir) = std::env::var_os("LICHTPULT_SHOTS") {
         std::fs::write(std::path::Path::new(&dir).join("test.mvr"), file(&rig())).unwrap();
     }
     let f = |n: &str| s.fixtures.iter().find(|f| f.name == n).unwrap_or_else(|| panic!("{n}"));

@@ -79,7 +79,7 @@ pub fn icon() -> IconData {
 
 /// Icon and name, centred on a point.
 pub fn logo(ui: &Ui, icon: &TextureHandle, center: Pos2) {
-    let name = ui.painter().layout_no_wrap("Lichtwerk".into(), FontId::new(54.0, FontFamily::Name(WORDMARK.into())), TEXT);
+    let name = ui.painter().layout_no_wrap("Lichtpult".into(), FontId::new(54.0, FontFamily::Name(WORDMARK.into())), TEXT);
     let (side, gap) = (72.0, 18.0);
     let left = center.x - (side + gap + name.size().x) / 2.0;
     let at = Rect::from_min_size(pos2(left, center.y - side / 2.0), Vec2::splat(side));

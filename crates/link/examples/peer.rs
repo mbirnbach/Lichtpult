@@ -1,8 +1,8 @@
 //! A stand-in for a music program: joins Link at a tempo and prints what it
-//! hears. `cargo run -p lichtwerk-link --example peer -- 128 [new tempo after 3 s]`
+//! hears. `cargo run -p lichtpult-link --example peer -- 128 [new tempo after 3 s]`
 
-use lichtwerk_link::Link;
-use lichtwerk_live::BeatSource;
+use lichtpult_link::Link;
+use lichtpult_live::BeatSource;
 use std::time::{Duration, Instant};
 
 fn main() {

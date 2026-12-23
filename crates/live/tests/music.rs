@@ -1,7 +1,7 @@
 //! Music programs: VirtualDJ over OS2L, MIDI that is sent, starting with Link.
 
-use lichtwerk_core::{midi::*, *};
-use lichtwerk_live::{mcp, midi::{Midi, OWN_INPUT}, os2l::Os2l, BeatSource, Command, Live};
+use lichtpult_core::{midi::*, *};
+use lichtpult_live::{mcp, midi::{Midi, OWN_INPUT}, os2l::Os2l, BeatSource, Command, Live};
 use serde_json::{json, Value as Json};
 use std::{io::{Read, Write}, net::TcpStream, sync::{Arc, Mutex}, time::{Duration, Instant}};
 use uuid::Uuid;

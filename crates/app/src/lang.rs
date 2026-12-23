@@ -208,7 +208,7 @@ mod tests {
     fn manual_says_what_the_screen_says() {
         // Emphasis, sockets, and words of other programs and systems.
         let others = [
-            "+", "AppImage", "Flatpak", "Lichtwerk", "Lichtwerk Input", "USB", "DMX IN", "DMX OUT", "Deutsch", "English", "Start Stop Sync",
+            "+", "AppImage", "Flatpak", "Lichtpult", "Lichtpult Input", "USB", "DMX IN", "DMX OUT", "Deutsch", "English", "Start Stop Sync",
             "Deb package", "GDTF file", "MVR files", "DMX cables", "A computer", "A way from the computer to the lights.", "Dimmer, RGB (4 channels)",
             "Applications", "More info", "Run anyway", "Yes", "address", "bold", "cue", "cuelist", "gobo", "modes", "pages", "patch", "terminator", "universe",
             "Deb-Paket", "GDTF-Datei", "MVR-Dateien", "DMX-Kabel", "Einen Computer", "Einen Weg vom Computer zu den Lampen.", "Dimmer, RGB (4 Kanäle)",

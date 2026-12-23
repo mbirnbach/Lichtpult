@@ -129,9 +129,9 @@ impl Bar {
         };
         let bar = Menu::new();
         // The first menu carries the app's name.
-        let own = Submenu::new("Lichtwerk", true);
+        let own = Submenu::new("Lichtpult", true);
         bar.append(&own).ok()?;
-        own.append_items(&[&PredefinedMenuItem::hide(Some(t("Hide Lichtwerk"))), &PredefinedMenuItem::hide_others(Some(t("Hide others"))), &PredefinedMenuItem::separator()]).ok()?;
+        own.append_items(&[&PredefinedMenuItem::hide(Some(t("Hide Lichtpult"))), &PredefinedMenuItem::hide_others(Some(t("Hide others"))), &PredefinedMenuItem::separator()]).ok()?;
         for (name, items) in MENU {
             let sub = Submenu::new(t(name), true);
             for i in *items {

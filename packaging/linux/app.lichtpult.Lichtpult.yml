@@ -1,9 +1,9 @@
 # Takes the finished programs from build.sh.
-app-id: org.lichtwerk.app
+app-id: app.lichtpult.Lichtpult
 runtime: org.freedesktop.Platform
 runtime-version: "25.08"
 sdk: org.freedesktop.Sdk
-command: lichtwerk-app
+command: lichtpult-app
 finish-args:
   - --share=network
   - --share=ipc
@@ -14,7 +14,7 @@ finish-args:
   # Shows are saved where people want them
   - --filesystem=home
 modules:
-  - name: lichtwerk
+  - name: lichtpult
     buildsystem: simple
     build-commands:
       - cp -r bin share /app/

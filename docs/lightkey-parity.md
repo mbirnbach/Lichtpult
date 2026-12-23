@@ -1,7 +1,7 @@
 # What is missing compared with Lightkey
 
 Checked chapter by chapter against the Lightkey 6 user guide in December 2026. What is not
-listed here is in Lichtwerk, or was judged to belong to macOS alone. Order: most useful at a
+listed here is in Lichtpult, or was judged to belong to macOS alone. Order: most useful at a
 real show first.
 
 ## At a show
@@ -68,13 +68,13 @@ real show first.
 - [x] MIDI: several sets of controls to switch between, faders and buttons for hue, colour wheels and gobos, feedback with chosen notes and colours, leaving a cue out of the clips
 - [x] MIDI: saving a set of controls as a file for other shows
 - [x] Control log: all MIDI, OSC, OS2L and DMX input with what came of it and a button that shows
-  the assignment, also for what Lichtwerk sends back to controllers
+  the assignment, also for what Lichtpult sends back to controllers
 - [x] DMX monitor: a universe that goes out or comes in, or the selected lights by name
 - [x] OSC over TCP, `skip`, lamps, commands and custom properties
 - [x] OSC: `pause`, `resume` and `togglePaused` for lists on hidden pages
 
 ## Beyond Lightkey
 
-In Lichtwerk only: Linux and Windows (tests and builds run there, not yet used by hand), AI assistants that know
+In Lichtpult only: Linux and Windows (tests and builds run there, not yet used by hand), AI assistants that know
 where each light is, GDTF and MVR files (read, written and updated), the Open Fixture Library, MIDI clock and sliders for
 modifiers in one row. RDM would belong here too: Lightkey's guide does not mention it.

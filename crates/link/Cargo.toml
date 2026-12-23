@@ -1,10 +1,10 @@
 [package]
-name = "lichtwerk-link"
+name = "lichtpult-link"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Ableton Link for Lichtwerk. Contains Ableton's library, which is under the GPL."
+description = "Ableton Link for Lichtpult. Contains Ableton's library, which is under the GPL."
 
 [dependencies]
-lichtwerk-live.workspace = true
+lichtpult-live.workspace = true
 rusty_link = "0.4.9"

@@ -1,8 +1,8 @@
 //! Philips Hue: linking a bridge and taking its lights into the show.
 
 use super::*;
-use lichtwerk_core::smart::{Hue, Kind, NewHue};
-use lichtwerk_hue::{api, Job, Link, Step};
+use lichtpult_core::smart::{Hue, Kind, NewHue};
+use lichtpult_hue::{api, Job, Link, Step};
 
 #[derive(Default)]
 pub struct HueWindow {
@@ -29,13 +29,13 @@ fn new(bridge: &str, l: &api::Light) -> NewHue {
 impl App {
     /// The bridges that were linked before.
     pub fn remember_bridges(&mut self, file: Option<PathBuf>) {
-        let links = file.as_ref().map(|f| lichtwerk_hue::read_links(f)).unwrap_or_default();
+        let links = file.as_ref().map(|f| lichtpult_hue::read_links(f)).unwrap_or_default();
         self.live.set_bridges(links);
         self.hue.file = file;
     }
 
     fn set_bridges(&mut self, links: Vec<Link>) {
-        if let Some(Err(e)) = self.hue.file.as_ref().map(|f| lichtwerk_hue::write_links(f, &links)) {
+        if let Some(Err(e)) = self.hue.file.as_ref().map(|f| lichtpult_hue::write_links(f, &links)) {
             self.tell(tf!("The Hue Bridge works for now, but could not be remembered: {e}"), true);
         }
         self.live.set_bridges(links);
@@ -81,14 +81,14 @@ impl App {
         }
     }
 
-    fn bridge(&mut self, ui: &mut Ui, link: &Link, state: &lichtwerk_hue::State) {
+    fn bridge(&mut self, ui: &mut Ui, link: &Link, state: &lichtpult_hue::State) {
         let show = self.show.clone();
         let mut remove = false;
         ui.horizontal(|ui| {
             ui.label(crate::theme::title(&link.name));
             ui.label(RichText::new(if state.problem.is_some() { "" } else if state.fast { t("connected, fast") } else { t("connected") }).color(DIM));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                remove = ui.button(t("Unlink")).on_hover_text(t("Lichtwerk no longer controls its lights. They stay in the show.")).clicked();
+                remove = ui.button(t("Unlink")).on_hover_text(t("Lichtpult no longer controls its lights. They stay in the show.")).clicked();
             });
         });
         if let Some(p) = &state.problem {
@@ -186,7 +186,7 @@ impl App {
             });
             r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, t("Fast changes for")));
         });
-        ui.label(RichText::new(t("An entertainment area from the Hue app. While Lichtwerk uses it, nothing else can, such as Hue Sync.")).color(DIM));
+        ui.label(RichText::new(t("An entertainment area from the Hue app. While Lichtpult uses it, nothing else can, such as Hue Sync.")).color(DIM));
         if area != link.area {
             let links = self.live.bridges().into_iter().map(|b| if b.0.id == link.id { Link { area: area.clone(), ..b.0 } } else { b.0 }).collect();
             self.set_bridges(links);

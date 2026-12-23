@@ -1,7 +1,7 @@
 //! Downloads from a pretend site on this computer.
 
-use lichtwerk_core::Show;
-use lichtwerk_live::{download::{Download, State}, Live};
+use lichtpult_core::Show;
+use lichtpult_live::{download::{Download, State}, Live};
 use std::{io::{Read, Write}, net::TcpListener, sync::Arc, time::{Duration, Instant}};
 
 const PANEL: &str = include_str!("../../ofl/tests/files/panel.json");
@@ -79,17 +79,17 @@ fn cancelling() {
     assert!(l.library().types().is_empty());
 }
 
-/// The real thing: `OFL_DOWNLOAD=1 cargo test -p lichtwerk-live --test download`.
+/// The real thing: `OFL_DOWNLOAD=1 cargo test -p lichtpult-live --test download`.
 #[test]
 fn from_the_real_site() {
     if std::env::var_os("OFL_DOWNLOAD").is_none() {
         return;
     }
-    let dir = std::env::temp_dir().join(format!("lichtwerk-test-{}", uuid::Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("lichtpult-test-{}", uuid::Uuid::new_v4()));
     let l = live();
     l.open_library(&dir);
     let start = Instant::now();
-    let State::Done(n) = end(&Download::start(l.clone(), lichtwerk_live::download::URL)) else { panic!() };
+    let State::Done(n) = end(&Download::start(l.clone(), lichtpult_live::download::URL)) else { panic!() };
     println!("{n} lights in {:?}", start.elapsed());
     let start = Instant::now();
     let again = live();

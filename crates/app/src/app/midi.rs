@@ -2,8 +2,8 @@
 
 use super::*;
 use egui::{containers::menu::{MenuButton, MenuConfig}, PopupCloseBehavior};
-use lichtwerk_core::{midi::{Action as Job, Binding, Choice, Control, How, Message, Pick, DMX_INPUT, LIVE_TRIGGERS}, modify::MODIFIERS};
-use lichtwerk_live::midi::{binding, describe, OWN_INPUT};
+use lichtpult_core::{midi::{Action as Job, Binding, Choice, Control, How, Message, Pick, DMX_INPUT, LIVE_TRIGGERS}, modify::MODIFIERS};
+use lichtpult_live::midi::{binding, describe, OWN_INPUT};
 
 /// How a button or key switches something.
 pub fn how_box(ui: &mut Ui, id: (&str, usize), how: &mut How) {
@@ -508,12 +508,12 @@ impl App {
             }
             if !self.show.midi.is_empty() && ui.button(t("Save as a file…")).on_hover_text(t("For another show, or to share")).clicked() {
                 let name = if now.is_empty() { tx("Controls", "assignments") } else { &now };
-                if let Some(f) = rfd::FileDialog::new().add_filter(t("Lichtwerk controls"), &["json"]).set_file_name(format!("{name}.controls.json")).save_file() {
+                if let Some(f) = rfd::FileDialog::new().add_filter(t("Lichtpult controls"), &["json"]).set_file_name(format!("{name}.controls.json")).save_file() {
                     self.write_controls(&f);
                 }
             }
             if ui.button(t("Open from a file…")).clicked() && !self.refuse() {
-                if let Some(f) = rfd::FileDialog::new().add_filter(t("Lichtwerk controls"), &["json"]).pick_file() {
+                if let Some(f) = rfd::FileDialog::new().add_filter(t("Lichtpult controls"), &["json"]).pick_file() {
                     self.read_controls(&f);
                 }
             }

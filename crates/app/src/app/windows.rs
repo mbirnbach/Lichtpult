@@ -173,7 +173,7 @@ impl App {
         let front = self.front(ctx);
         match self.windows.panes.iter().position(|p| p.viewport() == front) {
             Some(i) => self.close_window(i),
-            None => self.tell(t("This is the main window. Quit closes Lichtwerk.").into(), false),
+            None => self.tell(t("This is the main window. Quit closes Lichtpult.").into(), false),
         }
     }
 

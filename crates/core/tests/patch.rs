@@ -1,6 +1,6 @@
 //! Patching by hand, from an empty show to DMX.
 
-use lichtwerk_core::{own::{Own, Part, PARTS}, patch::*, *};
+use lichtpult_core::{own::{Own, Part, PARTS}, patch::*, *};
 use std::sync::Arc;
 use uuid::Uuid;
 

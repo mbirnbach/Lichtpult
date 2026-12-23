@@ -2,7 +2,7 @@
 
 use crate::{app::STEP, lang::t, tf, theme::*};
 use eframe::egui::*;
-use lichtwerk_core::stage::{StageObject, Thing};
+use lichtpult_core::stage::{StageObject, Thing};
 use std::io::Cursor;
 use uuid::Uuid;
 

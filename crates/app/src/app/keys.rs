@@ -1,7 +1,7 @@
 //! Keys of the computer's keyboard that switch cues and more.
 
 use super::*;
-use lichtwerk_core::midi::Shortcut;
+use lichtpult_core::midi::Shortcut;
 
 /// How a key is called in the show, or `None` if it cannot be assigned.
 fn name(key: Key, m: Modifiers) -> Option<String> {
@@ -59,7 +59,7 @@ impl App {
         let Some(key) = name(key, m) else {
             return self.tell(t("This key has a job already. Take another, without Cmd or Ctrl.").into(), true);
         };
-        match lichtwerk_live::midi::shortcut(&self.show, job, key) {
+        match lichtpult_live::midi::shortcut(&self.show, job, key) {
             Ok(k) => {
                 self.midi.learn(false);
                 self.learning = None;

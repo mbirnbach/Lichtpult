@@ -1,6 +1,6 @@
 //! Light types described by hand: wheels, several heads, changes and copies.
 
-use lichtwerk_core::{own::*, patch::*, *};
+use lichtpult_core::{own::*, patch::*, *};
 use std::sync::Arc;
 use uuid::Uuid;
 

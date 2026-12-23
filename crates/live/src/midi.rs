@@ -3,7 +3,7 @@
 //! desks come in here as well, see [`Midi::dmx`].
 
 use crate::{elsewhere, log::{Came, Kind}, view, Command, Live};
-use lichtwerk_core::{midi::*, modify::hsb, pattern::ColorModel, Modifier, PresetBody, Show};
+use lichtpult_core::{midi::*, modify::hsb, pattern::ColorModel, Modifier, PresetBody, Show};
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
@@ -13,8 +13,8 @@ use std::{
 use uuid::Uuid;
 
 /// Our own ports, which other programs see. Not on Windows, which has none.
-pub const OWN_INPUT: &str = "Lichtwerk Input";
-pub const OWN_OUTPUT: &str = "Lichtwerk Output";
+pub const OWN_INPUT: &str = "Lichtpult Input";
+pub const OWN_OUTPUT: &str = "Lichtpult Output";
 
 /// How long to watch a control to tell a button from a fader.
 const LEARN_SECS: f64 = 0.35;
@@ -198,7 +198,7 @@ impl Midi {
     /// it on the main thread: macOS reports new devices to the first caller.
     pub fn serve(live: Arc<Live>) -> Arc<Midi> {
         let midi = Midi::new(live);
-        let _first = MidiInput::new("Lichtwerk");
+        let _first = MidiInput::new("Lichtpult");
         let m = midi.clone();
         std::thread::spawn(move || {
             let mut ports = Ports::default();
@@ -310,7 +310,7 @@ impl Midi {
         }
         match Event::read(bytes) {
             Some(e) => self.event(input, e, now),
-            None => odd(Came::Nothing("Lichtwerk does not use this message")),
+            None => odd(Came::Nothing("Lichtpult does not use this message")),
         }
     }
 
@@ -604,7 +604,7 @@ impl Midi {
     fn colors(&self, lights: &[Uuid]) -> Vec<(Uuid, [f64; 3], bool)> {
         let known = crate::lock(&self.state).colors.clone();
         self.live.read(|e| {
-            let can = |f: &&lichtwerk_core::Fixture| lights.contains(&f.id) && !view::controls(e.show(), f)["color"].is_null();
+            let can = |f: &&lichtpult_core::Fixture| lights.contains(&f.id) && !view::controls(e.show(), f)["color"].is_null();
             e.show().fixtures.iter().filter(can).map(|f| {
                 let now = view::color_now(e, f).unwrap_or([1.0; 3]);
                 // What a fader set counts as long as it is still there.
@@ -1063,13 +1063,13 @@ impl Ports {
     fn open_own(&mut self, midi: &Arc<Midi>) {
         use midir::os::unix::{VirtualInput, VirtualOutput};
         if self.own_input.is_none() {
-            if let Ok(mut i) = MidiInput::new("Lichtwerk") {
+            if let Ok(mut i) = MidiInput::new("Lichtpult") {
                 i.ignore(Ignore::SysexAndActiveSense);
                 self.own_input = i.create_virtual(OWN_INPUT, Ports::listen(midi, OWN_INPUT), ()).ok();
             }
         }
         if self.own_output.is_none() {
-            self.own_output = MidiOutput::new("Lichtwerk").ok().and_then(|o| o.create_virtual(OWN_OUTPUT).ok());
+            self.own_output = MidiOutput::new("Lichtpult").ok().and_then(|o| o.create_virtual(OWN_OUTPUT).ok());
         }
     }
 
@@ -1078,7 +1078,7 @@ impl Ports {
 
     /// Connects what is new and lets go of what was unplugged.
     fn scan(&mut self, midi: &Arc<Midi>) {
-        let list = match MidiInput::new("Lichtwerk") {
+        let list = match MidiInput::new("Lichtpult") {
             Ok(l) => l,
             Err(e) => {
                 crate::lock(&midi.state).problem = Some(e.to_string());
@@ -1091,19 +1091,19 @@ impl Ports {
         self.inputs.retain(|n, _| found.iter().flatten().any(|f| f == n));
         for (port, name) in ports.iter().zip(&found) {
             let Some(name) = name.as_ref().filter(|n| !self.inputs.contains_key(*n)) else { continue };
-            let Ok(mut i) = MidiInput::new("Lichtwerk") else { continue };
+            let Ok(mut i) = MidiInput::new("Lichtpult") else { continue };
             i.ignore(Ignore::SysexAndActiveSense);
             if let Ok(c) = i.connect(port, "in", Ports::listen(midi, name), ()) {
                 self.inputs.insert(name.clone(), c);
             }
         }
-        if let Ok(list) = MidiOutput::new("Lichtwerk") {
+        if let Ok(list) = MidiOutput::new("Lichtpult") {
             let ports = list.ports();
             let found = names(ports.iter().map(|p| list.port_name(p).unwrap_or_default()));
             self.outputs.retain(|n, _| found.iter().flatten().any(|f| f == n));
             for (port, name) in ports.iter().zip(&found) {
                 let Some(name) = name.as_ref().filter(|n| !self.outputs.contains_key(*n)) else { continue };
-                if let Some(c) = MidiOutput::new("Lichtwerk").ok().and_then(|o| o.connect(port, "out").ok()) {
+                if let Some(c) = MidiOutput::new("Lichtpult").ok().and_then(|o| o.connect(port, "out").ok()) {
                     self.outputs.insert(name.clone(), c);
                     // It was dark when it was plugged in.
                     crate::lock(&midi.state).shown.retain(|(i, _), _| i != name);
@@ -1138,13 +1138,13 @@ mod tests {
 
     #[test]
     fn port_names() {
-        let n = names(["Pad:Pad MIDI 1 20:0", "Mix", "Mix", "Lichtwerk Output", "K 1:2x"].iter().map(|s| s.to_string()));
+        let n = names(["Pad:Pad MIDI 1 20:0", "Mix", "Mix", "Lichtpult Output", "K 1:2x"].iter().map(|s| s.to_string()));
         assert_eq!(n, [Some("Pad:Pad MIDI 1".into()), Some("Mix".into()), Some("Mix (2)".into()), None, Some("K 1:2x".into())]);
     }
 
     /// Two lights of any colour and a head with wheels, all with ids in that order.
     fn lights() -> (Show, Vec<Uuid>) {
-        use lichtwerk_core::{own::{Own, Part}, *};
+        use lichtpult_core::{own::{Own, Part}, *};
         let mut s = Show::default();
         s.add_page("One");
         let mut head = Own { name: "Head".into(), parts: ["dimmer", "pan", "tilt", "fixed", "fixed"].map(Part::new).to_vec(), pan: 360.0, tilt: 180.0, ..Own::default() }.build().unwrap();
@@ -1186,7 +1186,7 @@ mod tests {
         let press = |n: u8| m.receive("Pad", &[0x90, n, 100]);
         // The frame that shows it comes a moment later, on a busy computer much later.
         struct Count(Arc<std::sync::atomic::AtomicUsize>);
-        impl lichtwerk_output::Output for Count {
+        impl lichtpult_output::Output for Count {
             fn send(&mut self, _: u16, _: &[u8; 512]) -> std::io::Result<()> {
                 self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 Ok(())

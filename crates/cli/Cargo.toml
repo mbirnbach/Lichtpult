@@ -1,22 +1,22 @@
 [package]
-name = "lichtwerk-cli"
+name = "lichtpult-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-lichtwerk-core.workspace = true
-lichtwerk-lightkey.workspace = true
-lichtwerk-ofl.workspace = true
-lichtwerk-output.workspace = true
-lichtwerk-link.workspace = true
-lichtwerk-hue.workspace = true
-lichtwerk-live.workspace = true
+lichtpult-core.workspace = true
+lichtpult-lightkey.workspace = true
+lichtpult-ofl.workspace = true
+lichtpult-output.workspace = true
+lichtpult-link.workspace = true
+lichtpult-hue.workspace = true
+lichtpult-live.workspace = true
 ctrlc = { version = "3", features = ["termination"] }
 serde_json.workspace = true
 clap = { version = "4", features = ["derive"] }
 anyhow = "1"
 
 [[bin]]
-name = "lichtwerk"
+name = "lichtpult"
 path = "src/main.rs"

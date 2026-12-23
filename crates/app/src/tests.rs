@@ -3,11 +3,11 @@
 use crate::app::App;
 use eframe::egui::{vec2, Key, Modifiers, Pos2, Role, Vec2};
 use egui_kittest::{kittest::Queryable, Harness};
-use lichtwerk_core::*;
+use lichtpult_core::*;
 use std::{sync::Arc, time::{Duration, Instant}};
 use uuid::Uuid;
 
-fn harness(show: Show) -> (Harness<'static, Option<App>>, Arc<lichtwerk_live::Live>) {
+fn harness(show: Show) -> (Harness<'static, Option<App>>, Arc<lichtpult_live::Live>) {
     let mut show = Some(show);
     let mut h = Harness::builder().with_size(Vec2::new(1380.0, 860.0)).wgpu().allow_missing_glyphs().build_ui_state(
         move |ui, app: &mut Option<App>| {
@@ -68,7 +68,7 @@ fn small() -> Show {
     s
 }
 
-fn level(live: &lichtwerk_live::Live, n: u128) -> f64 {
+fn level(live: &lichtpult_live::Live, n: u128) -> f64 {
     live.read(|e| e.resolved().get(&Uuid::from_u128(n)).and_then(|b| b[0].get(&Prop::Dimmer)?.num())).unwrap_or(0.0)
 }
 
@@ -106,7 +106,7 @@ fn starts_without_a_show() {
     let (mut h, _) = harness(Show::default());
     h.get_by_label("No show open");
     h.get_by_label("Open a show");
-    if let Ok(shots) = std::env::var("LICHTWERK_SHOTS") {
+    if let Ok(shots) = std::env::var("LICHTPULT_SHOTS") {
         h.render().unwrap().save(format!("{shots}/start.png")).unwrap();
     }
 }
@@ -114,7 +114,7 @@ fn starts_without_a_show() {
 /// Pictures of edit mode, as below.
 #[test]
 fn draws_edit_mode() {
-    let (Ok(dir), Ok(shots)) = (std::env::var("LIGHTKEY_PROJECTS"), std::env::var("LICHTWERK_SHOTS")) else { return };
+    let (Ok(dir), Ok(shots)) = (std::env::var("LIGHTKEY_PROJECTS"), std::env::var("LICHTPULT_SHOTS")) else { return };
     let path = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).find(|p| p.to_string_lossy().contains("Demo Project")).unwrap();
     let (mut h, live) = harness(crate::app::load(&path).unwrap().0);
     click(&mut h, "Edit page");
@@ -136,20 +136,20 @@ fn draws_edit_mode() {
     assert!(live.steps().0.is_none());
 }
 
-/// Set LIGHTKEY_PROJECTS to a folder of projects, LICHTWERK_SHOTS to one for pictures.
+/// Set LIGHTKEY_PROJECTS to a folder of projects, LICHTPULT_SHOTS to one for pictures.
 #[test]
 fn draws_local_projects() {
-    let (Ok(dir), Ok(shots)) = (std::env::var("LIGHTKEY_PROJECTS"), std::env::var("LICHTWERK_SHOTS")) else { return };
+    let (Ok(dir), Ok(shots)) = (std::env::var("LIGHTKEY_PROJECTS"), std::env::var("LICHTPULT_SHOTS")) else { return };
     for f in std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "lightkeyproj")) {
         let (show, _) = crate::app::load(&f).unwrap();
         let first: Vec<String> = show.pages[0].frames.iter().filter_map(|f| show.cues.get(f.cues.first()?)).map(|c| c.id.to_string()).collect();
         let lamp = show.fixtures[0].name.clone();
         let (mut h, live) = harness(show);
         for c in first {
-            live.apply(lichtwerk_live::Command::Activate { cue: c, fade: Some(0.0) }).unwrap();
+            live.apply(lichtpult_live::Command::Activate { cue: c, fade: Some(0.0) }).unwrap();
         }
-        if let Ok(cue) = std::env::var("LICHTWERK_CUE") {
-            let _ = live.apply(lichtwerk_live::Command::Activate { cue, fade: Some(0.0) });
+        if let Ok(cue) = std::env::var("LICHTPULT_CUE") {
+            let _ = live.apply(lichtpult_live::Command::Activate { cue, fade: Some(0.0) });
         }
         live.settle(Duration::from_millis(400));
         h.run_steps(3);
@@ -166,7 +166,7 @@ fn save_a_preset_and_the_show() {
     let (mut h, live) = harness(small());
     let set = |v: f64| {
         let values = [("dimmer".to_string(), v.into())].into();
-        live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec!["L10".into()], values, leds: vec![] }).unwrap();
+        live.apply(lichtpult_live::Command::SetFixtures { fixtures: vec!["L10".into()], values, leds: vec![] }).unwrap();
     };
     set(0.8);
     h.run_steps(3);
@@ -188,7 +188,7 @@ fn save_a_preset_and_the_show() {
     assert!(live.read(|e| e.overrides.is_empty()));
     wait("updated", || level(&live, 10) == 0.3);
 
-    let file = std::env::temp_dir().join(format!("lichtwerk-test-{}.json", Uuid::new_v4()));
+    let file = std::env::temp_dir().join(format!("lichtpult-test-{}.json", Uuid::new_v4()));
     h.state_mut().as_mut().unwrap().save_to(&file);
     let (show, _) = crate::app::load(&file).unwrap();
     std::fs::remove_file(&file).unwrap();
@@ -201,7 +201,7 @@ fn save_a_preset_and_the_show() {
 #[test]
 fn unsaved_changes_are_not_lost_silently() {
     let (mut h, live) = harness(small());
-    live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec!["L10".into()], values: [("dimmer".to_string(), 1.into())].into(), leds: vec![] }).unwrap();
+    live.apply(lichtpult_live::Command::SetFixtures { fixtures: vec!["L10".into()], values: [("dimmer".to_string(), 1.into())].into(), leds: vec![] }).unwrap();
     h.run_steps(2);
     click(&mut h, "Save as preset");
     h.get_by_role_and_label(Role::TextInput, "New name").type_text("Keep");
@@ -229,7 +229,7 @@ fn drag(h: &mut Harness<'static, Option<App>>, from: Pos2, to: Pos2) {
     h.run_steps(4);
 }
 
-fn rect_of(live: &lichtwerk_live::Live, name: &str) -> [f64; 4] {
+fn rect_of(live: &lichtpult_live::Live, name: &str) -> [f64; 4] {
     let s = live.show();
     let id = s.cues.values().find(|c| c.name == name).unwrap_or_else(|| panic!("no cue {name}")).id;
     s.pages[0].buttons.iter().find(|b| b.cue == id).unwrap().rect
@@ -427,7 +427,7 @@ fn cues_at_a_time_code() {
     h.run_steps(1);
     h.get_by_label("Now").click();
     h.run_steps(3);
-    let at = |live: &lichtwerk_live::Live| live.show().cues[&ids[1]].at.unwrap();
+    let at = |live: &lichtpult_live::Live| live.show().cues[&ids[1]].at.unwrap();
     assert!((at(&live) - 3723.4).abs() < 0.5, "{}", at(&live));
     // Typed, and nonsense is not taken.
     for (text, want) in [("1:02:03.5", 3723.5), ("later", 3723.5), ("1:02:00", 3720.0)] {
@@ -460,11 +460,11 @@ fn cues_at_a_time_code() {
 /// Pictures of the cuelist and the MIDI window, as above.
 #[test]
 fn draws_midi() {
-    let (Ok(dir), Ok(shots)) = (std::env::var("LIGHTKEY_PROJECTS"), std::env::var("LICHTWERK_SHOTS")) else { return };
+    let (Ok(dir), Ok(shots)) = (std::env::var("LIGHTKEY_PROJECTS"), std::env::var("LICHTPULT_SHOTS")) else { return };
     let path = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).find(|p| p.to_string_lossy().contains("Demo Project")).unwrap();
     let (mut h, live) = harness(crate::app::load(&path).unwrap().0);
     let midi = h.state().as_ref().unwrap().midi();
-    live.apply(lichtwerk_live::Command::Page { page: "Cuelist".into(), fade: None }).unwrap();
+    live.apply(lichtpult_live::Command::Page { page: "Cuelist".into(), fade: None }).unwrap();
     let first = live.show().pages.iter().find(|p| p.name == "Cuelist").unwrap().cuelist[0];
     live.edit("Hold", |s| { s.cues.get_mut(&first).unwrap().hold = Some(4.0); Ok(()) }).unwrap();
     h.run_steps(3);
@@ -492,7 +492,7 @@ fn draws_midi() {
 }
 
 fn shot(h: &mut Harness<'static, Option<App>>, name: &str) {
-    if let Ok(shots) = std::env::var("LICHTWERK_SHOTS") {
+    if let Ok(shots) = std::env::var("LICHTPULT_SHOTS") {
         h.render().unwrap().save(format!("{shots}/{name}.png")).unwrap();
     }
 }
@@ -567,7 +567,7 @@ fn describe_a_light_type() {
 
 #[test]
 fn draws_patch() {
-    let (Ok(dir), Ok(_)) = (std::env::var("LIGHTKEY_PROJECTS"), std::env::var("LICHTWERK_SHOTS")) else { return };
+    let (Ok(dir), Ok(_)) = (std::env::var("LIGHTKEY_PROJECTS"), std::env::var("LICHTPULT_SHOTS")) else { return };
     let path = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).find(|p| p.to_string_lossy().contains("Demo Project")).unwrap();
     let (mut h, live) = harness(crate::app::load(&path).unwrap().0);
     click(&mut h, "Patch");
@@ -604,7 +604,7 @@ fn import_light_types() {
     h.get_by_label_contains("Added 1 light type. Could not read missing.json");
 
     // The maker's file, straight from its website.
-    let gdtf = std::env::temp_dir().join(format!("lichtwerk-{}.gdtf", std::process::id()));
+    let gdtf = std::env::temp_dir().join(format!("lichtpult-{}.gdtf", std::process::id()));
     let mut z = zip::ZipWriter::new(std::fs::File::create(&gdtf).unwrap());
     z.start_file("description.xml", zip::write::SimpleFileOptions::default()).unwrap();
     std::io::Write::write_all(&mut z, &std::fs::read(file("beam.xml")).unwrap()).unwrap();
@@ -662,7 +662,7 @@ fn site() -> String {
 
 #[test]
 fn first_start_offers_lights() {
-    let dir = std::env::temp_dir().join(format!("lichtwerk-test-{}", Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("lichtpult-test-{}", Uuid::new_v4()));
     let settings = dir.join("settings.json");
     let fresh = |show: Show| {
         let (mut h, live) = harness(show);
@@ -672,7 +672,7 @@ fn first_start_offers_lights() {
         h.run_steps(3);
         (h, live)
     };
-    let offered = |h: &Harness<'static, Option<App>>| h.query_by_label("Welcome to Lichtwerk").is_some();
+    let offered = |h: &Harness<'static, Option<App>>| h.query_by_label("Welcome to Lichtpult").is_some();
 
     let (mut h, live) = fresh(Show::default());
     assert!(offered(&h));
@@ -728,15 +728,15 @@ fn first_start_offers_lights() {
 fn stage_show() -> Show {
     let mut s = Show { name: "Band".into(), ..Show::default() };
     for (what, mode, name, count) in [("LED PAR", 7, "Par 1", 8), ("Moving head", 1, "Head 1", 4)] {
-        let profile = lichtwerk_core::patch::generic().into_iter().find(|p| p.name == what).unwrap();
+        let profile = lichtpult_core::patch::generic().into_iter().find(|p| p.name == what).unwrap();
         let (universe, address) = s.free_address(128);
-        s.add_lights(lichtwerk_core::patch::NewLights { profile, mode, name: name.into(), count, pixels: 1, universe, address }).unwrap();
+        s.add_lights(lichtpult_core::patch::NewLights { profile, mode, name: name.into(), count, pixels: 1, universe, address }).unwrap();
     }
     s.add_page("Main");
     s
 }
 
-fn preset(live: &lichtwerk_live::Live, name: &str) -> Preset {
+fn preset(live: &lichtpult_live::Live, name: &str) -> Preset {
     live.show().presets.values().find(|p| p.name == name).cloned().unwrap_or_else(|| panic!("no preset {name}"))
 }
 
@@ -763,7 +763,7 @@ fn make_and_change_an_effect() {
     assert_eq!(look.len(), effects[0].lights().len());
     assert_eq!(live.read(|e| e.active_presets().len()), 1);
     let show = live.show();
-    let colors = |live: &lichtwerk_live::Live| live.read(|e| show.fixtures[..8].iter().map(|f| format!("{:?}", e.resolved()[&f.id][0].get(&Prop::Color))).collect::<std::collections::BTreeSet<_>>().len());
+    let colors = |live: &lichtpult_live::Live| live.read(|e| show.fixtures[..8].iter().map(|f| format!("{:?}", e.resolved()[&f.id][0].get(&Prop::Color))).collect::<std::collections::BTreeSet<_>>().len());
     wait("a rainbow", || colors(&live) == 8);
     let bright = live.read(|e| crate::stage::lamps(e).iter().filter(|l| l.beams[0].0 > 0.99).count());
     assert_eq!(bright, 12);
@@ -776,7 +776,7 @@ fn make_and_change_an_effect() {
     click(&mut h, "Right to left");
     h.run_steps(3);
     let PresetBody::Look { effects, .. } = preset(&live, "Rainbow").body else { panic!() };
-    assert_eq!(effects[0].order.map(|o| o.by), Some(lichtwerk_core::effect::By::RightToLeft));
+    assert_eq!(effects[0].order.map(|o| o.by), Some(lichtpult_core::effect::By::RightToLeft));
     type_in(&mut h, Role::TextInput, "Preset name", "Big rainbow");
     preset(&live, "Big rainbow");
     type_in(&mut h, Role::SpinButton, "per round", "2.5");
@@ -821,7 +821,7 @@ fn make_a_sequence() {
     }
     let (mut h, live) = harness(s);
     click(&mut h, "New sequence");
-    let steps = |live: &lichtwerk_live::Live| {
+    let steps = |live: &lichtpult_live::Live| {
         let show = live.show();
         let PresetBody::Sequence(q) = preset(live, "New sequence").body else { panic!() };
         (q.steps.iter().map(|s| show.presets[&s.preset].name.clone()).collect::<Vec<_>>().join(" "), q)
@@ -878,7 +878,7 @@ fn make_a_sequence() {
 
 #[test]
 fn draws_imported_effects() {
-    let (Ok(dir), Ok(_)) = (std::env::var("LIGHTKEY_PROJECTS"), std::env::var("LICHTWERK_SHOTS")) else { return };
+    let (Ok(dir), Ok(_)) = (std::env::var("LIGHTKEY_PROJECTS"), std::env::var("LICHTPULT_SHOTS")) else { return };
     let path = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).find(|p| p.to_string_lossy().contains("Demo Project")).unwrap();
     let (mut h, live) = harness(crate::app::load(&path).unwrap().0);
     let all: Vec<Uuid> = live.show().presets.keys().copied().collect();
@@ -898,10 +898,10 @@ fn draws_imported_effects() {
 
 #[test]
 fn choose_gobos_and_prisms() {
-    let import = |f: &[u8]| lichtwerk_ofl::import(f, None).unwrap();
+    let import = |f: &[u8]| lichtpult_ofl::import(f, None).unwrap();
     let mut s = Show::default();
     for (name, profile, address) in [("Turner 1", import(include_bytes!("../../ofl/tests/files/turner.json")), 0), ("Spot 1", import(include_bytes!("../../ofl/tests/files/spot.json")), 100)] {
-        s.add_lights(lichtwerk_core::patch::NewLights { profile, mode: 0, name: name.into(), count: 1, pixels: 1, universe: 1, address }).unwrap();
+        s.add_lights(lichtpult_core::patch::NewLights { profile, mode: 0, name: name.into(), count: 1, pixels: 1, universe: 1, address }).unwrap();
     }
     let ids: Vec<Uuid> = s.fixtures.iter().map(|f| f.id).collect();
     let (mut h, live) = harness(s);
@@ -935,7 +935,7 @@ fn choose_gobos_and_prisms() {
 
 #[test]
 fn draws_gobos() {
-    let (Ok(dir), Ok(_)) = (std::env::var("LIGHTKEY_PROJECTS"), std::env::var("LICHTWERK_SHOTS")) else { return };
+    let (Ok(dir), Ok(_)) = (std::env::var("LIGHTKEY_PROJECTS"), std::env::var("LICHTPULT_SHOTS")) else { return };
     let path = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).find(|p| p.to_string_lossy().contains("Demo Project")).unwrap();
     let (mut h, live) = harness(crate::app::load(&path).unwrap().0);
     let f = live.show().fixtures.iter().filter(|f| f.name.starts_with("MH")).map(|f| f.name.clone()).collect::<Vec<_>>();
@@ -959,7 +959,7 @@ fn on_screen(h: &Harness<'static, Option<App>>, x: f64, y: f64) -> Pos2 {
 
 #[test]
 fn build_a_stage() {
-    use lichtwerk_core::stage::Thing;
+    use lichtpult_core::stage::Thing;
     let (mut h, live) = harness(small());
     click(&mut h, "Patch");
     click(&mut h, "Add to the stage");
@@ -1046,7 +1046,7 @@ fn build_a_stage() {
 /// Everything there is, around some lights.
 #[test]
 fn draws_a_stage() {
-    use lichtwerk_core::stage::Thing::*;
+    use lichtpult_core::stage::Thing::*;
     let mut s = stage_show();
     let (x0, x1) = s.fixtures.iter().filter_map(|f| f.placement.as_ref()).fold((f64::MAX, f64::MIN), |r, p| (r.0.min(p.x), r.1.max(p.x)));
     let c = (x0 + x1) / 2.0;
@@ -1090,7 +1090,7 @@ fn double_click(h: &mut Harness<'static, Option<App>>, at: Pos2) {
 
 #[test]
 fn draw_a_curve_and_a_path() {
-    use lichtwerk_core::motion::{Curve, Path, PathKind};
+    use lichtpult_core::motion::{Curve, Path, PathKind};
     let (mut h, live) = harness(stage_show());
     click(&mut h, "New effect");
     click(&mut h, "My own curve");
@@ -1159,7 +1159,7 @@ fn draw_a_curve_and_a_path() {
 
 #[test]
 fn choose_how_a_cue_fades() {
-    use lichtwerk_core::motion::Curve;
+    use lichtpult_core::motion::Curve;
     let (mut h, live) = harness(small());
     let cue = || live.show().cues[&Uuid::from_u128(30)].clone();
     click(&mut h, "Edit page");
@@ -1189,7 +1189,7 @@ fn choose_how_a_cue_fades() {
 fn follow_ableton_link() {
     /// Says the same as a music program at 128 bpm would, without a network.
     struct Song(bool);
-    impl lichtwerk_live::BeatSource for Song {
+    impl lichtpult_live::BeatSource for Song {
         fn enable(&mut self, on: bool) { self.0 = on; }
         fn peers(&self) -> usize { self.0 as usize }
         fn beat(&mut self) -> (f64, f64) { (128.0, 1.0) }
@@ -1258,9 +1258,9 @@ fn change_the_type_of_lights() {
 
 #[test]
 fn shake_a_gobo_and_spin_the_wheels() {
-    let profile = lichtwerk_ofl::import(include_bytes!("../../ofl/tests/files/shaker.json"), None).unwrap();
+    let profile = lichtpult_ofl::import(include_bytes!("../../ofl/tests/files/shaker.json"), None).unwrap();
     let mut s = Show::default();
-    let id = s.add_lights(lichtwerk_core::patch::NewLights { profile, mode: 0, name: "Spot".into(), count: 1, pixels: 1, universe: 1, address: 0 }).unwrap()[0];
+    let id = s.add_lights(lichtpult_core::patch::NewLights { profile, mode: 0, name: "Spot".into(), count: 1, pixels: 1, universe: 1, address: 0 }).unwrap()[0];
     let (mut h, live) = harness(s);
     let hand = |k: &str| live.read(|e| e.overrides.get(&id).and_then(|l| l.all.get(&Prop::from(k.to_string())).cloned()));
     let state = |s: &str| Some(Value::State(s.into()));
@@ -1285,7 +1285,7 @@ fn shake_a_gobo_and_spin_the_wheels() {
 
 #[test]
 fn sliders_on_the_page() {
-    use lichtwerk_core::Modifier;
+    use lichtpult_core::Modifier;
     let (mut h, live) = harness(small());
     let sliders = || live.show().cues[&Uuid::from_u128(30)].modifiers.values.clone();
     click(&mut h, "Edit page");
@@ -1318,7 +1318,7 @@ fn sliders_on_the_page() {
     wait("back", || level(&live, 10) == 0.5);
     // One that another program moved shows up as long as it does something.
     let of = live.show().cues[&Uuid::from_u128(30)].modifiers.id;
-    live.apply(lichtwerk_live::Command::Modify { of, modifier: Modifier::Speed, value: Some(1.5) }).unwrap();
+    live.apply(lichtpult_live::Command::Modify { of, modifier: Modifier::Speed, value: Some(1.5) }).unwrap();
     h.run_steps(3);
     click(&mut h, "1.50×");
     h.run_steps(3);
@@ -1443,7 +1443,7 @@ fn keys_for_cues() {
 
 #[test]
 fn go_on_after_a_restart() {
-    let dir = std::env::temp_dir().join(format!("lichtwerk-test-{}", Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("lichtpult-test-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let (file, book) = (dir.join("club.json"), dir.join("last.json"));
     let mut s = small();
@@ -1459,13 +1459,13 @@ fn go_on_after_a_restart() {
         h.run_steps(3);
         (h, live)
     };
-    let on = |live: &lichtwerk_live::Live, n: u128| live.read(|e| e.active_cues().contains(&Uuid::from_u128(n)));
+    let on = |live: &lichtpult_live::Live, n: u128| live.read(|e| e.active_cues().contains(&Uuid::from_u128(n)));
     let bar = |h: &Harness<'static, Option<App>>| h.query_by_label("Bring it back").is_some();
 
     let (mut h, live) = start(true);
     assert!(on(&live, 31) && !bar(&h), "the first time only the startup cue");
-    live.apply(lichtwerk_live::Command::Activate { cue: "Half".into(), fade: None }).unwrap();
-    live.apply(lichtwerk_live::Command::Master { level: 0.6 }).unwrap();
+    live.apply(lichtpult_live::Command::Activate { cue: "Half".into(), fade: None }).unwrap();
+    live.apply(lichtpult_live::Command::Master { level: 0.6 }).unwrap();
     h.state_mut().as_mut().unwrap().quit();
 
     let (mut h, live) = start(false);
@@ -1573,8 +1573,8 @@ fn spread_and_copy_in_the_window() {
     click(&mut h, "Swap");
     assert!(value(2, Prop::Dimmer).unwrap().num() < Some(0.05));
     // The colour of the outer lights is what a new spread starts from.
-    live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec!["P1".into()], values: [("color".to_string(), serde_json::json!("#ff0000"))].into(), leds: vec![] }).unwrap();
-    live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec!["P5".into()], values: [("color".to_string(), serde_json::json!("#0000ff"))].into(), leds: vec![] }).unwrap();
+    live.apply(lichtpult_live::Command::SetFixtures { fixtures: vec!["P1".into()], values: [("color".to_string(), serde_json::json!("#ff0000"))].into(), leds: vec![] }).unwrap();
+    live.apply(lichtpult_live::Command::SetFixtures { fixtures: vec!["P5".into()], values: [("color".to_string(), serde_json::json!("#0000ff"))].into(), leds: vec![] }).unwrap();
     live.settle(Duration::from_millis(60));
     h.run_steps(2);
     click(&mut h, "Outside to middle");
@@ -1612,7 +1612,7 @@ fn spread_and_copy_in_the_window() {
 #[test]
 fn locked_window() {
     let (mut h, live) = harness(small());
-    let file = std::env::temp_dir().join(format!("lichtwerk-lock-{}", std::process::id())).join("lock.json");
+    let file = std::env::temp_dir().join(format!("lichtpult-lock-{}", std::process::id())).join("lock.json");
     h.state_mut().as_mut().unwrap().guarded_by(Some(file.clone()));
     click(&mut h, "Lock");
     let fill = |h: &mut Harness<'static, Option<App>>, field: &str, text: &str| {
@@ -1643,17 +1643,17 @@ fn locked_window() {
     h.run_steps(3);
     assert!(h.query_by_label("Done").is_none());
     assert!(live.edit("x", |s| { s.add_page("x"); Ok(()) }).is_err() && live.undo(false).is_err());
-    let set = lichtwerk_live::Command::SetFixtures { fixtures: vec!["L10".into()], values: [("dimmer".to_string(), serde_json::json!(1))].into(), leds: vec![] };
+    let set = lichtpult_live::Command::SetFixtures { fixtures: vec!["L10".into()], values: [("dimmer".to_string(), serde_json::json!(1))].into(), leds: vec![] };
     assert!(live.apply(set.clone()).is_err());
     assert!(Arc::ptr_eq(&before, &live.show()));
     let cue = before.cues.values().next().unwrap().name.clone();
-    live.apply(lichtwerk_live::Command::Activate { cue, fade: None }).unwrap();
+    live.apply(lichtpult_live::Command::Activate { cue, fade: None }).unwrap();
     shot(&mut h, "locked");
 
     // The next start is locked as well.
     let (mut h2, live2) = harness(small());
     h2.state_mut().as_mut().unwrap().guarded_by(Some(file.clone()));
-    assert_eq!(live2.guard(), lichtwerk_live::Guard::LiveOnly);
+    assert_eq!(live2.guard(), lichtpult_live::Guard::LiveOnly);
 
     click(&mut h, "Unlock");
     for _ in 0..3 {
@@ -1693,21 +1693,21 @@ fn unlocks_by_finger() {
         h.run_steps(2);
     }
     click(&mut h, "Lock now");
-    assert_eq!(live.guard(), lichtwerk_live::Guard::NoEdits);
+    assert_eq!(live.guard(), lichtpult_live::Guard::NoEdits);
     // The wrong finger: the password still works, and it can be tried again.
     click(&mut h, "Unlock");
-    assert_eq!(live.guard(), lichtwerk_live::Guard::NoEdits);
+    assert_eq!(live.guard(), lichtpult_live::Guard::NoEdits);
     shot(&mut h, "unlock_finger");
     app(&mut h, true);
     click(&mut h, "Use Touch ID or Apple Watch");
-    assert_eq!(live.guard(), lichtwerk_live::Guard::Open);
+    assert_eq!(live.guard(), lichtpult_live::Guard::Open);
     assert!(h.query_by_label("Password").is_none());
     // Locked again, it asks by itself.
     click(&mut h, "Lock");
-    assert_eq!(live.guard(), lichtwerk_live::Guard::NoEdits);
+    assert_eq!(live.guard(), lichtpult_live::Guard::NoEdits);
     click(&mut h, "Unlock");
     h.run_steps(2);
-    assert_eq!(live.guard(), lichtwerk_live::Guard::Open);
+    assert_eq!(live.guard(), lichtpult_live::Guard::Open);
 }
 
 #[test]
@@ -1779,8 +1779,8 @@ fn page_from_the_keyboard() {
 #[test]
 fn single_leds_and_default_values() {
     let mut s = small();
-    let kind = |n: &str| lichtwerk_core::patch::generic().into_iter().find(|p| p.name == n).unwrap();
-    let new = |profile, name: &str, count, pixels, address| lichtwerk_core::patch::NewLights { profile, mode: 0, name: name.into(), count, pixels, universe: 1, address };
+    let kind = |n: &str| lichtpult_core::patch::generic().into_iter().find(|p| p.name == n).unwrap();
+    let new = |profile, name: &str, count, pixels, address| lichtpult_core::patch::NewLights { profile, mode: 0, name: name.into(), count, pixels, universe: 1, address };
     let strips = s.add_lights(new(kind("LED strip"), "Strip 1", 2, 10, 100)).unwrap();
     s.place_lights(&[(strips[0], 0.0, 60.0), (strips[1], 0.0, 90.0)]).unwrap();
     let (mut h, live) = harness(s);
@@ -1839,7 +1839,7 @@ fn single_leds_and_default_values() {
     h.run_steps(3);
     shot(&mut h, "defaults");
     click(&mut h, "Use as default");
-    live.apply(lichtwerk_live::Command::ClearFixtures { fixtures: vec![], leds: vec![] }).unwrap();
+    live.apply(lichtpult_live::Command::ClearFixtures { fixtures: vec![], leds: vec![] }).unwrap();
     wait("default", || (level(&live, 10) - 0.5).abs() < 0.05);
     assert!(live.read(|e| e.overrides.is_empty()));
     h.run_steps(3);
@@ -1855,7 +1855,7 @@ fn single_leds_and_default_values() {
 
 #[test]
 fn some_values_fade_in_their_own_way() {
-    use lichtwerk_core::{feature::Feature, motion::Curve};
+    use lichtpult_core::{feature::Feature, motion::Curve};
     let (mut h, live) = harness(small());
     let cue = || live.show().cues[&Uuid::from_u128(30)].clone();
     click(&mut h, "L11");
@@ -1879,7 +1879,7 @@ fn some_values_fade_in_their_own_way() {
     assert!(cue().fade_in_parts.is_empty());
 }
 
-fn picked(live: &lichtwerk_live::Live) -> Vec<String> {
+fn picked(live: &lichtpult_live::Live) -> Vec<String> {
     let on = live.selected();
     let mut v: Vec<String> = live.show().fixtures.iter().filter(|f| on.contains(&f.id)).map(|f| f.name.clone()).collect();
     v.sort();
@@ -2024,7 +2024,7 @@ fn find_presets_and_their_cues() {
 
     // From the preset to its cue, on another page.
     live.edit("New page", |s| Ok(s.add_page("Second"))).unwrap();
-    live.apply(lichtwerk_live::Command::Page { page: "Second".into(), fade: None }).unwrap();
+    live.apply(lichtpult_live::Command::Page { page: "Second".into(), fade: None }).unwrap();
     h.run_steps(3);
     h.get_by_role_and_label(Role::Button, "Preset 10").click_secondary();
     h.run_steps(3);
@@ -2065,8 +2065,8 @@ fn connect_music_programs() {
     h.get_by_role_and_label(Role::Button, "Half").click_secondary();
     h.run_steps(3);
     click(&mut h, "Send MIDI with this");
-    use lichtwerk_core::midi::Message;
-    let on = |live: &lichtwerk_live::Live| live.show().midi_out[0].on.clone();
+    use lichtpult_core::midi::Message;
+    let on = |live: &lichtpult_live::Live| live.show().midi_out[0].on.clone();
     assert_eq!(on(&live), Some(Message::Note { channel: 1, note: 60, velocity: 127 }));
     let from = h.get_by_role_and_label(Role::SpinButton, "When it goes on note").rect().center();
     drag(&mut h, from, from + vec2(60.0, 0.0));
@@ -2129,7 +2129,7 @@ fn values_from_the_keyboard() {
 
 #[test]
 fn presets_from_another_show() {
-    use lichtwerk_core::patch::{generic, NewLights};
+    use lichtpult_core::patch::{generic, NewLights};
     let kind = |n: &str| generic().into_iter().find(|p| p.name == n).unwrap();
     let make = |name: &str, count| {
         let mut s = Show { name: name.into(), ..Show::default() };
@@ -2141,7 +2141,7 @@ fn presets_from_another_show() {
         let look = l.iter().map(|l| (*l, FixtureLook { all: [(Prop::Dimmer, Value::Num(0.2 * (i + 1) as f64))].into(), ..Default::default() })).collect();
         old.add_preset(n, PresetBody::Look { look, effects: vec![] }, None).unwrap();
     }
-    let file = std::env::temp_dir().join(format!("lichtwerk-take-{}.json", std::process::id()));
+    let file = std::env::temp_dir().join(format!("lichtpult-take-{}.json", std::process::id()));
     std::fs::write(&file, serde_json::to_vec(&old).unwrap()).unwrap();
     let (new, mine) = make("New", 6);
     let (mut h, live) = harness(new);
@@ -2183,7 +2183,7 @@ fn a_broken_light() {
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
     h.run_steps(3);
     assert_eq!(live.selected().iter().copied().collect::<Vec<_>>(), [Uuid::from_u128(11)]);
-    live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec![id.to_string()], values: [("dimmer".to_string(), serde_json::json!(1.0))].into(), leds: vec![] }).unwrap();
+    live.apply(lichtpult_live::Command::SetFixtures { fixtures: vec![id.to_string()], values: [("dimmer".to_string(), serde_json::json!(1.0))].into(), leds: vec![] }).unwrap();
     live.settle(Duration::from_millis(60));
     assert_eq!(level(&live, 10), 0.0);
     // Its own menu brings it back.
@@ -2273,7 +2273,7 @@ fn describe_wheels_and_heads() {
 
 #[test]
 fn programs_commands_and_lamps() {
-    use lichtwerk_core::{extra::*, own::*};
+    use lichtpult_core::{extra::*, own::*};
     let named = |kind: &str, name: &str, slots: Vec<Slot>| Part { name: name.into(), slots, ..Part::new(kind) };
     let secs = |from, to, what: &str| Slot { span: Some((5.0, 5.0)), ..Slot::new(from, to, what) };
     let p = Own {
@@ -2340,7 +2340,7 @@ fn programs_commands_and_lamps() {
 
     h.get_by_role_and_label(Role::Button, "Connections").click();
     h.run_steps(4);
-    click(&mut h, "Off when Lichtwerk quits");
+    click(&mut h, "Off when Lichtpult quits");
     assert!(live.show().lamps.off_at_end);
     shot(&mut h, "lamps");
 }
@@ -2413,12 +2413,12 @@ fn second_jobs_and_clips() {
     h.get_by_label("Sends fine steps");
     shot(&mut h, "midi-options");
 
-    let dir = std::env::temp_dir().join(format!("lichtwerk-library-{}", uuid::Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("lichtpult-library-{}", uuid::Uuid::new_v4()));
     h.state_mut().as_mut().unwrap().make_clips(&dir);
     h.run_steps(3);
     let cues = live.show().pages.iter().map(|p| p.cues.len() + p.cuelist.len()).sum::<usize>();
     assert_eq!(live.show().midi.len(), 4 + 5 + live.show().pages.len() + cues);
-    assert!(std::fs::read_dir(dir.join("Lichtwerk")).unwrap().count() == 1);
+    assert!(std::fs::read_dir(dir.join("Lichtpult")).unwrap().count() == 1);
     h.key_press(Key::Escape);
     h.run_steps(3);
     h.get_by_label("Update clips");
@@ -2493,7 +2493,7 @@ fn a_second_live_window() {
 
 #[test]
 fn windows_come_back_with_their_show() {
-    let dir = std::env::temp_dir().join(format!("lichtwerk-test-{}", Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("lichtpult-test-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let (file, other, book) = (dir.join("club.json"), dir.join("other.json"), dir.join("last.json"));
     std::fs::write(&file, serde_json::to_vec(&two_pages()).unwrap()).unwrap();
@@ -2533,7 +2533,7 @@ fn windows_come_back_with_their_show() {
 
 #[test]
 fn midi_control_sets_own_colours_and_clips() {
-    use lichtwerk_core::midi::{Action, Binding, Choice, Control, Message};
+    use lichtpult_core::midi::{Action, Binding, Choice, Control, Message};
     let mut s = two_pages();
     let head = patch::generic().into_iter().find(|p| p.name == "Moving head").unwrap();
     let ids = s.add_lights(patch::NewLights { profile: head, mode: 0, name: String::new(), count: 1, pixels: 1, universe: 1, address: 100 }).unwrap();
@@ -2599,7 +2599,7 @@ fn midi_control_sets_own_colours_and_clips() {
     assert_eq!(live.show().midi_sets.len(), 2);
     // A cue without a clip.
     h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::M);
-    live.apply(lichtwerk_live::Command::Page { page: "Band".into(), fade: None }).unwrap();
+    live.apply(lichtpult_live::Command::Page { page: "Band".into(), fade: None }).unwrap();
     h.run_steps(3);
     h.get_by_label("Warm").click_secondary();
     h.run_steps(3);
@@ -2616,10 +2616,10 @@ fn midi_control_sets_own_colours_and_clips() {
 #[test]
 fn a_newer_stage_plan() {
     let mut show = small();
-    let dimmer = lichtwerk_core::patch::generic().into_iter().find(|p| p.name == "Dimmer").unwrap();
-    show.add_lights(lichtwerk_core::patch::NewLights { profile: dimmer, mode: 0, name: "Work light".into(), count: 1, pixels: 1, universe: 3, address: 0 }).unwrap();
+    let dimmer = lichtpult_core::patch::generic().into_iter().find(|p| p.name == "Dimmer").unwrap();
+    show.add_lights(lichtpult_core::patch::NewLights { profile: dimmer, mode: 0, name: "Work light".into(), count: 1, pixels: 1, universe: 3, address: 0 }).unwrap();
     let (mut h, live) = harness(show);
-    let file = std::env::temp_dir().join(format!("lichtwerk plan {}.mvr", Uuid::new_v4()));
+    let file = std::env::temp_dir().join(format!("lichtpult plan {}.mvr", Uuid::new_v4()));
     let app = |h: &mut Harness<Option<App>>, f: &dyn Fn(&mut App)| {
         f(h.state_mut().as_mut().unwrap());
         h.run_steps(3);
@@ -2635,9 +2635,9 @@ fn a_newer_stage_plan() {
     plan.fixtures[1].universe = 5;
     let gone = plan.fixtures[2].id;
     plan.remove_lights(&[gone]);
-    let profile = lichtwerk_core::patch::generic().into_iter().find(|p| p.name == "LED PAR").unwrap();
-    let new = plan.add_lights(lichtwerk_core::patch::NewLights { profile, mode: 1, name: "Fill".into(), count: 1, pixels: 1, universe: 6, address: 0 }).unwrap()[0];
-    std::fs::write(&file, lichtwerk_ofl::mvr(&plan).unwrap().0).unwrap();
+    let profile = lichtpult_core::patch::generic().into_iter().find(|p| p.name == "LED PAR").unwrap();
+    let new = plan.add_lights(lichtpult_core::patch::NewLights { profile, mode: 1, name: "Fill".into(), count: 1, pixels: 1, universe: 6, address: 0 }).unwrap()[0];
+    std::fs::write(&file, lichtpult_ofl::mvr(&plan).unwrap().0).unwrap();
     let before = live.show();
     app(&mut h, &|a| a.update_from(&file));
     h.run_steps(5);
@@ -2656,7 +2656,7 @@ fn a_newer_stage_plan() {
 
 #[test]
 fn connections_are_remembered() {
-    let dir = std::env::temp_dir().join(format!("lichtwerk-test-{}", Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("lichtpult-test-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let book = dir.join("last.json");
     let (mut h, live) = harness(small());
@@ -2692,8 +2692,8 @@ fn connections_are_remembered() {
 
 #[test]
 fn a_desk_controls_the_show() {
-    use lichtwerk_output::Source;
-    let dir = std::env::temp_dir().join(format!("lichtwerk-test-{}", Uuid::new_v4()));
+    use lichtpult_output::Source;
+    let dir = std::env::temp_dir().join(format!("lichtpult-test-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let book = dir.join("last.json");
     let (mut h, live) = harness(small());
@@ -2718,7 +2718,7 @@ fn a_desk_controls_the_show() {
     let app = h.state_mut().as_mut().unwrap();
     let midi = app.midi();
     midi.dmx(1, &[0; 8]);
-    app.learn(lichtwerk_core::midi::Action::Master);
+    app.learn(lichtpult_core::midi::Action::Master);
     h.run_steps(3);
     assert!(h.query_by_label("Move a fader or knob on your MIDI controller or lighting desk.").is_some());
     for v in [10, 40, 90] {
@@ -2785,7 +2785,7 @@ fn hue_bridge() -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
 
 #[test]
 fn hue_lights_from_link_to_light() {
-    let dir = std::env::temp_dir().join(format!("lichtwerk-hue-app-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("lichtpult-hue-app-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let (at, told) = hue_bridge();
     let (mut h, live) = harness(small());
@@ -2828,7 +2828,7 @@ fn hue_lights_from_link_to_light() {
     assert!(!told.lock().unwrap().iter().any(|t| t.contains("/room/r1")), "it was in no room before");
 
     // A value set by hand gets to the lamp.
-    live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec!["Sofa".into()], values: [("dimmer".to_string(), 1.0.into()), ("color".to_string(), "#ff0000".into())].into(), leds: vec![] }).unwrap();
+    live.apply(lichtpult_live::Command::SetFixtures { fixtures: vec!["Sofa".into()], values: [("dimmer".to_string(), 1.0.into()), ("color".to_string(), "#ff0000".into())].into(), leds: vec![] }).unwrap();
     wait("red", || told.lock().unwrap().iter().any(|t| t.contains("/light/l1") && t.contains("\"on\":true") && t.contains("\"brightness\":100.0")));
 
     // The link is kept apart, and there again next time.
@@ -2848,7 +2848,7 @@ fn hue_lights_from_link_to_light() {
 #[test]
 fn watch_the_dmx() {
     let (mut h, live) = harness(small());
-    live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec!["L10".into()], values: [("dimmer".to_string(), 0.5.into())].into(), leds: vec![] }).unwrap();
+    live.apply(lichtpult_live::Command::SetFixtures { fixtures: vec!["L10".into()], values: [("dimmer".to_string(), 0.5.into())].into(), leds: vec![] }).unwrap();
     wait("the values", || live.dmx_now().get(&1).is_some_and(|d| d[0] > 100));
     h.state_mut().as_mut().unwrap().look.monitor = true;
     h.run_steps(3);
@@ -2881,7 +2881,7 @@ fn the_control_log() {
     let (mut h, live) = harness(small());
     let midi = h.state().as_ref().unwrap().midi();
     live.edit("t", |s| {
-        s.midi.push(lichtwerk_core::midi::Binding::new(None, lichtwerk_core::midi::Control::Note { channel: 1, note: 36 }, lichtwerk_core::midi::Action::Cue { cue: Uuid::from_u128(30), how: lichtwerk_core::midi::How::Toggle }));
+        s.midi.push(lichtpult_core::midi::Binding::new(None, lichtpult_core::midi::Control::Note { channel: 1, note: 36 }, lichtpult_core::midi::Action::Cue { cue: Uuid::from_u128(30), how: lichtpult_core::midi::How::Toggle }));
         Ok(())
     }).unwrap();
     h.state_mut().as_mut().unwrap().toggle_log();
@@ -2925,10 +2925,10 @@ fn the_control_log() {
 
 #[test]
 fn controls_as_a_file() {
-    let file = std::env::temp_dir().join(format!("lichtwerk-test-{}.json", Uuid::new_v4()));
+    let file = std::env::temp_dir().join(format!("lichtpult-test-{}.json", Uuid::new_v4()));
     let (mut h, live) = harness(small());
     live.edit("t", |s| {
-        s.midi.push(lichtwerk_core::midi::Binding::new(None, lichtwerk_core::midi::Control::Note { channel: 1, note: 36 }, lichtwerk_core::midi::Action::Cue { cue: Uuid::from_u128(30), how: lichtwerk_core::midi::How::Toggle }));
+        s.midi.push(lichtpult_core::midi::Binding::new(None, lichtpult_core::midi::Control::Note { channel: 1, note: 36 }, lichtpult_core::midi::Action::Cue { cue: Uuid::from_u128(30), how: lichtpult_core::midi::How::Toggle }));
         Ok(())
     }).unwrap();
     h.run_steps(3);
@@ -2953,7 +2953,7 @@ fn controls_as_a_file() {
 
 #[test]
 fn pages_side_by_side() {
-    let dir = std::env::temp_dir().join(format!("lichtwerk-test-{}", Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("lichtpult-test-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let (file, book) = (dir.join("club.json"), dir.join("last.json"));
     std::fs::write(&file, serde_json::to_vec(&two_pages()).unwrap()).unwrap();
@@ -3014,7 +3014,7 @@ fn pages_side_by_side() {
 
 #[test]
 fn pulses_and_their_speed() {
-    use lichtwerk_core::own::*;
+    use lichtpult_core::own::*;
     let mut p = Own { name: "Beam".into(), parts: ["dimmer", "strobe", "frost"].map(Part::new).into(), ..Own::default() };
     p.parts[1].slots = vec![Slot::new(0, 9, "open"), Slot::new(10, 99, "strobe"), Slot::new(100, 199, "pulseOpening"), Slot::new(200, 255, "randomStrobe")];
     p.parts[2].slots = vec![Slot::new(0, 99, ""), Slot::new(100, 199, "pulseIncreasing"), Slot::new(200, 255, "pulseDecreasing")];
@@ -3064,7 +3064,7 @@ fn pulses_and_their_speed() {
 fn speaks_german() {
     use crate::lang::{say, speak, t, Lang};
     speak(Lang::German);
-    let dir = std::env::temp_dir().join(format!("lichtwerk-test-{}", Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("lichtpult-test-{}", Uuid::new_v4()));
     let settings = dir.join("settings.json");
     let (mut h, live) = harness(stage_show());
     h.state_mut().as_mut().unwrap().welcome(Some(settings.clone()));
@@ -3131,7 +3131,7 @@ pub fn sees(h: &mut Harness<'static, Option<App>>, label: &str) {
     let start = Instant::now();
     while h.query_by_label_contains(label).is_none() {
         if start.elapsed() > Duration::from_secs(5) {
-            if let Ok(shots) = std::env::var("LICHTWERK_SHOTS") {
+            if let Ok(shots) = std::env::var("LICHTPULT_SHOTS") {
                 h.render().unwrap().save(format!("{shots}/missing.png")).unwrap();
             }
             panic!("no \"{label}\"");
@@ -3144,10 +3144,10 @@ pub fn sees(h: &mut Harness<'static, Option<App>>, label: &str) {
 
 #[test]
 fn chats_with_an_assistant() {
-    let shot = |h: &mut Harness<'static, Option<App>>, name: &str| if let Ok(shots) = std::env::var("LICHTWERK_SHOTS") {
+    let shot = |h: &mut Harness<'static, Option<App>>, name: &str| if let Ok(shots) = std::env::var("LICHTPULT_SHOTS") {
         h.render().unwrap().save(format!("{shots}/{name}.png")).unwrap();
     };
-    let dir = std::env::temp_dir().join(format!("lichtwerk-assistant-{}", Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("lichtpult-assistant-{}", Uuid::new_v4()));
     let file = dir.join("assistant.json");
     let (mut h, live) = harness(small());
     h.state_mut().as_mut().unwrap().remember_assistant(Some(file.clone()));
@@ -3220,10 +3220,10 @@ fn chats_with_an_assistant() {
     click(&mut h, "New chat");
     h.get_by_label("What can my lights do?");
     // Nobody chats while the window is locked.
-    live.set_guard(lichtwerk_live::Guard::NoEdits);
+    live.set_guard(lichtpult_live::Guard::NoEdits);
     h.run_steps(3);
     assert!(h.query_by_label("Write to the assistant").is_none());
-    live.set_guard(lichtwerk_live::Guard::Open);
+    live.set_guard(lichtpult_live::Guard::Open);
     h.run_steps(3);
 
     // Without a service it asks for one again.

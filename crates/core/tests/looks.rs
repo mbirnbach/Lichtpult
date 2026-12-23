@@ -1,6 +1,6 @@
 //! Single LEDs, default values, swinging gobos and fades with several curves.
 
-use lichtwerk_core::{feature::*, motion::Curve, patch::*, *};
+use lichtpult_core::{feature::*, motion::Curve, patch::*, *};
 use std::sync::Arc;
 use uuid::Uuid;
 

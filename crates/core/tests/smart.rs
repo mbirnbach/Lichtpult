@@ -1,6 +1,6 @@
 //! Hue lights in a show.
 
-use lichtwerk_core::{patch::{generic, NewLights}, smart::*, *};
+use lichtpult_core::{patch::{generic, NewLights}, smart::*, *};
 
 fn new(n: u8, kind: Kind) -> NewHue {
     NewHue { hue: Hue { bridge: "b".into(), light: format!("l{n}") }, name: format!("Lamp {n}"), kind }

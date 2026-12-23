@@ -4,7 +4,7 @@ use crate::{Color, Look};
 use serde_json::{json, Value as J};
 use std::{collections::HashMap, time::Duration};
 
-pub use lichtwerk_core::smart::Kind;
+pub use lichtpult_core::smart::Kind;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Light {
@@ -62,7 +62,7 @@ impl std::fmt::Display for Problem {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str(match self {
             Problem::Unreachable => "The Hue Bridge does not answer. Is it on, and in the same network?",
-            Problem::Unlinked => "The Hue Bridge no longer knows Lichtwerk. Link it again.",
+            Problem::Unlinked => "The Hue Bridge no longer knows Lichtpult. Link it again.",
             Problem::Busy => "The Hue Bridge has too much to do.",
             Problem::Other(s) => s,
         })
@@ -141,7 +141,7 @@ impl Bridge {
     /// Asks to be let in. `None` until someone presses the button on the bridge.
     pub fn link(address: &str) -> Result<Option<Keys>, Problem> {
         // The part after # tells people which program it was; nothing personal.
-        let j = Bridge::new(address, "").call("POST", "/api", Some(json!({ "devicetype": "lichtwerk#lighting", "generateclientkey": true })))?;
+        let j = Bridge::new(address, "").call("POST", "/api", Some(json!({ "devicetype": "lichtpult#lighting", "generateclientkey": true })))?;
         let word = |k: &str| j[0]["success"][k].as_str().map(str::to_string);
         if let Some(key) = word("username") {
             return Ok(Some(Keys { key, client_key: word("clientkey").unwrap_or_default() }));

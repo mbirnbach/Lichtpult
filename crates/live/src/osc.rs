@@ -2,7 +2,7 @@
 //! existing QLab, TouchOSC and Ableton setups keep working.
 
 use crate::{log::{Came, Kind}, view, Command, Live};
-use lichtwerk_core::*;
+use lichtpult_core::*;
 use rosc::{OscPacket, OscType};
 use std::{collections::BTreeSet, io::{self, Read}, net::{SocketAddr, TcpListener, TcpStream, UdpSocket}, sync::Arc};
 use uuid::Uuid;
@@ -364,9 +364,9 @@ fn property(here: &Here, f: &Fixture, now: &Props, key: &str) -> Result<Props, S
         }
         ("hue" | "saturation" | "brightness", ..) => {
             let old = match now.get(&Prop::Color) { Some(Value::Rgb(c)) => *c, _ => [1.0; 3] };
-            let mut c = lichtwerk_core::modify::hsb(old);
+            let mut c = lichtpult_core::modify::hsb(old);
             c[["hue", "saturation", "brightness"].iter().position(|k| *k == key).unwrap_or(0)] = amount()?.clamp(0.0, 1.0);
-            one(Prop::Color, Value::Rgb(lichtwerk_core::pattern::ColorModel::Hsb.rgb(c)))
+            one(Prop::Color, Value::Rgb(lichtpult_core::pattern::ColorModel::Hsb.rgb(c)))
         }
         (_, "color", Some(n)) => one(Prop::ColorWheel(n), place(Function::ColorWheel(n))?),
         (_, "gobo", Some(n)) => one(Prop::Gobo(n), place(Function::Gobo(n))?),

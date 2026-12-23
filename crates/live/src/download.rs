@@ -85,7 +85,7 @@ fn run(live: &Live, url: &str, cancel: &AtomicBool, step: &dyn Fn(f32)) -> Resul
         }
         step((data.len() as f32 / size as f32).min(1.0) * 0.8);
     }
-    let types = lichtwerk_ofl::read(&data).map_err(|_| "The download could not be read. Try again later, or look for a newer version of Lichtwerk.")?.types;
+    let types = lichtpult_ofl::read(&data).map_err(|_| "The download could not be read. Try again later, or look for a newer version of Lichtpult.")?.types;
     let total = types.len();
     let mut done = 0;
     // In small steps, so that others can use the library in between.

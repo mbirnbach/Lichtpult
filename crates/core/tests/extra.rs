@@ -1,6 +1,6 @@
 //! Programs of a light's own, commands and lamps.
 
-use lichtwerk_core::{extra::*, own::*, patch::*, *};
+use lichtpult_core::{extra::*, own::*, patch::*, *};
 use std::sync::Arc;
 use uuid::Uuid;
 

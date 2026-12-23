@@ -1,6 +1,6 @@
 //! Light types at hand for any show, kept as one file each.
 
-use lichtwerk_core::{patch, Profile};
+use lichtpult_core::{patch, Profile};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -12,10 +12,10 @@ pub struct Library {
     types: Arc<Vec<Arc<Profile>>>,
 }
 
-/// Where this computer keeps the light types. `LICHTWERK_LIGHTS` overrides it.
+/// Where this computer keeps the light types. `LICHTPULT_LIGHTS` overrides it.
 pub fn folder() -> Option<PathBuf> {
     let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    if let Some(dir) = var("LICHTWERK_LIGHTS") {
+    if let Some(dir) = var("LICHTPULT_LIGHTS") {
         return Some(dir);
     }
     if let Some(dir) = portable(std::env::current_exe().ok()?.parent()?).filter(|_| cfg!(windows)) {
@@ -28,7 +28,22 @@ pub fn folder() -> Option<PathBuf> {
     } else {
         var("XDG_DATA_HOME").or_else(|| Some(var("HOME")?.join(".local/share")))?
     };
-    Some(base.join("Lichtwerk/lights"))
+    Some(base.join("Lichtpult/lights"))
+}
+
+/// Until 0.2.0 the program was called Lichtwerk. Takes over what it kept, once,
+/// when the program starts. Without a new folder nothing can be overwritten.
+pub fn take_over() {
+    if let Some(new) = folder().as_deref().and_then(Path::parent) {
+        rename_old(new);
+    }
+}
+
+fn rename_old(new: &Path) {
+    let old = new.with_file_name("Lichtwerk");
+    if new.file_name().is_some_and(|n| n == "Lichtpult") && !new.exists() && old.is_dir() {
+        let _ = std::fs::rename(old, new);
+    }
 }
 
 /// The portable version for Windows has a folder "Data" next to the program and
@@ -128,8 +143,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn old_name() {
+        let base = std::env::temp_dir().join(format!("lichtpult-old-{}", Uuid::new_v4()));
+        let (old, new) = (base.join("Lichtwerk"), base.join("Lichtpult"));
+        std::fs::create_dir_all(old.join("lights")).unwrap();
+        std::fs::write(old.join("last.json"), "1").unwrap();
+        rename_old(&new);
+        assert_eq!(std::fs::read(new.join("last.json")).unwrap(), b"1");
+        assert!(new.join("lights").is_dir() && !old.exists());
+        // What is there already stays.
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("last.json"), "2").unwrap();
+        rename_old(&new);
+        assert_eq!(std::fs::read(new.join("last.json")).unwrap(), b"1");
+        assert!(old.exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
     fn the_portable_version_keeps_its_things() {
-        let dir = std::env::temp_dir().join(format!("lichtwerk-portable-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lichtpult-portable-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(portable(&dir), None, "installed");
         std::fs::create_dir(dir.join("Data")).unwrap();

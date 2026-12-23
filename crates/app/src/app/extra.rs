@@ -2,7 +2,7 @@
 //! such as a reset, and lamps that can be switched.
 
 use super::*;
-use lichtwerk_core::extra::{amount, choice, command_name, Lamps, LAMP_OFF, LAMP_ON, OFF};
+use lichtpult_core::extra::{amount, choice, command_name, Lamps, LAMP_OFF, LAMP_ON, OFF};
 
 /// The programs and settings of a light. Changes go to `set`.
 pub fn settings_card(ui: &mut Ui, show: &Show, f: &Fixture, now: &Props, set: &mut Vec<(&str, serde_json::Value)>) {
@@ -103,7 +103,7 @@ impl App {
         ui.label(crate::theme::title(t("Lamps")));
         let Lamps { mut on_at_start, mut off_at_end } = self.show.lamps;
         let a = ui.checkbox(&mut on_at_start, t("On when the lights are connected")).changed();
-        let b = ui.checkbox(&mut off_at_end, t("Off when Lichtwerk quits")).on_hover_text(t("Quitting takes a few seconds longer then")).changed();
+        let b = ui.checkbox(&mut off_at_end, t("Off when Lichtpult quits")).on_hover_text(t("Quitting takes a few seconds longer then")).changed();
         if a || b {
             let r = self.live.set_lamps(Lamps { on_at_start, off_at_end });
             self.edited(r, "");

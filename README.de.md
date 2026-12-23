@@ -1,7 +1,7 @@
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-  <img src="assets/logo-light.svg" alt="Lichtwerk" height="80">
+  <img src="assets/logo-light.svg" alt="Lichtpult" height="80">
 </picture>
 </p>
 
@@ -12,12 +12,12 @@ Frei und offen, für Linux, macOS und Windows.</p>
 
 ![Klicks durch die Looks einer Show: Mit jedem Klick ändern sich die Lampen auf dem Bühnenplan](docs/pictures/live.webp)
 
-Lichtwerk steuert Bühnenlicht über DMX. Du siehst deine Bühne auf dem Bildschirm, jede Lampe dort, wo sie
+Lichtpult steuert Bühnenlicht über DMX. Du siehst deine Bühne auf dem Bildschirm, jede Lampe dort, wo sie
 wirklich hängt, und was sie gerade macht. Klick eine Lampe an, such eine Farbe aus, speichere sie und leg
 sie auf einen Button. Das geht mit vier Lampen im Proberaum genauso wie mit einer Halle voller Moving Heads.
 
 > [!NOTE]
-> **Lichtwerk ist noch jung.** Du kannst es [herunterladen](#download) und ausprobieren, aber es wurde noch
+> **Lichtpult ist noch jung.** Du kannst es [herunterladen](#download) und ausprobieren, aber es wurde noch
 > nicht mit echten Lampen getestet. Verlass dich bei einer Veranstaltung bitte noch nicht darauf.
 
 ## Was du damit machen kannst
@@ -38,7 +38,7 @@ Kurven und Bahnen.
 
 ### Lampen in Minuten einrichten
 
-Such dein Modell in einer freien Bibliothek mit über 650 Lampen und zieh es an seinen Platz. Lichtwerk
+Such dein Modell in einer freien Bibliothek mit über 650 Lampen und zieh es an seinen Platz. Lichtpult
 findet die nächste freie Adresse und zeigt, wem welcher Kanal gehört. Nicht dabei? Beschreib die Lampe
 nach der Tabelle in ihrer Anleitung, oder importiere eine GDTF-Datei vom Hersteller.
 
@@ -48,7 +48,7 @@ nach der Tabelle in ihrer Anleitung, oder importiere eine GDTF-Datei vom Herstel
 
 Leg deine Looks auf Buttons und Fader oder in eine Liste, durch die du Schritt für Schritt gehst. Bedien
 sie mit der Tastatur, einem MIDI-Controller mit leuchtenden Tasten, Ableton Live, VirtualDJ oder einem
-Lichtpult. Effekte folgen dem Beat. Eine Liste kann auch dem Timecode eines Songs oder Films folgen,
+DMX-Pult. Effekte folgen dem Beat. Eine Liste kann auch dem Timecode eines Songs oder Films folgen,
 dann kommt jeder Cue in der richtigen Sekunde.
 
 ### Eine KI fragen
@@ -78,12 +78,12 @@ Die meisten dieser Verbindungen warten noch auf ihren ersten Test mit einem echt
 
 ## Download
 
-Alle Dateien liegen auf der [Seite mit den Veröffentlichungen](https://github.com/mbirnbach/Lichtwerk/releases) (auf Englisch):
+Alle Dateien liegen auf der [Seite mit den Veröffentlichungen](https://github.com/mbirnbach/Lichtpult/releases) (auf Englisch):
 
 | System | Datei |
 |---|---|
 | Ubuntu 24.04, Mint 22, Debian 13 oder neuer | `.deb` |
-| Andere Linux-Systeme | `.AppImage` oder `.flatpak`, dazu `70-lichtwerk.rules` für USB-Interfaces |
+| Andere Linux-Systeme | `.AppImage` oder `.flatpak`, dazu `70-lichtpult.rules` für USB-Interfaces |
 | macOS | `.dmg`, für Intel und Apple-Chips |
 | Windows | `-setup.exe`, oder `-portable.zip` ohne Installation |
 
@@ -98,7 +98,7 @@ An deine Lampen wird nichts gesendet, bis du sie unter Verbindungen hinzufügst.
 Du brauchst [Rust](https://rustup.rs), CMake, einen C++-Compiler und libclang. Dann:
 
 ```bash
-cargo run --release -p lichtwerk-app
+cargo run --release -p lichtpult-app
 ```
 
 Unter Ubuntu, Mint und Debian holt das alles außer Rust:
@@ -109,7 +109,7 @@ sudo apt install build-essential cmake clang libclang-dev pkg-config libasound2-
 
 ## Weiterlesen
 
-- **Zum Benutzen:** [Handbuch](docs/manual/de.md), auch [als PDF zum Drucken](site/src/static/de/handbuch/lichtwerk-handbuch.pdf)
+- **Zum Benutzen:** [Handbuch](docs/manual/de.md), auch [als PDF zum Drucken](site/src/static/de/handbuch/lichtpult-handbuch.pdf)
 - **Zum Mitarbeiten, auf Englisch:** [wie es gebaut ist](docs/architecture.md), [das Lightkey-Format](docs/lightkey-format.md),
   [Vergleich mit Lightkey, Punkt für Punkt](docs/lightkey-parity.md), [Pakete und Veröffentlichungen](packaging/README.md),
   [Übersetzungen](crates/app/lang/README.md)
@@ -118,10 +118,10 @@ sudo apt install build-essential cmake clang libclang-dev pkg-config libasound2-
 
 ## Lizenz
 
-Lichtwerk ist freie Software unter der [GNU General Public License](LICENSE), Version 3 oder neuer. Du darfst
+Lichtpult ist freie Software unter der [GNU General Public License](LICENSE), Version 3 oder neuer. Du darfst
 es benutzen, verändern und weitergeben. Wenn du eine veränderte Fassung weitergibst, muss ihr Quelltext zu
 denselben Bedingungen verfügbar sein. Es gibt keinerlei Garantie.
 
 Enthalten sind Ableton Link von der Ableton AG (GPL, Version 2 oder neuer) und die Schrift
 [Manrope](https://github.com/googlefonts/manrope) ([SIL Open Font License](assets/Manrope-OFL.txt)).
-Lichtwerk hat nichts mit Lightkey oder der Monospace GmbH zu tun.
+Lichtpult hat nichts mit Lightkey oder der Monospace GmbH zu tun.

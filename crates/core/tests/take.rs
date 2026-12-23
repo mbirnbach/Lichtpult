@@ -1,6 +1,6 @@
 //! Presets from another show, lights out of use, and the printed list.
 
-use lichtwerk_core::{feature::*, motion::Curve, patch::*, take::within, *};
+use lichtpult_core::{feature::*, motion::Curve, patch::*, take::within, *};
 use std::{collections::BTreeSet, sync::Arc};
 use uuid::Uuid;
 
@@ -157,7 +157,7 @@ fn list_to_print() {
         assert!(text[l[..10].parse::<usize>().unwrap()..].starts_with(&format!("{} 0 obj", i + 1)));
     }
     assert!(text.contains("Page 3 of 3"));
-    if let Ok(dir) = std::env::var("LICHTWERK_SHOTS") {
+    if let Ok(dir) = std::env::var("LICHTPULT_SHOTS") {
         std::fs::write(format!("{dir}/lights.pdf"), &pdf).unwrap();
     }
     assert!(!Show::default().patch_sheet().is_empty());

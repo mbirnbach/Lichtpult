@@ -2,7 +2,7 @@
 //! light: built-in programs and their speed, modes, resets, lamps.
 
 use super::*;
-use lichtwerk_core::extra::{HOLD, LAMP_OFF, LAMP_ON};
+use lichtpult_core::extra::{HOLD, LAMP_OFF, LAMP_ON};
 
 type Job = (Function, Vec<DmxRange>);
 

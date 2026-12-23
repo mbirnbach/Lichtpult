@@ -1,7 +1,7 @@
 //! Writes light types as GDTF files, so that a stage plan has its lights with
 //! it. The reader in `gdtf` gets the same channels back from them.
 
-use lichtwerk_core::{extra::{LAMP_OFF, LAMP_ON}, *};
+use lichtpult_core::{extra::{LAMP_OFF, LAMP_ON}, *};
 use std::{collections::BTreeMap, fmt::Write as _, io::Write as _};
 use uuid::Uuid;
 

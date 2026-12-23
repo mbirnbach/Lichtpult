@@ -1,8 +1,8 @@
 use anyhow::{bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
-use lichtwerk_core::{Engine, Show};
-use lichtwerk_live::{mcp, osc, BoxedOutput, Live};
-use lichtwerk_output::{Connection, Device, Inputs, Source, Wire};
+use lichtpult_core::{Engine, Show};
+use lichtpult_live::{mcp, osc, BoxedOutput, Live};
+use lichtpult_output::{Connection, Device, Inputs, Source, Wire};
 use std::{
     net::Ipv4Addr,
     path::{Path, PathBuf},
@@ -11,7 +11,7 @@ use std::{
 };
 
 #[derive(Parser)]
-#[command(name = "lichtwerk", version, about = "Open lighting control")]
+#[command(name = "lichtpult", version, about = "Open lighting control")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -21,7 +21,7 @@ struct Cli {
 enum Cmd {
     /// Show what is in a project: patch, positions, cues, import warnings
     Inspect { file: PathBuf },
-    /// Convert a Lightkey project or stage plan to Lichtwerk JSON, or any show to a stage plan if the output ends in .mvr
+    /// Convert a Lightkey project or stage plan to Lichtpult JSON, or any show to a stage plan if the output ends in .mvr
     Convert { file: PathBuf, output: PathBuf },
     /// Bring a show up to date with a newer stage plan (MVR). Without an output it only lists what is different
     Update {
@@ -186,9 +186,9 @@ fn load(path: &Path) -> Result<(Show, Vec<String>)> {
     }
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mvr")) {
-        return lichtwerk_ofl::stage(&name, &bytes).map_err(|e| anyhow::anyhow!(e));
+        return lichtpult_ofl::stage(&name, &bytes).map_err(|e| anyhow::anyhow!(e));
     }
-    let i = lichtwerk_lightkey::import(&name, &bytes)?;
+    let i = lichtpult_lightkey::import(&name, &bytes)?;
     Ok((i.show, i.warnings))
 }
 
@@ -229,7 +229,7 @@ fn play(a: Play) -> Result<()> {
     for name in &a.cues {
         let hits: Vec<_> = show.cues.values().filter(|c| c.name.eq_ignore_ascii_case(name)).collect();
         match hits[..] {
-            [] => bail!("no cue named \"{name}\"; see `lichtwerk inspect`"),
+            [] => bail!("no cue named \"{name}\"; see `lichtpult inspect`"),
             [c] => ids.push(c.id),
             _ => {
                 eprintln!("{} cues are named \"{name}\", using the first", hits.len());
@@ -252,7 +252,7 @@ fn play(a: Play) -> Result<()> {
     while start.elapsed().as_secs_f64() < a.seconds {
         let now = start.elapsed().as_secs_f64();
         let mut frame = engine.tick(now);
-        frame.retain(|u, _| !lichtwerk_core::smart::inside(*u));
+        frame.retain(|u, _| !lichtpult_core::smart::inside(*u));
         for (u, dmx) in &frame {
             for (i, (name, o)) in outputs.iter_mut().enumerate() {
                 // They come back by themselves, so a pulled cable is only worth a word.
@@ -287,26 +287,27 @@ fn play(a: Play) -> Result<()> {
 
 /// The same links as in the app.
 fn hue_file() -> Result<PathBuf> {
-    let lights = lichtwerk_live::library::folder().context("cannot tell where the links to Hue Bridges are kept")?;
+    let lights = lichtpult_live::library::folder().context("cannot tell where the links to Hue Bridges are kept")?;
     Ok(lights.with_file_name("hue.json"))
 }
 
 fn main() -> Result<()> {
+    lichtpult_live::library::take_over();
     match Cli::parse().cmd {
         Cmd::FindHue => {
-            let all = lichtwerk_hue::find::find(Duration::from_secs(3))?;
+            let all = lichtpult_hue::find::find(Duration::from_secs(3))?;
             if all.is_empty() {
                 println!("No Hue Bridge found.");
             }
             for a in all {
-                match lichtwerk_hue::api::Bridge::about(&a.to_string()) {
+                match lichtpult_hue::api::Bridge::about(&a.to_string()) {
                     Ok(b) => println!("{a}  {}", b.name),
                     Err(e) => println!("{a}  {e}"),
                 }
             }
         }
         Cmd::LinkHue { address } => {
-            use lichtwerk_hue::{Job, Step};
+            use lichtpult_hue::{Job, Step};
             let job = Job::link(address);
             let mut asked = false;
             loop {
@@ -317,11 +318,11 @@ fn main() -> Result<()> {
                     }
                     Step::Linked(link) => {
                         let file = hue_file()?;
-                        let mut links = lichtwerk_hue::read_links(&file);
+                        let mut links = lichtpult_hue::read_links(&file);
                         links.retain(|l| l.id != link.id);
                         println!("Linked {link:?}");
                         links.push(link);
-                        lichtwerk_hue::write_links(&file, &links)?;
+                        lichtpult_hue::write_links(&file, &links)?;
                         return Ok(());
                     }
                     Step::Failed(e) => bail!(e),
@@ -330,10 +331,10 @@ fn main() -> Result<()> {
             }
         }
         Cmd::AddLights { files } => {
-            let mut library = lichtwerk_live::library::Library::open(&lichtwerk_live::library::folder().context("cannot tell where to keep the light types")?);
+            let mut library = lichtpult_live::library::Library::open(&lichtpult_live::library::folder().context("cannot tell where to keep the light types")?);
             for f in files {
                 let bytes = std::fs::read(&f).with_context(|| format!("cannot read {}", f.display()))?;
-                let found = lichtwerk_ofl::read(&bytes).map_err(|e| anyhow::anyhow!("{}: {e}", f.display()))?;
+                let found = lichtpult_ofl::read(&bytes).map_err(|e| anyhow::anyhow!("{}: {e}", f.display()))?;
                 found.problems.iter().for_each(|p| println!("Left out {p}"));
                 for p in &found.types {
                     println!("{} {}", p.manufacturer, p.name);
@@ -347,7 +348,7 @@ fn main() -> Result<()> {
             }
         }
         Cmd::GetLights => {
-            use lichtwerk_live::{download, library};
+            use lichtpult_live::{download, library};
             let dir = library::folder().context("cannot tell where to keep the light types")?;
             let (live, _) = Live::start(Arc::new(Show::default()));
             live.open_library(&dir);
@@ -368,14 +369,14 @@ fn main() -> Result<()> {
             let (show, _) = load(&file)?;
             let outs = outputs.open(&show)?;
             let (live, thread) = Live::start(Arc::new(show));
-            live.share_beat(Box::new(lichtwerk_link::Link::default()));
-            if let Some(dir) = lichtwerk_live::library::folder() {
+            live.share_beat(Box::new(lichtpult_link::Link::default()));
+            if let Some(dir) = lichtpult_live::library::folder() {
                 live.open_library(&dir);
             }
             if hue {
-                let links = lichtwerk_hue::read_links(&hue_file()?);
+                let links = lichtpult_hue::read_links(&hue_file()?);
                 if links.is_empty() {
-                    bail!("no Hue Bridge is linked; see `lichtwerk link-hue`");
+                    bail!("no Hue Bridge is linked; see `lichtpult link-hue`");
                 }
                 links.iter().for_each(|l| println!("Controlling the lights of {l:?}"));
                 live.set_bridges(links);
@@ -391,20 +392,20 @@ fn main() -> Result<()> {
             // The AI interface has no password, so it never leaves this computer.
             let ai = mcp::serve(live.clone(), ([127, 0, 0, 1], ai_port).into(), Arc::new(AtomicBool::new(!ai_read_only)))
                 .context("cannot open the AI port")?;
-            let midi = lichtwerk_live::midi::Midi::serve(live.clone());
+            let midi = lichtpult_live::midi::Midi::serve(live.clone());
             let m = midi.clone();
             let mut desks = Inputs::new(Arc::new(move |universe, values: &[u8]| m.dmx(universe, values)));
             desks.set(inputs.sources());
             desks.sources().iter().for_each(|s| println!("Listening to DMX from {}", s.name()));
             // Only listens if the show wants it.
-            let _os2l = lichtwerk_live::os2l::Os2l::serve(live.clone(), lichtwerk_live::os2l::PORT);
+            let _os2l = lichtpult_live::os2l::Os2l::serve(live.clone(), lichtpult_live::os2l::PORT);
             println!("AI (MCP) on http://{ai}/mcp");
             let l = live.clone();
             ctrlc::set_handler(move || l.stop())?;
             // Devices are looked for in the background.
             let mut known = vec![];
             while !thread.is_finished() {
-                lichtwerk_live::midi::idle(std::time::Duration::from_millis(300));
+                lichtpult_live::midi::idle(std::time::Duration::from_millis(300));
                 let inputs = midi.status().inputs;
                 if inputs != known {
                     println!("MIDI inputs: {}", inputs.join(", "));
@@ -430,7 +431,7 @@ fn main() -> Result<()> {
             }
             let (show, warnings) = load(&file)?;
             if output.extension().is_some_and(|e| e.eq_ignore_ascii_case("mvr")) {
-                let (bytes, notes) = lichtwerk_ofl::mvr(&show).map_err(|e| anyhow::anyhow!(e))?;
+                let (bytes, notes) = lichtpult_ofl::mvr(&show).map_err(|e| anyhow::anyhow!(e))?;
                 std::fs::write(&output, bytes)?;
                 println!("Wrote {}", output.display());
                 notes.iter().for_each(|n| println!("{n}"));
@@ -440,12 +441,12 @@ fn main() -> Result<()> {
             println!("Wrote {} ({} import warnings)", output.display(), warnings.len());
         }
         Cmd::Update { show, plan, output, remove } => {
-            use lichtwerk_ofl::What;
+            use lichtpult_ofl::What;
             if let Some(o) = output.as_ref().filter(|o| o.exists()) {
                 bail!("{} already exists", o.display());
             }
             let (mut show, _) = load(&show)?;
-            let update = lichtwerk_ofl::compare(&show, &std::fs::read(&plan).with_context(|| format!("cannot read {}", plan.display()))?).map_err(|e| anyhow::anyhow!(e))?;
+            let update = lichtpult_ofl::compare(&show, &std::fs::read(&plan).with_context(|| format!("cannot read {}", plan.display()))?).map_err(|e| anyhow::anyhow!(e))?;
             if update.changes.is_empty() {
                 println!("The show is up to date with this plan.");
             }
@@ -471,7 +472,7 @@ fn main() -> Result<()> {
             }
         }
         Cmd::Ports => {
-            let ports = lichtwerk_output::serial_ports();
+            let ports = lichtpult_output::serial_ports();
             if ports.is_empty() {
                 println!("No USB serial ports found.");
             }

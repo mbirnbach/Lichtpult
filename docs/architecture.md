@@ -25,8 +25,8 @@ thread, so a slow window does not disturb the output.
 | `live` | Runs the engine at 40 frames/s on its own thread. Commands, MIDI, OSC, MCP. |
 | `chat` | The chat with an AI: services, programs, keys, and asking the operator first. |
 | `link` | Ableton Link, with Ableton's library (GPL). |
-| `app` | The desktop app, `lichtwerk-app`. |
-| `cli` | `lichtwerk` command, including `serve` for running without a window. |
+| `app` | The desktop app, `lichtpult-app`. |
+| `cli` | `lichtpult` command, including `serve` for running without a window. |
 
 ## Decisions
 
@@ -106,11 +106,11 @@ thread, so a slow window does not disturb the output.
 - **Imported light types are converted once.** `crates/ofl` turns an Open Fixture Library file
   into the same `Profile` everything else uses. Each channel gets one job; channels we cannot
   drive rest at the default the file gives and are named in the comments. The library
-  (`live/library.rs`) keeps one file per type in the user's data folder (`LICHTWERK_LIGHTS`
+  (`live/library.rs`) keeps one file per type in the user's data folder (`LICHTPULT_LIGHTS`
   overrides it). A show carries its own copy, so it never depends on the library.
   `live/download.rs` fetches the whole library in the background, only after a click or
-  `get-lights`; nothing else in Lichtwerk contacts the internet by itself. To check the import
-  against a downloaded copy: `OFL_ZIP=all.zip cargo test -p lichtwerk-ofl`.
+  `get-lights`; nothing else in Lichtpult contacts the internet by itself. To check the import
+  against a downloaded copy: `OFL_ZIP=all.zip cargo test -p lichtpult-ofl`.
 - **The patch cannot overlap.** `core/patch.rs` refuses channels that are taken. The one
   exception is the same type and mode at the same address: two lights that do the same.
 - **Gobos are known by name only.** `app/gobo.rs` draws a sketch from words in the name, or its

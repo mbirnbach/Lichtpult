@@ -1,6 +1,6 @@
 # User guide
 
-How to do things in Lichtwerk. New here? Read [Start](#start) and try the rest when you need it.
+How to do things in Lichtpult. New here? Read [Start](#start) and try the rest when you need it.
 
 - [Start](#start)
 - [Build looks](#build-looks)
@@ -14,7 +14,7 @@ How to do things in Lichtwerk. New here? Read [Start](#start) and try the rest w
 
 ### First start
 
-Lichtwerk offers to download ready-made lights, more than 650 models from many
+Lichtpult offers to download ready-made lights, more than 650 models from many
 makers (about 3 MB, from the free [Open Fixture Library](https://open-fixture-library.org)). You
 can also do this later with Lights > Get more lights, which updates them too.
 
@@ -105,7 +105,7 @@ finished. Tick "Move on by itself" in the cue's settings.
 
 ### Saving
 
-Shows are saved as Lichtwerk files (`.json`), and the
+Shows are saved as Lichtpult files (`.json`), and the
 Lightkey project is never changed. Nothing is sent to your lights until
 you add an output under Connections.
 
@@ -116,7 +116,7 @@ its own. "Save as template" keeps an effect with all its settings for other ligh
 
 ### Presets from another show
 
-File, "Take presets from another show" opens a Lichtwerk or Lightkey
+File, "Take presets from another show" opens a Lichtpult or Lightkey
 file, even one with quite different lights. Tick what you want and check which of your lights takes
 whose part. Colours, movements, effects and sequences come along, as far as your lights can do them.
 
@@ -147,7 +147,7 @@ windows open again in the same place with the show.
 
 "Lock" at the top keeps a show safe from slips and other people's hands, with or without
 a password. Cues still play. It can also hide everything but the Live view. If you forget the
-password, delete `lock.json` beside the settings of Lichtwerk: the lock is no protection against
+password, delete `lock.json` beside the settings of Lichtpult: the lock is no protection against
 someone who can use your account.
 
 ### A light is broken or missing
@@ -201,7 +201,7 @@ on and off in turn.
 Tick "Follow Ableton Link" under Connections, and effects and sequences on the
 beat follow Ableton Live and other programs with Link in the same network. In Live, click Link at
 the top left. Start the music first: in Link, whoever joins takes over the tempo already there.
-Lichtwerk never changes the tempo while another program takes part. Tick "Start and stop the
+Lichtpult never changes the tempo while another program takes part. Tick "Start and stop the
 cuelist with the music" as well, and "Start Stop Sync" in Live's Link settings, and the cuelist of
 the page on show starts and stops with the song.
 
@@ -215,11 +215,11 @@ or `os2l_button 'name of the page' 'name of the cue'`. Pads light up while their
 
 Right-click a cue, preset or page and choose "Send MIDI with this". Notes,
 controls, program changes and system messages go to a MIDI device, or to other programs through the
-port "Lichtwerk Output".
+port "Lichtpult Output".
 
 ### Ableton Live
 
-Lichtwerk appears as the MIDI port "Lichtwerk Input" (macOS and Linux;
+Lichtpult appears as the MIDI port "Lichtpult Input" (macOS and Linux;
 on Windows you need a virtual MIDI cable). Click "Make clips" in File > MIDI and keys, and Live's User
 Library gets a clip for every cue, page and cuelist action. Drag them into your set and send their
 track to that port, channel 16. A button's cue stays on as long as its clip plays. Right-click
@@ -246,23 +246,23 @@ Other programs on the same computer can control the open show:
 - **AI assistants** over MCP (the chat in the window is described in the [manual](manual/en.md#the-assistant)). They see where each light hangs, what it can do and what
   it does right now, and can preview a cue before using it. They can also patch lights and build effects, sequences and cues; undo takes that
   back like your own edits. For Claude Code:
-  `claude mcp add --transport http lichtwerk http://127.0.0.1:21680/mcp`
+  `claude mcp add --transport http lichtpult http://127.0.0.1:21680/mcp`
 
 ## Command line
 
 ```
 cargo build
-target/debug/lichtwerk get-lights                      # download the light library
-target/debug/lichtwerk add-lights maker.gdtf             # add light types from files
-target/debug/lichtwerk inspect show.lightkeyproj        # patch, positions, cues, warnings
-target/debug/lichtwerk convert show.lightkeyproj show.json
-target/debug/lichtwerk convert show.json show.mvr       # stage plan for other programs
-target/debug/lichtwerk update show.json plan.mvr new.json   # take over a newer stage plan
-target/debug/lichtwerk lights show.json lights.pdf       # list of lights to print
-target/debug/lichtwerk ports                            # find a USB interface
-target/debug/lichtwerk play show.lightkeyproj --cue "001 Intro"                  # print DMX
-target/debug/lichtwerk play show.lightkeyproj --cue "001 Intro" --artnet 10.0.0.5
-target/debug/lichtwerk serve show.lightkeyproj --artnet 10.0.0.5     # no window, OSC and AI
+target/debug/lichtpult get-lights                      # download the light library
+target/debug/lichtpult add-lights maker.gdtf             # add light types from files
+target/debug/lichtpult inspect show.lightkeyproj        # patch, positions, cues, warnings
+target/debug/lichtpult convert show.lightkeyproj show.json
+target/debug/lichtpult convert show.json show.mvr       # stage plan for other programs
+target/debug/lichtpult update show.json plan.mvr new.json   # take over a newer stage plan
+target/debug/lichtpult lights show.json lights.pdf       # list of lights to print
+target/debug/lichtpult ports                            # find a USB interface
+target/debug/lichtpult play show.lightkeyproj --cue "001 Intro"                  # print DMX
+target/debug/lichtpult play show.lightkeyproj --cue "001 Intro" --artnet 10.0.0.5
+target/debug/lichtpult serve show.lightkeyproj --artnet 10.0.0.5     # no window, OSC and AI
 ```
 
 `play` and `serve` send nothing unless you name an output, and black out when they finish.

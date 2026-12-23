@@ -1,7 +1,7 @@
 //! OSC and AI against a running show, over real sockets on this computer.
 
-use lichtwerk_core::*;
-use lichtwerk_live::{mcp, osc, Command, Live};
+use lichtpult_core::*;
+use lichtpult_live::{mcp, osc, Command, Live};
 use rosc::{encoder, OscMessage, OscPacket, OscType};
 use serde_json::{json, Value as Json};
 use std::{
@@ -248,7 +248,7 @@ fn assistant_session() {
 #[test]
 fn stopping_leaves_the_rig_dark() {
     struct Spy(Arc<std::sync::Mutex<Vec<u8>>>);
-    impl lichtwerk_output::Output for Spy {
+    impl lichtpult_output::Output for Spy {
         fn send(&mut self, _: u16, dmx: &[u8; 512]) -> std::io::Result<()> {
             self.0.lock().unwrap().push(dmx[0]);
             Ok(())
@@ -387,7 +387,7 @@ fn assistant_patches_lights() {
 fn a_universe_that_goes_ends_dark() {
     type Seen = Arc<std::sync::Mutex<std::collections::BTreeMap<u16, u8>>>;
     struct Spy(Seen);
-    impl lichtwerk_output::Output for Spy {
+    impl lichtpult_output::Output for Spy {
         fn send(&mut self, u: u16, dmx: &[u8; 512]) -> std::io::Result<()> {
             self.0.lock().unwrap().insert(u, dmx[0]);
             Ok(())
@@ -409,7 +409,7 @@ fn a_universe_that_goes_ends_dark() {
 
 #[test]
 fn library_stays_and_the_assistant_finds_it() {
-    let dir = std::env::temp_dir().join(format!("lichtwerk-test-{}", Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("lichtpult-test-{}", Uuid::new_v4()));
     let (live, _) = Live::start(Arc::new(Show::default()));
     live.open_library(&dir);
     let make = |n: u128, name: &str| Profile { id: Uuid::from_u128(n), manufacturer: "Acme".into(), name: name.into(), ..patch::generic()[0].clone() };
@@ -431,9 +431,9 @@ fn library_stays_and_the_assistant_finds_it() {
 fn assistant_builds_effects_and_sequences() {
     let mut s = Show::default();
     for (what, mode, name) in [("LED PAR", 7, "Par1"), ("Dimmer", 0, "Lamp1")] {
-        let profile = lichtwerk_core::patch::generic().into_iter().find(|p| p.name == what).unwrap();
+        let profile = lichtpult_core::patch::generic().into_iter().find(|p| p.name == what).unwrap();
         let (universe, address) = s.free_address(64);
-        s.add_lights(lichtwerk_core::patch::NewLights { profile, mode, name: name.into(), count: 4, pixels: 1, universe, address }).unwrap();
+        s.add_lights(lichtpult_core::patch::NewLights { profile, mode, name: name.into(), count: 4, pixels: 1, universe, address }).unwrap();
     }
     let (live, _) = Live::start(Arc::new(s));
     let call = |name: &str, a: Json| {
@@ -498,9 +498,9 @@ fn assistant_builds_effects_and_sequences() {
 
 #[test]
 fn gobos_by_name_speed_and_angle() {
-    let profile = lichtwerk_ofl::import(include_bytes!("../../ofl/tests/files/turner.json"), None).unwrap();
+    let profile = lichtpult_ofl::import(include_bytes!("../../ofl/tests/files/turner.json"), None).unwrap();
     let mut s = Show::default();
-    let spot = s.add_lights(lichtwerk_core::patch::NewLights { profile, mode: 0, name: "Spot".into(), count: 1, pixels: 1, universe: 1, address: 0 }).unwrap()[0];
+    let spot = s.add_lights(lichtpult_core::patch::NewLights { profile, mode: 0, name: "Spot".into(), count: 1, pixels: 1, universe: 1, address: 0 }).unwrap()[0];
     let (live, _) = Live::start(Arc::new(s));
     let set = |v: Json| {
         let r = mcp::rpc(&live, true, &json!({ "id": 1, "method": "tools/call", "params": { "name": "set_lights", "arguments": { "fixtures": ["Spot"], "values": v } } })).unwrap();
@@ -578,7 +578,7 @@ fn assistant_knows_the_stage() {
 
 #[test]
 fn assistant_draws_curves_and_paths() {
-    use lichtwerk_core::motion::{Curve, PathKind};
+    use lichtpult_core::motion::{Curve, PathKind};
     let mut s = Show::default();
     for what in ["Dimmer", "Moving head"] {
         let profile = patch::generic().into_iter().find(|p| p.name == what).unwrap();
@@ -632,7 +632,7 @@ fn assistant_draws_curves_and_paths() {
 /// In a cuelist the cue that is left says how, as it does for the time.
 #[test]
 fn a_cuelist_fades_as_the_cue_it_leaves() {
-    use lichtwerk_core::motion::Curve;
+    use lichtpult_core::motion::Curve;
     let mut s = show();
     let intro = s.cues.get_mut(&id(40)).unwrap();
     intro.fade_out = 600.0;
@@ -661,7 +661,7 @@ struct Band {
 
 struct Wire(Arc<std::sync::Mutex<Band>>);
 
-impl lichtwerk_live::BeatSource for Wire {
+impl lichtpult_live::BeatSource for Wire {
     fn enable(&mut self, on: bool) {
         self.0.lock().unwrap().on = on;
     }
@@ -728,9 +728,9 @@ fn follows_a_shared_beat() {
 
 #[test]
 fn wheels_spin_and_shake_by_name() {
-    let profile = lichtwerk_ofl::import(include_bytes!("../../ofl/tests/files/shaker.json"), None).unwrap();
+    let profile = lichtpult_ofl::import(include_bytes!("../../ofl/tests/files/shaker.json"), None).unwrap();
     let mut s = Show::default();
-    let spot = s.add_lights(lichtwerk_core::patch::NewLights { profile, mode: 0, name: "Spot".into(), count: 1, pixels: 1, universe: 1, address: 0 }).unwrap()[0];
+    let spot = s.add_lights(lichtpult_core::patch::NewLights { profile, mode: 0, name: "Spot".into(), count: 1, pixels: 1, universe: 1, address: 0 }).unwrap()[0];
     let (live, _) = Live::start(Arc::new(s));
     let set = |v: Json| {
         let r = mcp::rpc(&live, true, &json!({ "id": 1, "method": "tools/call", "params": { "name": "set_lights", "arguments": { "fixtures": ["Spot"], "values": v } } })).unwrap();
@@ -813,7 +813,7 @@ fn modifiers_over_osc_and_mcp() {
 #[test]
 fn blind_changes_wait() {
     struct Tap(Arc<std::sync::Mutex<[u8; 512]>>);
-    impl lichtwerk_output::Output for Tap {
+    impl lichtpult_output::Output for Tap {
         fn send(&mut self, _: u16, data: &[u8; 512]) -> std::io::Result<()> {
             *self.0.lock().unwrap() = *data;
             Ok(())
@@ -940,7 +940,7 @@ fn snapshot_and_back() {
 
     // Through a file, into a show where one cue is gone.
     let text = serde_json::to_string(&saved).unwrap();
-    let back: lichtwerk_live::Snapshot = serde_json::from_str(&text).unwrap();
+    let back: lichtpult_live::Snapshot = serde_json::from_str(&text).unwrap();
     assert_eq!(back, saved);
     let (live, _) = Live::start(Arc::new(s.clone()));
     live.restore(&back);
@@ -1008,7 +1008,7 @@ fn spread_group_and_paste() {
 #[test]
 fn the_end_of_a_show() {
     struct Tape(Arc<std::sync::Mutex<Vec<[u8; 512]>>>);
-    impl lichtwerk_output::Output for Tape {
+    impl lichtpult_output::Output for Tape {
         fn send(&mut self, _: u16, dmx: &[u8; 512]) -> std::io::Result<()> {
             self.0.lock().unwrap().push(*dmx);
             Ok(())
@@ -1060,19 +1060,19 @@ fn the_end_of_a_show() {
     // The lock: cues play, but not the one that is kept.
     let (live, _) = Live::start(live.show());
     let hand = || Command::SetFixtures { fixtures: vec!["Head".into()], values: [("dimmer".to_string(), json!(1))].into(), leds: vec![] };
-    live.set_guard(lichtwerk_live::Guard::NoEdits);
+    live.set_guard(lichtpult_live::Guard::NoEdits);
     live.apply(Command::Toggle { cue: "Play".into(), fade: None }).unwrap();
     for c in [Command::Toggle { cue: "home".into(), fade: None }, Command::CueLevel { cue: home.to_string(), level: 1.0 }] {
         assert!(live.apply(c).unwrap_err().contains("locked"));
     }
     live.apply(hand()).unwrap();
-    assert!(live.save_preset("x").is_err() && live.new_cue(0, "x", None, lichtwerk_live::Place::Button(None)).is_err());
+    assert!(live.save_preset("x").is_err() && live.new_cue(0, "x", None, lichtpult_live::Place::Button(None)).is_err());
     let r = mcp::rpc(&live, true, &json!({ "id": 1, "method": "tools/call", "params": { "name": "delete_cue", "arguments": { "cue": "Play" } } })).unwrap();
     assert!(r["result"]["isError"] == true && r.to_string().contains("locked"), "{r}");
-    live.set_guard(lichtwerk_live::Guard::LiveOnly);
+    live.set_guard(lichtpult_live::Guard::LiveOnly);
     assert!(live.apply(hand()).is_err());
     live.apply(Command::Master { level: 0.5 }).unwrap();
-    live.set_guard(lichtwerk_live::Guard::Open);
+    live.set_guard(lichtpult_live::Guard::Open);
     let r = mcp::rpc(&live, true, &json!({ "id": 1, "method": "tools/call", "params": { "name": "edit_cue", "arguments": { "cue": "Play", "at_start": true, "at_end": true } } })).unwrap();
     assert_eq!(r["result"]["isError"], false, "{r}");
     assert!(live.show().cues[&play].startup && live.show().cues[&play].shutdown);
@@ -1167,8 +1167,8 @@ fn assistant_reuses_effects() {
 
 #[test]
 fn the_log_tells_what_came_of_each_message() {
-    use lichtwerk_live::{log::{Came, Kind}, midi::Midi, os2l::Os2l};
-    use lichtwerk_core::midi::{Action, Binding, Control};
+    use lichtpult_live::{log::{Came, Kind}, midi::Midi, os2l::Os2l};
+    use lichtpult_core::midi::{Action, Binding, Control};
     let mut s = Show::default();
     s.midi.push(Binding::new(None, Control::Cc { channel: 1, cc: 7, value: None }, Action::Master));
     let (live, _) = Live::start(Arc::new(s));

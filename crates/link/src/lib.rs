@@ -1,9 +1,9 @@
 //! Ableton Link: one beat for all music programs on the network.
 //!
 //! This is a crate of its own because Ableton's library is under the GPL.
-//! Nothing else needs it; without it Lichtwerk only lacks Link.
+//! Nothing else needs it; without it Lichtpult only lacks Link.
 
-use lichtwerk_live::{BeatSource, BAR};
+use lichtpult_live::{BeatSource, BAR};
 use rusty_link::{AblLink, SessionState};
 
 #[derive(Default)]

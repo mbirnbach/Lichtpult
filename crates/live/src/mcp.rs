@@ -2,7 +2,7 @@
 //! HTTP, JSON replies only).
 
 use crate::view;
-use lichtwerk_core::{extra::{self, Lamps}, effect::{Kind, Order, READY}, feature::{FadePart, Feature, FEATURES}, own::{self, Own, Part, Slot}, motion::{Curve, Path, PathKind, CURVES, FADES, PATHS}, patch::NewLights, modify::MODIFIERS, pattern::Pattern, stage::{Thing, THINGS}, Effect, EffectLength, EffectShape, Look, Modifier, Preset, Profile, PresetBody, Sequence, Show, Step, Value};
+use lichtpult_core::{extra::{self, Lamps}, effect::{Kind, Order, READY}, feature::{FadePart, Feature, FEATURES}, own::{self, Own, Part, Slot}, motion::{Curve, Path, PathKind, CURVES, FADES, PATHS}, patch::NewLights, modify::MODIFIERS, pattern::Pattern, stage::{Thing, THINGS}, Effect, EffectLength, EffectShape, Look, Modifier, Preset, Profile, PresetBody, Sequence, Show, Step, Value};
 use crate::{find_cue, find_preset, Command, Live, Place};
 use serde_json::{json, Value as Json};
 use std::{io, net::SocketAddr, sync::{atomic::{AtomicBool, Ordering}, Arc}};
@@ -11,7 +11,7 @@ use tiny_http::{Header, Method, Request, Response, Server};
 pub const PORT: u16 = 21680;
 const MAX_BODY: usize = 1 << 20;
 
-pub const INTRO: &str = "Lichtwerk controls stage lighting. Start with list_fixtures to learn where every light hangs \
+pub const INTRO: &str = "Lichtpult controls stage lighting. Start with list_fixtures to learn where every light hangs \
 and what it can do, and list_cues for looks that already exist. Prefer existing cues; use preview_cue to see a cue \
 without anyone in the room noticing. set_lights and spread_lights override cues until clear_lights; create_cue keeps such a look \
 as a button, save_preset as a building block. create_effect makes rainbows, chases and movements that run by themselves, create_sequence plays presets one after the other. modify makes a running cue faster, darker or turned without changing it. undo takes back the last change to the show, whoever made it. Changes are visible to the \
@@ -121,7 +121,7 @@ pub fn rpc_with(m: &Json, run: &dyn Fn(&str, &Json) -> Result<String, String>) -
             Ok(json!({
                 "protocolVersion": version,
                 "capabilities": { "tools": {} },
-                "serverInfo": { "name": "lichtwerk", "version": env!("CARGO_PKG_VERSION") },
+                "serverInfo": { "name": "lichtpult", "version": env!("CARGO_PKG_VERSION") },
                 "instructions": INTRO,
             }))
         }
@@ -345,7 +345,7 @@ pub fn tools() -> Json {
         tool("describe_light_type", "Make a light type from the channel list in the manual of a light, for lights that list_light_types does not have. With the name of a type made this way before, that one is corrected, also in the show. Then use add_lights. Take the numbers from the manual or the operator, never guess them.", json!({
             "name": { "type": "string", "description": "Maker and model" },
             "channels": { "type": "array", "minItems": 1, "description": "In the order of the manual, for one mode", "items": { "type": "object", "properties": {
-                "kind": { "type": "string", "enum": lichtwerk_core::own::PARTS.iter().map(|p| p.0).collect::<Vec<_>>(), "description": "own is a built-in program, its speed or another setting by name: a slider without does, else one named choice per entry. command is lamp on, lamp off and resets. fixed stays at value" },
+                "kind": { "type": "string", "enum": lichtpult_core::own::PARTS.iter().map(|p| p.0).collect::<Vec<_>>(), "description": "own is a built-in program, its speed or another setting by name: a slider without does, else one named choice per entry. command is lamp on, lamp off and resets. fixed stays at value" },
                 "value": { "type": "integer", "minimum": 0, "maximum": 255, "description": "Where fixed stays, and where own and command rest when nothing is set; default 0" },
                 "name": { "type": "string", "description": "For own: what the manual calls the program or setting" },
                 "every_head": { "type": "boolean", "description": "Comes once per head, one head after the other" },
@@ -386,7 +386,7 @@ pub fn tools() -> Json {
             "preset": preset,
             "page": { "type": "string" },
             "when": { "type": "string", "enum": ["blackout", "freeze", "cuelist"] },
-            "to": { "type": "string", "description": "Name of a MIDI output. Left out it is Lichtwerk's own port, which other programs can choose" },
+            "to": { "type": "string", "description": "Name of a MIDI output. Left out it is Lichtpult's own port, which other programs can choose" },
             "on": midi, "off": midi,
         }), &[], false),
         tool("undo", "Take back the last change to the show: cues, presets, pages, lights, the stage.", json!({}), &[], false),
@@ -399,7 +399,7 @@ pub fn tools() -> Json {
             "discard": { "type": "boolean", "description": "With blind false: go back to what the lights show instead" },
             "bpm": { "type": "number", "minimum": 20, "maximum": 400 },
             "lamps_on_at_start": { "type": "boolean", "description": "Lamps that can be switched go on when the lights are connected" },
-            "lamps_off_at_end": { "type": "boolean", "description": "They go off when Lichtwerk quits" },
+            "lamps_off_at_end": { "type": "boolean", "description": "They go off when Lichtpult quits" },
             "follow_link": { "type": "boolean", "description": "Take tempo and beat from music programs like Ableton Live over Ableton Link. bpm cannot be set while another program takes part" },
         }), &[], false),
     ])
@@ -408,7 +408,7 @@ pub fn tools() -> Json {
 const OFF: &str = "The operator has switched AI control off. You can still look at the show.";
 
 /// Changes an effect as asked. Things it does not have are refused.
-fn shape(show: &lichtwerk_core::Show, e: &mut Effect, a: &Json) -> Result<(), String> {
+fn shape(show: &lichtpult_core::Show, e: &mut Effect, a: &Json) -> Result<(), String> {
     let num = |k: &str| match &a[k] {
         Json::Null => Ok(None),
         v => v.as_f64().map(Some).ok_or_else(|| format!("\"{k}\" must be a number")),
@@ -527,7 +527,7 @@ fn fading(v: &Json, now: &mut Option<Curve>) -> Result<(), String> {
 }
 
 /// Curves for some values or lights, those with `key` in them.
-fn own_curves(show: &lichtwerk_core::Show, v: &Json, key: &str) -> Result<Option<Vec<FadePart>>, String> {
+fn own_curves(show: &lichtpult_core::Show, v: &Json, key: &str) -> Result<Option<Vec<FadePart>>, String> {
     let Some(list) = v.as_array() else { return Ok(None) };
     let mut out = vec![];
     for p in list {
@@ -544,7 +544,7 @@ fn features(v: &Json) -> Result<Vec<Feature>, String> {
     serde_json::from_value(v.clone()).map_err(|_| format!("\"features\" must be a list of: {}", FEATURES.iter().map(|f| f.1).collect::<Vec<_>>().join(", ")))
 }
 
-fn timing(show: &lichtwerk_core::Show, s: &mut Sequence, a: &Json) -> Result<(), String> {
+fn timing(show: &lichtpult_core::Show, s: &mut Sequence, a: &Json) -> Result<(), String> {
     let num = |v: &Json, k: &str| match &v[k] {
         Json::Null => Ok(None),
         v => v.as_f64().map(Some).ok_or_else(|| format!("\"{k}\" must be a number")),
@@ -625,7 +625,7 @@ fn edit(live: &Live, name: &str, a: &Json) -> Result<String, String> {
                 }
                 c.at = if t.trim().is_empty() { None } else {
                     let fps = live.timecode().map_or(25.0, |p| p.fps);
-                    Some(lichtwerk_core::timecode::read(t, fps).ok_or("write a time code like 1:02:03.5")?)
+                    Some(lichtpult_core::timecode::read(t, fps).ok_or("write a time code like 1:02:03.5")?)
                 };
             }
             fading(&a["fade_in_curve"], &mut c.fade_in_curve)?;
@@ -744,7 +744,7 @@ fn edit(live: &Live, name: &str, a: &Json) -> Result<String, String> {
             Ok("effect changed".into())
         }
         "send_midi" => {
-            use lichtwerk_core::midi::{Action, How, Message, Sending};
+            use lichtpult_core::midi::{Action, How, Message, Sending};
             let action = match (a["cue"].as_str(), a["preset"].as_str(), a["page"].as_str(), a["when"].as_str()) {
                 (Some(c), None, None, None) => Action::Cue { cue: find_cue(&show, c)?, how: How::Toggle },
                 (None, Some(p), None, None) => Action::Preset { preset: find_preset(&show, p)?, how: How::Toggle },
@@ -1066,7 +1066,7 @@ fn call(live: &Live, allow: bool, name: &str, a: &Json) -> Result<Json, String> 
             let n = if a["reset"].is_null() {
                 let values = serde_json::from_value(a["values"].clone()).map_err(|_| "\"values\" must be an object")?;
                 let leds: Vec<usize> = if a["leds"].is_null() { vec![] } else { serde_json::from_value(a["leds"].clone()).map_err(|_| "\"leds\" must be a list of numbers")? };
-                let mut look = lichtwerk_core::Look::new();
+                let mut look = lichtpult_core::Look::new();
                 for f in show.fixtures.iter().filter(|f| ids.contains(&f.id)) {
                     let props = view::parse_values(&show, f, &values)?;
                     crate::set_part(&show, f, look.entry(f.id).or_default(), crate::beams_of(&show, f, &leds)?, props);
@@ -1183,7 +1183,7 @@ fn described(a: &Json) -> Result<Own, String> {
     })
 }
 
-fn find_type(live: &Live, show: &Show, name: &str) -> Result<Arc<lichtwerk_core::Profile>, String> {
+fn find_type(live: &Live, show: &Show, name: &str) -> Result<Arc<lichtpult_core::Profile>, String> {
     let name = name.trim();
     view::light_types(show, &live.library().types()).into_iter()
         .find(|p| view::type_name(p).eq_ignore_ascii_case(name) || p.name.eq_ignore_ascii_case(name))

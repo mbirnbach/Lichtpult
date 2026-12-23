@@ -1,5 +1,5 @@
 [package]
-name = "lichtwerk-core"
+name = "lichtpult-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

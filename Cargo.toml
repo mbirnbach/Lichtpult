@@ -12,14 +12,14 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 uuid = { version = "1", features = ["serde", "v4"] }
 thiserror = "2"
-lichtwerk-core = { path = "crates/core" }
-lichtwerk-lightkey = { path = "crates/lightkey" }
-lichtwerk-ofl = { path = "crates/ofl" }
-lichtwerk-output = { path = "crates/output" }
-lichtwerk-link = { path = "crates/link" }
-lichtwerk-hue = { path = "crates/hue" }
-lichtwerk-live = { path = "crates/live" }
-lichtwerk-chat = { path = "crates/chat" }
+lichtpult-core = { path = "crates/core" }
+lichtpult-lightkey = { path = "crates/lightkey" }
+lichtpult-ofl = { path = "crates/ofl" }
+lichtpult-output = { path = "crates/output" }
+lichtpult-link = { path = "crates/link" }
+lichtpult-hue = { path = "crates/hue" }
+lichtpult-live = { path = "crates/live" }
+lichtpult-chat = { path = "crates/chat" }
 
 # Debug information leaves thousands of files behind on macOS, which makes the
 # start of every new test program slow. For a debugger, set CARGO_PROFILE_DEV_DEBUG=2.

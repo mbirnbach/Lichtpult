@@ -6,17 +6,17 @@
 # Needs cwebp (brew install webp).
 set -eu
 cd "$(dirname "$0")/.."
-export LICHTWERK_SITE="$PWD/target/site"
-mkdir -p "$LICHTWERK_SITE"
+export LICHTPULT_SITE="$PWD/target/site"
+mkdir -p "$LICHTPULT_SITE"
 what=website_
 if [ "${1:-}" = pictures ]; then what=website_tabs; fi
-cargo test -q -p lichtwerk-app "shots::$what"
+cargo test -q -p lichtpult-app "shots::$what"
 for l in en de; do
   mkdir -p "site/src/static/shots/$l"
   for name in patch design live; do
     # The test window has a black edge of 16 pixels.
-    cwebp -quiet -q 86 -crop 16 16 2728 1688 "$LICHTWERK_SITE/$l/$name.png" -o "site/src/static/shots/$l/$name.webp"
-    cwebp -quiet -q 80 -crop 16 16 2728 1688 -resize 1364 0 "$LICHTWERK_SITE/$l/$name.png" -o "site/src/static/shots/$l/$name-small.webp"
+    cwebp -quiet -q 86 -crop 16 16 2728 1688 "$LICHTPULT_SITE/$l/$name.png" -o "site/src/static/shots/$l/$name.webp"
+    cwebp -quiet -q 80 -crop 16 16 2728 1688 -resize 1364 0 "$LICHTPULT_SITE/$l/$name.png" -o "site/src/static/shots/$l/$name-small.webp"
   done
 done
-if [ "$what" = website_ ]; then node site/pack.mjs "$LICHTWERK_SITE" site/src/static/rigs; fi
+if [ "$what" = website_ ]; then node site/pack.mjs "$LICHTPULT_SITE" site/src/static/rigs; fi

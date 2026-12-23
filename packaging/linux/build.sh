@@ -10,43 +10,45 @@
 set -eu
 cd "$(dirname "$0")/../.."
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-id=org.lichtwerk.app
+id=app.lichtpult.Lichtpult
 here=packaging/linux
 dist=$PWD/target/dist
 stage=$PWD/target/stage
 mkdir -p "$dist"
 rm -rf "$stage"
 
-cargo build --release --locked -p lichtwerk-app -p lichtwerk-cli
+cargo build --release --locked -p lichtpult-app -p lichtpult-cli
 
 # What all three have in common.
 usr=$stage/common/usr
-install -Dsm755 target/release/lichtwerk-app "$usr/bin/lichtwerk-app"
-install -Dsm755 target/release/lichtwerk "$usr/bin/lichtwerk"
+install -Dsm755 target/release/lichtpult-app "$usr/bin/lichtpult-app"
+install -Dsm755 target/release/lichtpult "$usr/bin/lichtpult"
 install -Dm644 $here/$id.desktop "$usr/share/applications/$id.desktop"
 install -Dm644 assets/icon.png "$usr/share/icons/hicolor/512x512/apps/$id.png"
 install -Dm644 assets/icon.svg "$usr/share/icons/hicolor/scalable/apps/$id.svg"
-mkdir -p "$usr/share/metainfo" "$usr/share/doc/lichtwerk"
+mkdir -p "$usr/share/metainfo" "$usr/share/doc/lichtpult"
 sed "s/@VERSION@/$version/; s/@DATE@/$(date -u +%F)/" $here/$id.metainfo.xml > "$usr/share/metainfo/$id.metainfo.xml"
-install -m644 assets/Manrope-OFL.txt "$usr/share/doc/lichtwerk/"
-python3 packaging/licenses.py "$usr/share/doc/lichtwerk/third-party-licenses.txt"
+install -m644 assets/Manrope-OFL.txt "$usr/share/doc/lichtpult/"
+python3 packaging/licenses.py "$usr/share/doc/lichtpult/third-party-licenses.txt"
 
 deb() {
     root=$stage/deb
     cp -a "$stage/common" "$root"
-    install -Dm644 $here/70-lichtwerk.rules "$root/usr/lib/udev/rules.d/70-lichtwerk.rules"
-    printf 'Lichtwerk is free software under the GNU General Public License, version 3 or later.\nOn Debian systems, its text is in /usr/share/common-licenses/GPL-3.\n' > "$root/usr/share/doc/lichtwerk/copyright"
+    install -Dm644 $here/70-lichtpult.rules "$root/usr/lib/udev/rules.d/70-lichtpult.rules"
+    printf 'Lichtpult is free software under the GNU General Public License, version 3 or later.\nOn Debian systems, its text is in /usr/share/common-licenses/GPL-3.\n' > "$root/usr/share/doc/lichtpult/copyright"
     # The libraries the programs are linked to. The others are only looked for when they run.
     mkdir -p "$stage/shlibs/debian"
-    printf 'Source: lichtwerk\n\nPackage: lichtwerk\nArchitecture: any\n' > "$stage/shlibs/debian/control"
-    linked=$(cd "$stage/shlibs" && dpkg-shlibdeps -O "$root/usr/bin/lichtwerk-app" "$root/usr/bin/lichtwerk" | sed -n 's/^shlibs:Depends=//p')
+    printf 'Source: lichtpult\n\nPackage: lichtpult\nArchitecture: any\n' > "$stage/shlibs/debian/control"
+    linked=$(cd "$stage/shlibs" && dpkg-shlibdeps -O "$root/usr/bin/lichtpult-app" "$root/usr/bin/lichtpult" | sed -n 's/^shlibs:Depends=//p')
     [ -n "$linked" ]
     mkdir "$root/DEBIAN"
     cat > "$root/DEBIAN/control" <<CONTROL
-Package: lichtwerk
+Package: lichtpult
 Version: $version
 Architecture: $(dpkg --print-architecture)
-Maintainer: Lichtwerk <mbirnbach@users.noreply.github.com>
+Conflicts: lichtwerk
+Replaces: lichtwerk
+Maintainer: Lichtpult <mbirnbach@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Section: sound
 Priority: optional
@@ -67,27 +69,27 @@ if [ "$1" = configure ] && [ -d /run/udev ]; then
 fi
 POST
     chmod 755 "$root/DEBIAN/postinst"
-    dpkg-deb --root-owner-group --build "$root" "$dist/lichtwerk_${version}_$(dpkg --print-architecture).deb"
+    dpkg-deb --root-owner-group --build "$root" "$dist/lichtpult_${version}_$(dpkg --print-architecture).deb"
 }
 
 appimage() {
-    root=$stage/Lichtwerk.AppDir
+    root=$stage/Lichtpult.AppDir
     cp -a "$stage/common" "$root"
-    ln -s usr/bin/lichtwerk-app "$root/AppRun"
+    ln -s usr/bin/lichtpult-app "$root/AppRun"
     ln -s usr/share/applications/$id.desktop "$root/$id.desktop"
     ln -s usr/share/icons/hicolor/512x512/apps/$id.png "$root/$id.png"
     ln -s $id.png "$root/.DirIcon"
     ARCH=$(uname -m) APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" --no-appstream --runtime-file "$APPIMAGE_RUNTIME" \
-        "$root" "$dist/Lichtwerk-$version-linux-$(uname -m).AppImage"
+        "$root" "$dist/Lichtpult-$version-linux-$(uname -m).AppImage"
 }
 
 flatpak() {
     flatpak-builder --user --force-clean --disable-rofiles-fuse --install-deps-from=flathub --state-dir=target/flatpak-builder \
         --repo=target/flatpak-repo target/flatpak-build $here/$id.yml
     command flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
-        target/flatpak-repo "$dist/Lichtwerk-$version-linux-$(uname -m).flatpak" $id
+        target/flatpak-repo "$dist/Lichtpult-$version-linux-$(uname -m).flatpak" $id
 }
 
 for kind in "$@"; do "$kind"; done
-cp $here/70-lichtwerk.rules "$dist/"
+cp $here/70-lichtpult.rules "$dist/"
 ls -lh "$dist"

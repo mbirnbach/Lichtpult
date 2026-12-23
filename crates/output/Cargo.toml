@@ -1,11 +1,11 @@
 [package]
-name = "lichtwerk-output"
+name = "lichtpult-output"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-lichtwerk-core.workspace = true
+lichtpult-core.workspace = true
 serde.workspace = true
 serialport = "4.10"
 socket2 = { version = "0.6", features = ["all"] }

@@ -2,7 +2,7 @@
 
 use super::*;
 use egui::text::{LayoutJob, TextFormat};
-use lichtwerk_chat::{keys::{Keys, Memory, System}, service::{self, Kind, Offer, Service, OFFERS, PROGRAMS}, Chat, Line, Mode, Step};
+use lichtpult_chat::{keys::{Keys, Memory, System}, service::{self, Kind, Offer, Service, OFFERS, PROGRAMS}, Chat, Line, Mode, Step};
 use serde::{Deserialize, Serialize};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
@@ -51,7 +51,7 @@ pub struct Assistant {
 impl Assistant {
     pub fn new(live: Arc<Live>, allowed: Arc<AtomicBool>, real: bool) -> Assistant {
         let keys: Arc<dyn Keys> = if real { Arc::<System>::default() } else { Arc::<Memory>::default() };
-        let folder = lichtwerk_live::library::folder().filter(|_| real).and_then(|d| Some(d.parent()?.join("assistant"))).unwrap_or_else(|| std::env::temp_dir().join("lichtwerk-assistant"));
+        let folder = lichtpult_live::library::folder().filter(|_| real).and_then(|d| Some(d.parent()?.join("assistant"))).unwrap_or_else(|| std::env::temp_dir().join("lichtpult-assistant"));
         Assistant { chat: Chat::new(live, allowed, keys.clone(), folder), keys, kept: Kept::default(), file: None, setup: None, text: String::new(), find: String::new(), begin: false }
     }
 
@@ -566,7 +566,7 @@ fn look(f: &mut Form) {
     f.problem.clear();
     let (tx, rx) = channel();
     let service = f.service.clone();
-    std::thread::spawn(move || tx.send(lichtwerk_chat::models(&service, key.as_deref())));
+    std::thread::spawn(move || tx.send(lichtpult_chat::models(&service, key.as_deref())));
     f.job = Some(rx);
 }
 

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::finger::{Ask, Asker};
-use lichtwerk_live::Guard;
+use lichtpult_live::Guard;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -192,7 +192,7 @@ impl App {
             };
             let enter = |ui: &Ui, r: &Response| r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             if d.kind == Kind::Set {
-                ui.label(crate::theme::title(t("Lock Lichtwerk")));
+                ui.label(crate::theme::title(t("Lock Lichtpult")));
                 ui.label(RichText::new(t("Cues can still be played, but nobody can change the show until it is unlocked.")).color(DIM));
                 secret(ui, t("Password (can be left empty)"), &mut d.password);
                 let again = secret(ui, t("The same password again"), &mut d.again);
@@ -203,7 +203,7 @@ impl App {
                     ui.checkbox(&mut d.finger, t("Also unlock with Touch ID or Apple Watch"));
                 }
             } else {
-                ui.label(crate::theme::title(if d.kind == Kind::Unlock { t("Unlock Lichtwerk") } else { t("Remove the password") }));
+                ui.label(crate::theme::title(if d.kind == Kind::Unlock { t("Unlock Lichtpult") } else { t("Remove the password") }));
                 let r = secret(ui, t("Password"), &mut d.password);
                 go |= enter(ui, &r);
                 if !go && d.password.is_empty() {

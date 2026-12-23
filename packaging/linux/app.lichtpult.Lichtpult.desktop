@@ -1,13 +1,13 @@
 [Desktop Entry]
 Type=Application
-Name=Lichtwerk
+Name=Lichtpult
 GenericName=Lighting control
 GenericName[de]=Lichtsteuerung
 Comment=Control stage lights over DMX
 Comment[de]=Bühnenlicht über DMX steuern
-Exec=lichtwerk-app %f
-Icon=org.lichtwerk.app
+Exec=lichtpult-app %f
+Icon=app.lichtpult.Lichtpult
 Terminal=false
 Categories=AudioVideo;Music;
 Keywords=DMX;light;stage;Licht;Bühne;Art-Net;sACN;
-StartupWMClass=org.lichtwerk.app
+StartupWMClass=app.lichtpult.Lichtpult

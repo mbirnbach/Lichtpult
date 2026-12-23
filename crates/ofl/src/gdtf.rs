@@ -5,7 +5,7 @@
 //! that one reader decides what a channel does.
 
 use super::{Pixels, Reader, Slot, EDITION, LARGEST};
-use lichtwerk_core::{Function, Profile};
+use lichtpult_core::{Function, Profile};
 use roxmltree::{Document, Node};
 use serde_json::{json, Value as Json};
 use std::{collections::{BTreeMap, BTreeSet}, io::Read};

@@ -1,7 +1,7 @@
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-  <img src="assets/logo-light.svg" alt="Lichtwerk" height="80">
+  <img src="assets/logo-light.svg" alt="Lichtpult" height="80">
 </picture>
 </p>
 
@@ -12,12 +12,12 @@ Free and open, for Linux, macOS and Windows.</p>
 
 ![Clicking through the looks of a show: the lights on the stage plan change with every click](docs/pictures/live.webp)
 
-Lichtwerk controls stage lights over DMX. You see your stage on the screen, with every light where it
+Lichtpult controls stage lights over DMX. You see your stage on the screen, with every light where it
 really hangs and what it does right now. Click a light, pick a colour, save it, put it on a button.
 That works for four lights in a rehearsal room and for a hall full of moving heads.
 
 > [!NOTE]
-> **Lichtwerk is still young.** You can [download it](#download) and try it out, but it has not been
+> **Lichtpult is still young.** You can [download it](#download) and try it out, but it has not been
 > tested on real lights yet. Please do not rely on it for an event.
 
 ## What you can do with it
@@ -36,7 +36,7 @@ the speed in seconds or on the beat, or draw your own curves and paths.
 
 ### Set up your lights in minutes
 
-Pick your model from a free library of more than 650 lights and drag it to its place. Lichtwerk finds the
+Pick your model from a free library of more than 650 lights and drag it to its place. Lichtpult finds the
 next free address and shows who has which channel. Not in there? Describe it from the table in its
 manual, or import a GDTF file from its maker.
 
@@ -74,12 +74,12 @@ Most of these connections still wait for their first test with a real device.
 
 ## Download
 
-All files are on the [releases page](https://github.com/mbirnbach/Lichtwerk/releases):
+All files are on the [releases page](https://github.com/mbirnbach/Lichtpult/releases):
 
 | System | File |
 |---|---|
 | Ubuntu 24.04, Mint 22, Debian 13 or later | `.deb` |
-| Other Linux systems | `.AppImage` or `.flatpak`, and `70-lichtwerk.rules` for USB interfaces |
+| Other Linux systems | `.AppImage` or `.flatpak`, and `70-lichtpult.rules` for USB interfaces |
 | macOS | `.dmg`, for Intel and Apple silicon |
 | Windows | `-setup.exe`, or `-portable.zip` to run it without installing |
 
@@ -94,7 +94,7 @@ Nothing is sent to your lights until you add them under Connections.
 You need [Rust](https://rustup.rs), CMake, a C++ compiler and libclang. Then:
 
 ```bash
-cargo run --release -p lichtwerk-app
+cargo run --release -p lichtpult-app
 ```
 
 On Ubuntu, Mint and Debian, this gets everything but Rust:
@@ -105,7 +105,7 @@ sudo apt install build-essential cmake clang libclang-dev pkg-config libasound2-
 
 ## Read on
 
-- **To use it:** [manual](docs/manual/en.md), also [as a PDF to print](site/src/static/manual/lichtwerk-manual.pdf); [reference of every function](docs/guide.md), [what works](docs/features.md)
+- **To use it:** [manual](docs/manual/en.md), also [as a PDF to print](site/src/static/manual/lichtpult-manual.pdf); [reference of every function](docs/guide.md), [what works](docs/features.md)
 - **Coming from Lightkey:** [comparison, point by point](docs/lightkey-parity.md)
 - **To work on it:** [how it is built](docs/architecture.md), [the Lightkey format](docs/lightkey-format.md),
   [packages and releases](packaging/README.md), [translations](crates/app/lang/README.md)
@@ -114,10 +114,10 @@ sudo apt install build-essential cmake clang libclang-dev pkg-config libasound2-
 
 ## License
 
-Lichtwerk is free software under the [GNU General Public License](LICENSE), version 3 or later. You may
+Lichtpult is free software under the [GNU General Public License](LICENSE), version 3 or later. You may
 use, change and pass it on; if you pass on a changed version, its source has to be available under the
 same terms. It comes without any warranty.
 
 It contains Ableton Link by Ableton AG (GPL, version 2 or later) and the typeface
 [Manrope](https://github.com/googlefonts/manrope) ([SIL Open Font License](assets/Manrope-OFL.txt)).
-Lichtwerk is not affiliated with Lightkey or Monospace GmbH.
+Lichtpult is not affiliated with Lightkey or Monospace GmbH.

@@ -106,7 +106,7 @@ pub fn find_command<'a>(known: impl IntoIterator<Item = &'a str>, words: &str) -
 pub struct Lamps {
     /// On when the first connection to the lights is made.
     pub on_at_start: bool,
-    /// Off when Lichtwerk quits.
+    /// Off when Lichtpult quits.
     pub off_at_end: bool,
 }
 

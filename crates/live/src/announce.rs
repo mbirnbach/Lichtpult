@@ -211,7 +211,7 @@ mod tests {
     use super::*;
 
     fn service() -> Service {
-        Service { name: "Lichtwerk 1a2b".into(), kind: "_os2l._tcp".into(), host: "lichtwerk-1a2b".into(), port: 21601 }
+        Service { name: "Lichtpult 1a2b".into(), kind: "_os2l._tcp".into(), host: "lichtpult-1a2b".into(), port: 21601 }
     }
 
     fn question(name: Name, kind: u16) -> Vec<u8> {

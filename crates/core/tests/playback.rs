@@ -1,4 +1,4 @@
-use lichtwerk_core::{motion::{Curve, Path, PathKind}, *};
+use lichtpult_core::{motion::{Curve, Path, PathKind}, *};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -366,10 +366,10 @@ fn movement_effect_offsets_and_mirrors() {
 
 #[test]
 fn fades_follow_their_curve() {
-    use lichtwerk_core::motion::Curve;
+    use lichtpult_core::motion::Curve;
     let mut s = Show::default();
-    let profile = lichtwerk_core::patch::generic().into_iter().find(|p| p.name == "Dimmer").unwrap();
-    let light = s.add_lights(lichtwerk_core::patch::NewLights { profile, mode: 0, name: "D".into(), count: 1, pixels: 1, universe: 1, address: 0 }).unwrap()[0];
+    let profile = lichtpult_core::patch::generic().into_iter().find(|p| p.name == "Dimmer").unwrap();
+    let light = s.add_lights(lichtpult_core::patch::NewLights { profile, mode: 0, name: "D".into(), count: 1, pixels: 1, universe: 1, address: 0 }).unwrap()[0];
     let look = |v: f64| PresetBody::Look { look: [(light, FixtureLook { all: [(Prop::Dimmer, Value::Num(v))].into(), ..Default::default() })].into(), effects: vec![] };
     let (full, dark) = (s.add_preset("Full", look(1.0), None).unwrap(), s.add_preset("Dark", look(0.0), None).unwrap());
     let id = add(&mut s, 1, look(1.0), 0, None, 2.0);
@@ -401,7 +401,7 @@ fn modifiers_change_what_a_cue_gives() {
     let mut s = show();
     let a = add(&mut s, 10, look(&[dim(0.5), (Prop::Pan, Value::Num(-90.0)), (Prop::Color, Value::Rgb([1.0, 0.0, 0.0]))]), 5, None, 2.0);
     let of = set(&mut s, a, Modifier::Dimmer, 1.0);
-    let mut p = lichtwerk_core::Page::new("P".into());
+    let mut p = lichtpult_core::Page::new("P".into());
     p.cues.push(a);
     p.frames.push(Frame { name: "F".into(), cues: vec![a], rect: [0.0; 4], priority: 5, modifiers: Modifiers::default() });
     let frame = p.frames[0].modifiers.id;

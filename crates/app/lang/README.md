@@ -4,7 +4,7 @@ English is in the code. German is in `de/*.json`: the English words are the key.
 words is at the top of [lang.rs](../src/lang.rs). The test `german_is_complete` finds what is missing.
 `python3 crates/app/lang/loose.py` lists text in the code that nobody can translate yet.
 
-## German: how Lichtwerk speaks
+## German: how Lichtpult speaks
 
 - Say "du", as on the website. Short, friendly, plain. No "Bitte", no exclamation marks.
 - Buttons and menus: the infinitive ("Speichern", "Seite hinzufügen"), first letter large, no full stop.
@@ -43,7 +43,7 @@ words is at the top of [lang.rs](../src/lang.rs). The test `german_is_complete` 
 | group | Gruppe |
 | set by hand, overrides, clear | von Hand gesetzt, von Hand gesetzt, Zurücksetzen |
 | universe, channel, address | Universum, Kanal, Adresse |
-| lighting desk | Lichtpult |
+| lighting desk | DMX-Pult |
 | controller, assignment, assign | Controller, Zuweisung, zuweisen |
 | control set | Tastenbelegung |
 | control log, DMX monitor | Protokoll, DMX-Monitor |

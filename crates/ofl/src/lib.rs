@@ -1,7 +1,7 @@
 //! Reads light types of the Open Fixture Library (open-fixture-library.org)
 //! and GDTF files, which many makers offer for their lights.
 //!
-//! Every channel gets the one job that matters most. Channels Lichtwerk cannot
+//! Every channel gets the one job that matters most. Channels Lichtpult cannot
 //! drive rest at the default the file gives, and are listed in the comments.
 
 mod gdtf;
@@ -16,7 +16,7 @@ pub use mvr::stage;
 pub use update::{compare, Change, Update, What};
 pub use write::mvr;
 
-use lichtwerk_core::{render::{random_shutter, SHAKES}, *};
+use lichtpult_core::{render::{random_shutter, SHAKES}, *};
 use serde_json::{Map, Value as Json};
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -63,7 +63,7 @@ pub fn import(bytes: &[u8], manufacturer: Option<&str>) -> Result<Profile, Strin
 }
 
 /// Raise it when lights come out differently, so that a fresh download
-/// replaces what an older Lichtwerk made of the same file.
+/// replaces what an older Lichtpult made of the same file.
 const EDITION: u8 = 4;
 
 /// "chauvet-dj" to "Chauvet Dj"

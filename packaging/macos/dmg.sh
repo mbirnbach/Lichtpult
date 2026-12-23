@@ -1,5 +1,5 @@
 #!/bin/sh
-# Puts target/Lichtwerk.app into a disk image in target/dist.
+# Puts target/Lichtpult.app into a disk image in target/dist.
 #
 # SIGN     the name of a signing certificate, as for build.sh
 # NOTARY   arguments for `xcrun notarytool` that say who we are. With them, Apple
@@ -9,8 +9,8 @@
 set -eu
 cd "$(dirname "$0")/../.."
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-kind=$(lipo -archs target/Lichtwerk.app/Contents/MacOS/lichtwerk-app | sed 's/.* .*/universal/')
-dmg="target/dist/Lichtwerk-$version-macos-$kind.dmg"
+kind=$(lipo -archs target/Lichtpult.app/Contents/MacOS/lichtpult-app | sed 's/.* .*/universal/')
+dmg="target/dist/Lichtpult-$version-macos-$kind.dmg"
 mkdir -p target/dist
 rm -f "$dmg"
 
@@ -29,11 +29,11 @@ notarize() {
 
 # The app gets its own ticket, so it also opens without internet once copied.
 if [ -n "${NOTARY:-}" ]; then
-    ditto -c -k --keepParent target/Lichtwerk.app target/notary.zip
+    ditto -c -k --keepParent target/Lichtpult.app target/notary.zip
     notarize target/notary.zip
-    xcrun stapler staple target/Lichtwerk.app
+    xcrun stapler staple target/Lichtpult.app
 fi
-python3 -m dmgbuild -s packaging/macos/dmg.py Lichtwerk "$dmg"
+python3 -m dmgbuild -s packaging/macos/dmg.py Lichtpult "$dmg"
 if [ -n "${SIGN:-}" ]; then
     codesign --force --timestamp --sign "$SIGN" "$dmg"
 fi

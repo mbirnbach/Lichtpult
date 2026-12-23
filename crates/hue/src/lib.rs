@@ -133,7 +133,7 @@ mod tests {
 
     #[test]
     fn keeps_links() {
-        let dir = std::env::temp_dir().join(format!("lichtwerk-hue-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lichtpult-hue-{}", std::process::id()));
         let file = dir.join("hue.json");
         assert!(read_links(&file).is_empty());
         let link = Link { id: "a".into(), name: "Home".into(), address: "10.0.0.2".into(), key: "k".into(), client_key: "c".into(), area: None };

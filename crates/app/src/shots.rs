@@ -5,8 +5,8 @@
 use crate::{app::App, lang::{self, t, Lang}};
 use eframe::egui::{self, Pos2, Role, Vec2};
 use egui_kittest::{kittest::Queryable, Harness};
-use lichtwerk_core::*;
-use lichtwerk_live::{mcp, Live};
+use lichtpult_core::*;
+use lichtpult_live::{mcp, Live};
 use serde_json::{json, Value as Json};
 use std::{sync::Arc, time::{Duration, Instant}};
 use uuid::Uuid;
@@ -260,9 +260,9 @@ fn blank() -> Show {
     start
 }
 
-/// Set LICHTWERK_SITE to a folder for the results.
+/// Set LICHTPULT_SITE to a folder for the results.
 fn make(r: &Rig) {
-    let Ok(dir) = std::env::var("LICHTWERK_SITE") else { return };
+    let Ok(dir) = std::env::var("LICHTPULT_SITE") else { return };
     std::fs::create_dir_all(&dir).unwrap();
     let (_h, live) = window(blank(), Vec2::new(1380.0, 860.0), 2.0, false);
     build(&live, r);
@@ -271,7 +271,7 @@ fn make(r: &Rig) {
 
 /// The three tabs, for the website and the README.
 fn tabs(l: Lang) {
-    let Ok(dir) = std::env::var("LICHTWERK_SITE") else { return };
+    let Ok(dir) = std::env::var("LICHTPULT_SITE") else { return };
     lang::speak(l);
     let dir = format!("{dir}/{}", if l == Lang::English { "en" } else { "de" });
     std::fs::create_dir_all(&dir).unwrap();
@@ -394,10 +394,10 @@ fn film() -> (Film, Arc<Live>) {
     (Film { h, at, frames: vec![] }, live)
 }
 
-/// Set LICHTWERK_README to a folder for the results.
+/// Set LICHTPULT_README to a folder for the results.
 #[test]
 fn readme_live() {
-    let Ok(dir) = std::env::var("LICHTWERK_README") else { return };
+    let Ok(dir) = std::env::var("LICHTPULT_README") else { return };
     let (mut f, _live) = film();
     f.h.get_by_label("Live").click();
     f.h.run_steps(3);
@@ -413,7 +413,7 @@ fn readme_live() {
 
 #[test]
 fn readme_colour() {
-    let Ok(dir) = std::env::var("LICHTWERK_README") else { return };
+    let Ok(dir) = std::env::var("LICHTPULT_README") else { return };
     let (mut f, _live) = film();
     f.h.get_by_label("Design").click();
     f.h.run_steps(3);
@@ -480,7 +480,7 @@ fn press(h: &mut Window, label: &str) {
 enum Of { All, Tabs, Window(&'static str, f32) }
 
 fn picture(h: &mut Window, name: &str, of: Of) {
-    let dir = format!("{}/{}", std::env::var("LICHTWERK_MANUAL").unwrap(), if lang::now() == Lang::English { "en" } else { "de" });
+    let dir = format!("{}/{}", std::env::var("LICHTPULT_MANUAL").unwrap(), if lang::now() == Lang::English { "en" } else { "de" });
     std::fs::create_dir_all(&dir).unwrap();
     std::thread::sleep(Duration::from_millis(400));
     // The pointer goes to the edge, which is cut off.
@@ -529,9 +529,9 @@ fn put_in(h: &mut Window, field: &str, value: &str) {
     h.run_steps(4);
 }
 
-/// Set LICHTWERK_MANUAL to a folder for the results.
+/// Set LICHTPULT_MANUAL to a folder for the results.
 fn manual(l: Lang) {
-    if std::env::var("LICHTWERK_MANUAL").is_err() { return }
+    if std::env::var("LICHTPULT_MANUAL").is_err() { return }
     lang::speak(l);
     let size = Vec2::new(1180.0, 760.0);
     let wide = Vec2::new(1400.0, 800.0);
@@ -607,7 +607,7 @@ fn manual(l: Lang) {
     picture(&mut h, "edit-page", Of::Tabs);
     press(&mut h, t("Done"));
 
-    use lichtwerk_core::midi::{Action, Binding, Control, How};
+    use lichtpult_core::midi::{Action, Binding, Control, How};
     let of = |n: &str| live.show().cues.values().find(|c| c.name == own(n)).unwrap().id;
     let pad = Some("Launchpad Mini".to_string());
     let faders = Some("nanoKONTROL2".to_string());
@@ -637,7 +637,7 @@ fn manual(l: Lang) {
     let (mut h, live) = club(wide);
     call(&live, "switch_cue", json!({ "cue": own("Verse"), "on": true, "fade": 0 }));
     let at = crate::tests::pretend_ai(vec![crate::tests::ai_uses("list_cues", json!({})), crate::tests::ai_uses("switch_cue", json!({ "cue": own("Chorus"), "on": true }))]);
-    let file = std::env::temp_dir().join(format!("lichtwerk-assistant-{}.json", uuid::Uuid::new_v4()));
+    let file = std::env::temp_dir().join(format!("lichtpult-assistant-{}.json", uuid::Uuid::new_v4()));
     let service = json!({ "id": "ollama", "name": "Ollama", "kind": "open_ai", "address": at, "model": "qwen3:32b", "models": ["qwen3:32b"] });
     std::fs::write(&file, json!({ "open": true, "services": [service], "chosen": "ollama" }).to_string()).unwrap();
     h.state_mut().as_mut().unwrap().remember_assistant(Some(file.clone()));

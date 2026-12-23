@@ -1,7 +1,7 @@
 //! What we write as MVR and GDTF comes back the same. All light types of the
 //! Open Fixture Library go through it if `OFL_ZIP` names the file.
 
-use lichtwerk_core::{patch::NewLights, *};
+use lichtpult_core::{patch::NewLights, *};
 use std::collections::BTreeMap;
 
 /// Offsets with their jobs, and what each value stands for. What channels do
@@ -73,12 +73,12 @@ fn one_each(types: Vec<Profile>) -> Show {
 }
 
 fn differences(s: &Show) -> (usize, Vec<String>) {
-    let (file, _) = lichtwerk_ofl::mvr(s).unwrap();
+    let (file, _) = lichtpult_ofl::mvr(s).unwrap();
     // For looking at it with other tools.
-    if let Some(dir) = std::env::var_os("LICHTWERK_PLANS") {
+    if let Some(dir) = std::env::var_os("LICHTPULT_PLANS") {
         std::fs::write(std::path::Path::new(&dir).join(format!("{}.mvr", s.fixtures[0].id)), &file).unwrap();
     }
-    let (back, _) = lichtwerk_ofl::stage("All", &file).unwrap();
+    let (back, _) = lichtpult_ofl::stage("All", &file).unwrap();
     assert_eq!(s.fixtures.len(), back.fixtures.len());
     let (mut all, mut wrong) = (0, vec![]);
     for (f, g) in s.fixtures.iter().zip(&back.fixtures) {
@@ -106,7 +106,7 @@ fn differences(s: &Show) -> (usize, Vec<String>) {
 #[test]
 fn the_library_comes_back() {
     let Some(zip) = std::env::var_os("OFL_ZIP") else { return };
-    let found = lichtwerk_ofl::read(&std::fs::read(zip).unwrap()).unwrap();
+    let found = lichtpult_ofl::read(&std::fs::read(zip).unwrap()).unwrap();
     let lights = found.types.len();
     let parts: Vec<_> = (0..8).map(|i| found.types.iter().skip(i).step_by(8).cloned().collect())
         .map(|c| std::thread::spawn(move || differences(&one_each(c)))).collect();
@@ -122,7 +122,7 @@ fn the_library_comes_back() {
 
 #[test]
 fn simple_lights_come_back() {
-    let s = one_each(lichtwerk_core::patch::generic());
+    let s = one_each(lichtpult_core::patch::generic());
     let (all, wrong) = differences(&s);
     assert!(all > 50 && wrong.is_empty(), "{all} {wrong:#?}");
 }

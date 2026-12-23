@@ -4,7 +4,7 @@
 //! between them; see os2l.org.
 
 use crate::{log::{Came, Kind}, Command, Live};
-use lichtwerk_core::{Os2lFrom, Show};
+use lichtpult_core::{Os2lFrom, Show};
 use serde_json::{json, Value as Json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -231,7 +231,7 @@ impl Os2l {
                 r.map_or_else(Came::Failed, Came::Done)
             }
             // "cmd" has numbers that each lighting program gives its own meaning.
-            _ => Came::Nothing("Lichtwerk does not use this message"),
+            _ => Came::Nothing("Lichtpult does not use this message"),
         }
     }
 
@@ -289,7 +289,7 @@ mod announce {
     }
 
     pub fn announce(port: u16, network: bool) -> Option<Announced> {
-        const NAME: &CStr = c"Lichtwerk";
+        const NAME: &CStr = c"Lichtpult";
         const KIND: &CStr = c"_os2l._tcp";
         const HERE: &CStr = c"localhost.";
         // Others in the network do not even see a service for this computer only.
@@ -309,9 +309,9 @@ mod announce {
     pub use crate::announce::Announced;
 
     pub fn announce(port: u16, network: bool) -> Option<Announced> {
-        // Several computers can run Lichtwerk.
+        // Several computers can run Lichtpult.
         let mark = uuid::Uuid::new_v4().simple().to_string()[..4].to_string();
-        let s = crate::announce::Service { name: format!("Lichtwerk {mark}"), kind: "_os2l._tcp".into(), host: format!("lichtwerk-{mark}"), port };
+        let s = crate::announce::Service { name: format!("Lichtpult {mark}"), kind: "_os2l._tcp".into(), host: format!("lichtpult-{mark}"), port };
         crate::announce::announce(s, network).ok()
     }
 }

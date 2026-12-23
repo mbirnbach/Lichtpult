@@ -3,7 +3,7 @@
 
 use super::{patch::capital, *};
 use crate::{lang::{self, t}, tf};
-use lichtwerk_ofl::{compare, Update, What};
+use lichtpult_ofl::{compare, Update, What};
 
 pub struct Newer {
     update: Update,
@@ -26,7 +26,7 @@ fn named(what: What, n: usize) -> String {
 }
 
 /// A line of the list. The words between the names are put in the language of the app.
-fn line(c: &lichtwerk_ofl::Change) -> String {
+fn line(c: &lichtpult_ofl::Change) -> String {
     match c.what {
         What::Address | What::Type | What::Name => if let Some((a, b)) = c.text.rsplit_once(" to ") {
             return tf!("{a} to {b}");
@@ -158,7 +158,7 @@ impl App {
 
     pub fn write_plan_to(&mut self, file: &Path) {
         self.flush();
-        let done = lichtwerk_ofl::mvr(&self.show).map_err(|e| capital(&lang::say(&e)))
+        let done = lichtpult_ofl::mvr(&self.show).map_err(|e| capital(&lang::say(&e)))
             .and_then(|(b, notes)| std::fs::write(file, b).map(|_| notes).map_err(|e| tf!("Not written: {e}")));
         match done {
             Ok(notes) => {

@@ -1,4 +1,4 @@
-# Tests and builds Lichtwerk for all systems.
+# Tests and builds Lichtpult for all systems.
 #
 # Publishing a release on GitHub starts it, and the finished downloads are added
 # to that release. Started by hand (Actions > Release > Run workflow), it does the
@@ -37,7 +37,7 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          echo "Lichtwerk $version"
+          echo "Lichtpult $version"
           if [ -n "$TAG" ] && [ "$TAG" != "v$version" ]; then
             echo "::error::The release is called $TAG, but Cargo.toml says $version. It has to be v$version."
             exit 1
@@ -92,8 +92,8 @@ jobs:
       - run: APPIMAGETOOL="$RUNNER_TEMP/appimagetool" APPIMAGE_RUNTIME="$RUNNER_TEMP/runtime" sh packaging/linux/build.sh deb appimage flatpak
       - name: Check the entry for the app menu
         run: |
-          desktop-file-validate packaging/linux/org.lichtwerk.app.desktop
-          appstreamcli validate --no-net target/stage/common/usr/share/metainfo/org.lichtwerk.app.metainfo.xml || echo "::warning::appstreamcli has remarks"
+          desktop-file-validate packaging/linux/app.lichtpult.Lichtpult.desktop
+          appstreamcli validate --no-net target/stage/common/usr/share/metainfo/app.lichtpult.Lichtpult.metainfo.xml || echo "::warning::appstreamcli has remarks"
       - uses: actions/upload-artifact@v7
         with:
           name: linux
@@ -122,10 +122,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb imagemagick mesa-vulkan-drivers udev
           sudo apt-get install -y ./dist/*.deb
-          udevadm verify /usr/lib/udev/rules.d/70-lichtwerk.rules || echo "::warning::udevadm has remarks"
-          lichtwerk --help
+          udevadm verify /usr/lib/udev/rules.d/70-lichtpult.rules || echo "::warning::udevadm has remarks"
+          lichtpult --help
           mkdir pictures
-          sh packaging/linux/try.sh pictures/deb.png lichtwerk-app crates/ofl/tests/files/stage.mvr
+          sh packaging/linux/try.sh pictures/deb.png lichtpult-app crates/ofl/tests/files/stage.mvr
           chmod +x dist/*.AppImage
           APPIMAGE_EXTRACT_AND_RUN=1 sh packaging/linux/try.sh pictures/appimage.png dist/*.AppImage crates/ofl/tests/files/stage.mvr
       - uses: actions/upload-artifact@v7
@@ -210,8 +210,8 @@ jobs:
       - name: Start the app from the disk image
         run: |
           hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/image" target/dist/*.dmg
-          codesign --verify --strict --verbose=2 "$RUNNER_TEMP/image/Lichtwerk.app"
-          "$RUNNER_TEMP/image/Lichtwerk.app/Contents/MacOS/lichtwerk-app" & p=$!
+          codesign --verify --strict --verbose=2 "$RUNNER_TEMP/image/Lichtpult.app"
+          "$RUNNER_TEMP/image/Lichtpult.app/Contents/MacOS/lichtpult-app" & p=$!
           sleep 15
           kill $p
           hdiutil detach -force "$RUNNER_TEMP/image"

@@ -1,7 +1,7 @@
 //! A show and newer versions of its stage plan.
 
-use lichtwerk_core::{patch::{generic, NewLights}, stage::Thing, *};
-use lichtwerk_ofl::{compare, mvr, stage, What};
+use lichtpult_core::{patch::{generic, NewLights}, stage::Thing, *};
+use lichtpult_ofl::{compare, mvr, stage, What};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
@@ -44,7 +44,7 @@ fn all() -> BTreeSet<What> {
     What::ALL.into_iter().collect()
 }
 
-fn told(u: &lichtwerk_ofl::Update) -> Vec<String> {
+fn told(u: &lichtpult_ofl::Update) -> Vec<String> {
     u.changes.iter().map(|c| format!("{:?} {}", c.what, c.text)).collect()
 }
 
@@ -63,7 +63,7 @@ fn a_plan_comes_back() {
     let (s, ids) = rig();
     let (file, notes) = mvr(&s).unwrap();
     assert_eq!(notes, ["2 lights have no height yet, so they are on the floor in the file. You can enter heights under Patch.", "Words, lines and pictures on the plan are not in the file."]);
-    if let Some(dir) = std::env::var_os("LICHTWERK_SHOTS") {
+    if let Some(dir) = std::env::var_os("LICHTPULT_SHOTS") {
         std::fs::write(std::path::Path::new(&dir).join("written.mvr"), &file).unwrap();
     }
     let (b, notes) = stage("Club", &file).unwrap();

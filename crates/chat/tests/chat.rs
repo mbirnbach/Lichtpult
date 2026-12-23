@@ -1,8 +1,8 @@
 //! Chats with services and programs that only pretend to be clever.
 
-use lichtwerk_chat::{keys::{Keys, Memory}, models, service::{Kind, Service}, Chat, Line, Mode, Step};
-use lichtwerk_core::{Cue, Page, Show};
-use lichtwerk_live::Live;
+use lichtpult_chat::{keys::{Keys, Memory}, models, service::{Kind, Service}, Chat, Line, Mode, Step};
+use lichtpult_core::{Cue, Page, Show};
+use lichtpult_live::Live;
 use serde_json::{json, Value as Json};
 use std::{sync::{atomic::{AtomicBool, Ordering}, mpsc::{channel, Receiver}, Arc}, time::{Duration, Instant}};
 use uuid::Uuid;
@@ -22,7 +22,7 @@ struct Desk { live: Arc<Live>, chat: Chat, allowed: Arc<AtomicBool>, keys: Arc<M
 fn desk() -> Desk {
     let (live, _) = Live::start(Arc::new(show()));
     let (allowed, keys) = (Arc::new(AtomicBool::new(true)), Arc::new(Memory::default()));
-    let folder = std::env::temp_dir().join(format!("lichtwerk-chat-{}", Uuid::new_v4()));
+    let folder = std::env::temp_dir().join(format!("lichtpult-chat-{}", Uuid::new_v4()));
     Desk { chat: Chat::new(live.clone(), allowed.clone(), keys.clone(), folder), live, allowed, keys }
 }
 

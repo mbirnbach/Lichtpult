@@ -2,7 +2,7 @@
 
 use super::{patch::capital, *};
 use crate::{lang::{self, say, t}, tf};
-use lichtwerk_core::take::{within, Pairs, Taken};
+use lichtpult_core::take::{within, Pairs, Taken};
 
 /// Of the two lists.
 const HIGH: f32 = 420.0;

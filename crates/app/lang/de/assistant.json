@@ -108,7 +108,7 @@
   "{name} does not start: {e}": "{name} startet nicht: {e}",
   "{name} has quit.": "{name} hat sich beendet.",
   "{name} is not signed in. Start it once in a terminal and sign in there.": "{name} ist nicht angemeldet. Starte es einmal in einem Terminal und melde dich dort an.",
-  "This version of {name} cannot use the tools of Lichtwerk. A newer one may help.": "Diese Version von {name} kann die Werkzeuge von Lichtwerk nicht nutzen. Eine neuere hilft vielleicht.",
+  "This version of {name} cannot use the tools of Lichtpult. A newer one may help.": "Diese Version von {name} kann die Werkzeuge von Lichtpult nicht nutzen. Eine neuere hilft vielleicht.",
   "The assistant cannot reach the lights: {e}": "Der Assistent erreicht die Lampen nicht: {e}",
   "The address should look like https://example.com/v1": "Die Adresse sollte so aussehen: https://example.com/v1",
   "With a key, the address has to start with https://, or others could read the key.": "Mit einem Schlüssel muss die Adresse mit https:// beginnen, sonst könnten andere den Schlüssel lesen."

@@ -2,14 +2,14 @@
 use crate::{lang::{self, k, say, t, tx, Lang}, tf};
 use crate::{icons::{self, Icon}, menu::{self, Action}, stage, theme::*};
 use eframe::egui::{self, ecolor::Hsva, *, Modifiers};
-use lichtwerk_core::*;
-use lichtwerk_core::feature::{part, Feature};
-use lichtwerk_core::list::Row;
-use lichtwerk_core::midi::{Action as Job, How};
-use lichtwerk_core::modify::MODIFIERS;
-use lichtwerk_core::render::{pulses, random_shutter};
-use lichtwerk_live::{mcp, midi::Midi, os2l::{self, Os2l}, osc, view, Command, Live};
-use lichtwerk_output::{Connection, Device, Inputs, Source, Wire};
+use lichtpult_core::*;
+use lichtpult_core::feature::{part, Feature};
+use lichtpult_core::list::Row;
+use lichtpult_core::midi::{Action as Job, How};
+use lichtpult_core::modify::MODIFIERS;
+use lichtpult_core::render::{pulses, random_shutter};
+use lichtpult_live::{mcp, midi::Midi, os2l::{self, Os2l}, osc, view, Command, Live};
+use lichtpult_output::{Connection, Device, Inputs, Source, Wire};
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -97,7 +97,7 @@ pub struct App {
     windows: windows::Windows,
     last: last::Last,
     /// Values of a light, and how many LEDs it has.
-    copied: Option<(FixtureLook, u16, lichtwerk_core::reuse::Copied)>,
+    copied: Option<(FixtureLook, u16, lichtpult_core::reuse::Copied)>,
     spread: Option<several::Spread>,
     lock: guard::Lock,
     /// What the keys act on in the Live page, and did that just change?
@@ -112,10 +112,10 @@ pub struct App {
     said: Option<(String, Vec<String>)>,
     /// Groups of cues that show only their name.
     closed: BTreeSet<Uuid>,
-    midi: Arc<lichtwerk_live::midi::Midi>,
+    midi: Arc<lichtpult_live::midi::Midi>,
     os2l: Arc<Os2l>,
     /// A message being changed: its place, how it was, and how it is now.
-    sending: Option<(usize, lichtwerk_core::midi::Sending, lichtwerk_core::midi::Sending)>,
+    sending: Option<(usize, lichtpult_core::midi::Sending, lichtpult_core::midi::Sending)>,
     pub(crate) midi_open: bool,
     /// Where clips were put.
     clips_at: Option<std::path::PathBuf>,
@@ -150,7 +150,7 @@ pub struct App {
 fn holds_types(path: &Path) -> bool {
     match path.extension().and_then(|e| e.to_str()) {
         Some("zip" | "gdtf") => true,
-        Some("json") => std::fs::read(path).is_ok_and(|b| lichtwerk_ofl::is_light_type(&b)),
+        Some("json") => std::fs::read(path).is_ok_and(|b| lichtpult_ofl::is_light_type(&b)),
         _ => false,
     }
 }
@@ -158,13 +158,13 @@ fn holds_types(path: &Path) -> bool {
 pub fn load(path: &Path) -> Result<(Show, Vec<String>), String> {
     let bytes = std::fs::read(path).map_err(|e| tf!("Cannot read {}: {e}", path.display()))?;
     if path.extension().is_some_and(|e| e == "json") {
-        return serde_json::from_slice(&bytes).map(|s| (s, vec![])).map_err(|e| tf!("Not a Lichtwerk show: {e}"));
+        return serde_json::from_slice(&bytes).map(|s| (s, vec![])).map_err(|e| tf!("Not a Lichtpult show: {e}"));
     }
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mvr")) {
-        return lichtwerk_ofl::stage(&name, &bytes);
+        return lichtpult_ofl::stage(&name, &bytes);
     }
-    lichtwerk_lightkey::import(&name, &bytes).map(|i| (i.show, i.warnings)).map_err(|e| tf!("Cannot open this file: {e}"))
+    lichtpult_lightkey::import(&name, &bytes).map(|i| (i.show, i.warnings)).map_err(|e| tf!("Cannot open this file: {e}"))
 }
 
 impl App {
@@ -176,8 +176,8 @@ impl App {
         let ai_allowed = Arc::new(AtomicBool::new(true));
         let mut services = vec![];
         if remote {
-            live.share_beat(Box::new(lichtwerk_link::Link::default()));
-            if let Some(dir) = lichtwerk_live::library::folder() {
+            live.share_beat(Box::new(lichtpult_link::Link::default()));
+            if let Some(dir) = lichtpult_live::library::folder() {
                 live.open_library(&dir);
             }
             let at = |port| std::net::SocketAddr::from(([127, 0, 0, 1], port));
@@ -295,7 +295,7 @@ impl App {
     fn save(&mut self, choose: bool) {
         let file = match &self.file {
             Some(f) if !choose => Some(f.clone()),
-            _ => rfd::FileDialog::new().add_filter(t("Lichtwerk show"), &["json"]).set_file_name(format!("{}.json", if self.show.name == "New show" { t("New show") } else { &self.show.name })).save_file(),
+            _ => rfd::FileDialog::new().add_filter(t("Lichtpult show"), &["json"]).set_file_name(format!("{}.json", if self.show.name == "New show" { t("New show") } else { &self.show.name })).save_file(),
         };
         if let Some(f) = file {
             self.save_to(&f);
@@ -373,7 +373,7 @@ impl App {
                 self.refresh();
             }
             Action::EditPage => self.set_editing(!self.editor.on),
-            Action::NewCue => self.new_cue("", None, lichtwerk_live::Place::Button(None)),
+            Action::NewCue => self.new_cue("", None, lichtpult_live::Place::Button(None)),
             Action::NewPage => {
                 self.flush();
                 let r = self.live.edit("New page", |s| Ok(s.add_page(t("New page"))));
@@ -447,7 +447,7 @@ impl App {
             return;
         }
         self.settings_open = !self.settings_open;
-        self.ports = lichtwerk_output::serial_ports();
+        self.ports = lichtpult_output::serial_ports();
     }
 
     fn dialogs(&mut self, ctx: &Context) {
@@ -563,7 +563,7 @@ impl App {
     fn start_view(&mut self, ui: &mut Ui, area: Rect) {
         let c = area.center();
         logo(ui, &self.icon, c - vec2(0.0, 50.0));
-        ui.painter().text(c + vec2(0.0, 24.0), Align2::CENTER_CENTER, t("Open a Lightkey project or a Lichtwerk show, or start with your lights."), FontId::proportional(16.0), TEXT);
+        ui.painter().text(c + vec2(0.0, 24.0), Align2::CENTER_CENTER, t("Open a Lightkey project or a Lichtpult show, or start with your lights."), FontId::proportional(16.0), TEXT);
         let ctx = ui.ctx().clone();
         if let Some(f) = self.last.again.clone() {
             let name = f.file_stem().unwrap_or_default().to_string_lossy().into_owned();
@@ -799,7 +799,7 @@ impl App {
     }
 
     /// The sliders of a page: whose, their values, and which.
-    fn page_sliders<'a>(&self, show: &'a Show, page: usize) -> Vec<(String, &'a lichtwerk_core::Modifiers, Modifier)> {
+    fn page_sliders<'a>(&self, show: &'a Show, page: usize) -> Vec<(String, &'a lichtpult_core::Modifiers, Modifier)> {
         view::sliders(show, page).into_iter().flat_map(|s| {
             // Other programs can move some that have no slider of their own.
             self.live.read(|e| MODIFIERS.iter().map(|m| m.0).filter(|m| s.of.values.contains_key(m) || e.modifier(s.of, *m) != m.neutral())
@@ -822,7 +822,7 @@ impl App {
         });
     }
 
-    fn slider(&mut self, ui: &mut Ui, name: &str, of: &lichtwerk_core::Modifiers, m: Modifier) {
+    fn slider(&mut self, ui: &mut Ui, name: &str, of: &lichtpult_core::Modifiers, m: Modifier) {
         let v = self.live.read(|e| e.modifier(of, m));
         let start = of.values.get(&m).copied().unwrap_or(m.neutral());
         let mut to = None;
@@ -1295,7 +1295,7 @@ impl App {
         }
         if ui.button(t("New list cue")).on_hover_text(t("Cues in the list run one after the other")).clicked() {
             let after = self.editor.cues.first().copied();
-            self.new_cue("", None, lichtwerk_live::Place::List(after));
+            self.new_cue("", None, lichtpult_live::Place::List(after));
         }
         if ui.button(t("New frame")).clicked() {
             self.new_frame();
@@ -1353,7 +1353,7 @@ impl App {
             self.learning = Some(Job::Preset { preset, how: How::Toggle });
         }
         if let Some(p) = button {
-            self.new_cue(&edit::preset_name(&show, &p), Some(vec![p]), lichtwerk_live::Place::Button(None));
+            self.new_cue(&edit::preset_name(&show, &p), Some(vec![p]), lichtpult_live::Place::Button(None));
         }
         if let Some(preset) = hit {
             self.run(Command::TogglePreset { preset });
@@ -1536,7 +1536,7 @@ impl App {
             let mut universe = self.source.universe();
             let mut kinds = vec![(Source::ArtNet { universe }, "Art-Net".to_string()), (Source::Sacn { universe }, "sACN".into()), (Source::EspNet { universe }, "ESP Net".into())];
             // Simple cables cannot tell when a frame begins.
-            kinds.extend(self.ports.iter().filter(|p| lichtwerk_output::likely(&p.1) == Device::Pro).map(|(port, about)| (Source::Usb { port: port.clone(), universe }, about.clone())));
+            kinds.extend(self.ports.iter().filter(|p| lichtpult_output::likely(&p.1) == Device::Pro).map(|(port, about)| (Source::Usb { port: port.clone(), universe }, about.clone())));
             let shown = kinds.iter().find(|k| k.0 == self.source).map_or(String::new(), |k| k.1.clone());
             let r = ComboBox::from_id_salt("dmx in").selected_text(shown).width(130.0).truncate().show_ui(ui, |ui| {
                 for (s, name) in kinds {
@@ -1584,7 +1584,7 @@ impl App {
             });
             r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, t("USB interface")));
             if self.port != before {
-                self.device = self.ports.iter().find(|p| p.0 == self.port).map_or(Device::Pro, |p| lichtwerk_output::likely(&p.1));
+                self.device = self.ports.iter().find(|p| p.0 == self.port).map_or(Device::Pro, |p| lichtpult_output::likely(&p.1));
             }
             ui.horizontal(|ui| {
                 let r = ComboBox::from_id_salt("device").selected_text(t(self.device.name())).width(210.0).show_ui(ui, |ui| {
@@ -1691,7 +1691,7 @@ impl App {
             }
             ui.label(RichText::new(match self.live.link_peers() {
                 None => t("Tempo and beat from Ableton Live, DJ and other music programs in your network.").into(),
-                Some(0) => t("No music program found yet. In Ableton Live, click Link at the top left. Until then Lichtwerk sets the tempo, and a program that joins takes it over.").into(),
+                Some(0) => t("No music program found yet. In Ableton Live, click Link at the top left. Until then Lichtpult sets the tempo, and a program that joins takes it over.").into(),
                 Some(1) => tf!("Connected to 1 program at {:.0} bpm.", self.live.read(|e| e.bpm)),
                 Some(n) => tf!("Connected to {n} programs at {:.0} bpm.", self.live.read(|e| e.bpm)),
             }).color(DIM));
@@ -1783,7 +1783,7 @@ impl App {
             if copy && !self.selected.is_empty() {
                 self.copy_values();
                 // An empty clipboard would swallow the paste.
-                ctx.copy_text("Lichtwerk light".into());
+                ctx.copy_text("Lichtpult light".into());
             }
             if paste && self.copied.is_some() {
                 self.paste_values();
@@ -1813,7 +1813,7 @@ impl App {
             if pressed(Key::Delete) || pressed(Key::Backspace) {
                 self.delete_selected();
             }
-            let g = lichtwerk_core::edit::GRID;
+            let g = lichtpult_core::edit::GRID;
             for (k, x, y) in [(Key::ArrowLeft, -g, 0.0), (Key::ArrowRight, g, 0.0), (Key::ArrowUp, 0.0, -g), (Key::ArrowDown, 0.0, g)] {
                 if pressed(k) {
                     self.nudge(x, y);

@@ -15,7 +15,7 @@ const root = dirname(fileURLToPath(import.meta.url));
 const books = join(root, '../docs/manual');
 const chrome = process.env.CHROME ?? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'].find(existsSync);
 if (!chrome) throw new Error('Chrome was not found. Set CHROME to its path.');
-const work = mkdtempSync(join(tmpdir(), 'lichtwerk-print-'));
+const work = mkdtempSync(join(tmpdir(), 'lichtpult-print-'));
 const same = (s) => s.replace(/\s+/g, ' ').trim();
 
 const only = process.argv[2];

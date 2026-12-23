@@ -1,13 +1,13 @@
-//! The whole library, if you have it: `OFL_ZIP=all.zip cargo test -p lichtwerk-ofl`.
+//! The whole library, if you have it: `OFL_ZIP=all.zip cargo test -p lichtpult-ofl`.
 
-use lichtwerk_core::{patch::NewLights, *};
+use lichtpult_core::{patch::NewLights, *};
 use std::{collections::BTreeMap, sync::Arc, time::Instant};
 
 #[test]
 fn every_light_of_the_library() {
     let Some(zip) = std::env::var_os("OFL_ZIP") else { return };
     let start = Instant::now();
-    let found = lichtwerk_ofl::read(&std::fs::read(zip).unwrap()).unwrap();
+    let found = lichtpult_ofl::read(&std::fs::read(zip).unwrap()).unwrap();
     println!("{} light types in {:?}, not read: {:#?}", found.types.len(), start.elapsed(), found.problems);
     let mut odd: Vec<String> = vec![];
     let mut resting: BTreeMap<String, usize> = BTreeMap::new();
@@ -21,7 +21,7 @@ fn every_light_of_the_library() {
         for (i, m) in p.modes.iter().enumerate() {
             modes += 1;
             // Every one can be the start of a type of one's own, with the same channels.
-            match lichtwerk_core::own::Own::read(p, i) {
+            match lichtpult_core::own::Own::read(p, i) {
                 Ok(own) => {
                     let new = own.build().map(|n| n.modes[0].channels.clone()).unwrap_or_default();
                     let one = m.channels.iter().all(|c| c.beams.iter().all(|b| *b == 0));

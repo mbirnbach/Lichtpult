@@ -1,15 +1,15 @@
 ; The installer for Windows. Used by build.ps1.
 [Setup]
 AppId={{6E0C2F5B-3C0D-4E0F-9B57-6D2B1B0A7C41}
-AppName=Lichtwerk
+AppName=Lichtpult
 AppVersion={#Version}
-AppVerName=Lichtwerk {#Version}
-AppPublisher=Lichtwerk
+AppVerName=Lichtpult {#Version}
+AppPublisher=Lichtpult
 VersionInfoVersion={#Version}
 SourceDir=..\..
 OutputDir=target\dist
-OutputBaseFilename=Lichtwerk-{#Version}-windows-x64-setup
-DefaultDirName={autopf}\Lichtwerk
+OutputBaseFilename=Lichtpult-{#Version}-windows-x64-setup
+DefaultDirName={autopf}\Lichtpult
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 ; For this person only, without an administrator. The installer offers "for all users" too.
@@ -22,8 +22,8 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern dynamic
 WizardSmallImageFile=packaging\windows\wizard.bmp
-SetupIconFile=assets\Lichtwerk.ico
-UninstallDisplayIcon={app}\Lichtwerk.exe
+SetupIconFile=assets\Lichtpult.ico
+UninstallDisplayIcon={app}\Lichtpult.exe
 CloseApplications=yes
 
 [Languages]
@@ -34,11 +34,11 @@ Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 
 [Files]
-Source: "target\stage\Lichtwerk\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
+Source: "target\stage\Lichtpult\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 
 [Icons]
-Name: "{autoprograms}\Lichtwerk"; Filename: "{app}\Lichtwerk.exe"
-Name: "{autodesktop}\Lichtwerk"; Filename: "{app}\Lichtwerk.exe"; Tasks: desktopicon
+Name: "{autoprograms}\Lichtpult"; Filename: "{app}\Lichtpult.exe"
+Name: "{autodesktop}\Lichtpult"; Filename: "{app}\Lichtpult.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\Lichtwerk.exe"; Description: "{cm:LaunchProgram,Lichtwerk}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Lichtpult.exe"; Description: "{cm:LaunchProgram,Lichtpult}"; Flags: nowait postinstall skipifsilent

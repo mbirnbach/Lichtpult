@@ -17,7 +17,7 @@ const head = ({ t, config, stamp, title = t.title, extra = '' }) => `<!doctype h
 ${extra}</head>`;
 
 const bar = (t, config, links, other = t.other.path) => `<header class="bar">
-<a class="mark" href="${t.path}" aria-label="Lichtwerk"><img src="/logo.svg" width="154" height="32" alt="Lichtwerk"></a>
+<a class="mark" href="${t.path}" aria-label="Lichtpult"><img src="/logo.svg" width="145" height="32" alt="Lichtpult"></a>
 <nav aria-label="${esc(t.nav.menu)}">${links}<a class="tongue" href="${other}" hreflang="${t.other.lang}" lang="${t.other.lang}" data-lang="${t.other.lang}">${t.other.label}</a></nav>
 </header>`;
 
@@ -39,7 +39,7 @@ const files = (config, os) => Object.entries(config.files[os]).map(([kind, f]) =
 export function page({ t, config, stamp, rigs }) {
   const here = config.url + t.path;
   const about = {
-    '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'Lichtwerk', url: here, description: t.description, inLanguage: t.lang,
+    '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'Lichtpult', url: here, description: t.description, inLanguage: t.lang,
     applicationCategory: 'MultimediaApplication', operatingSystem: 'macOS, Windows, Linux', license: 'https://www.gnu.org/licenses/gpl-3.0.html',
     offers: { '@type': 'Offer', price: 0, priceCurrency: 'EUR' },
   };
@@ -103,7 +103,7 @@ ${t.tour.map(part(t)).join('\n')}
 <section class="ai">
 <p class="quote">${esc(t.connect.ai.quote)}</p>
 <div><h2>${esc(t.connect.ai.h3)}</h2><p>${esc(t.connect.ai.text)}</p>
-<p class="cmd">${esc(t.connect.ai.others)}<code>claude mcp add --transport http lichtwerk http://127.0.0.1:21680/mcp</code></p></div>
+<p class="cmd">${esc(t.connect.ai.others)}<code>claude mcp add --transport http lichtpult http://127.0.0.1:21680/mcp</code></p></div>
 <img class="shot" src="${t.manual.path}pictures/assistant.webp" width="2768" height="1568" loading="lazy" decoding="async" alt="${esc(t.connect.ai.alt)}">
 </section>
 <section class="free">
@@ -132,7 +132,7 @@ ${foot(t, config)}
 const contents = (heads) => `<ol>${heads.filter((h) => h.level === 2).map((h) => `<li><a href="#${h.id}">${esc(h.text)}</a></li>`).join('')}</ol>`;
 
 /** The manual as a page: the contents stay beside it on wide screens. */
-export const manual = ({ t, config, stamp, book, other }) => `${head({ t, config, stamp, title: `Lichtwerk: ${t.manual.name}`, extra: `<meta name="description" content="${esc(t.manual.lead)}">
+export const manual = ({ t, config, stamp, book, other }) => `${head({ t, config, stamp, title: `Lichtpult: ${t.manual.name}`, extra: `<meta name="description" content="${esc(t.manual.lead)}">
 <link rel="canonical" href="${config.url}${t.manual.path}">
 <link rel="alternate" hreflang="${t.lang}" href="${config.url}${t.manual.path}">
 <link rel="alternate" hreflang="${t.other.lang}" href="${config.url}${other}">
@@ -158,9 +158,9 @@ ${book.chapters.filter(Boolean).map((c) => `<section>\n${c}\n</section>`).join('
 /** The same for paper. `pages` says on which page each heading is, once that is known. */
 export const paper = ({ t, config, book, pages = {} }) => `<!doctype html>
 <html lang="${t.lang}">
-<head><meta charset="utf-8"><title>Lichtwerk: ${esc(t.manual.name)}</title><link rel="stylesheet" href="print.css"></head>
+<head><meta charset="utf-8"><title>Lichtpult: ${esc(t.manual.name)}</title><link rel="stylesheet" href="print.css"></head>
 <body>
-<section class="front"><img class="icon" src="icon.svg" alt=""><h1>Lichtwerk</h1><p class="what">${esc(t.manual.name)}</p>
+<section class="front"><img class="icon" src="icon.svg" alt=""><h1>Lichtpult</h1><p class="what">${esc(t.manual.name)}</p>
 <img class="stage" src="stage.webp" alt="">
 <p class="version">${esc(t.manual.version.replace('{v}', config.version))}<br>${esc(config.url.replace('https://', ''))}</p></section>
 <section class="contents"><h2>${esc(t.manual.contents)}</h2>${book.heads.map((h) => `<p class="l${h.level}"><a href="#${h.id}"><span>${esc(h.text)}</span><i></i><b>${pages[h.id] ?? ''}</b></a></p>`).join('')}</section>
@@ -170,7 +170,7 @@ ${book.chapters.filter(Boolean).map((c) => `<section class="chapter">\n${c.repla
 </html>
 `;
 
-export const missing = ({ texts, config, stamp }) => `${head({ t: texts[0], config, stamp, title: 'Lichtwerk: 404', extra: '<meta name="robots" content="noindex">\n' })}
+export const missing = ({ texts, config, stamp }) => `${head({ t: texts[0], config, stamp, title: 'Lichtpult: 404', extra: '<meta name="robots" content="noindex">\n' })}
 <body class="plain">
 ${bar(texts[0], config, '')}
 <main>${texts.map((t) => `<section lang="${t.lang}"><h1>${esc(t.missing.h1)}</h1><p>${esc(t.missing.text)} <a href="${t.path}">${esc(t.missing.back)}</a></p></section>`).join('')}</main>
@@ -178,7 +178,7 @@ ${bar(texts[0], config, '')}
 </html>
 `;
 
-export const imprint = ({ t, config, stamp }) => `${head({ t, config, stamp, title: `Lichtwerk: ${t.foot.imprint}`, extra: '<meta name="robots" content="noindex">\n' })}
+export const imprint = ({ t, config, stamp }) => `${head({ t, config, stamp, title: `Lichtpult: ${t.foot.imprint}`, extra: '<meta name="robots" content="noindex">\n' })}
 <body class="plain">
 ${bar(t, config, '')}
 <main><h1>${t.foot.imprint}</h1><p>${config.imprint.map(esc).join('<br>')}</p><p>${esc(t.foot.privacy)}</p></main>

@@ -1,8 +1,8 @@
 //! Clips for Ableton Live, put where Live lists them by itself.
 
 use super::*;
-use lichtwerk_core::{clips, midi::LIVE_TRIGGERS};
-use lichtwerk_live::midi::OWN_INPUT;
+use lichtpult_core::{clips, midi::LIVE_TRIGGERS};
+use lichtpult_live::midi::OWN_INPUT;
 use std::{collections::BTreeMap, io, path::{Path, PathBuf}};
 
 /// Where Live keeps what belongs to its user, if it was ever used here.
@@ -30,7 +30,7 @@ fn write(to: &Path, files: &BTreeMap<(String, String), Vec<u8>>) -> io::Result<(
         std::fs::create_dir_all(&at)?;
         let mut file = at.join(name);
         if file.exists() {
-            file = at.join(format!("{} (Lichtwerk).mid", name.trim_end_matches(".mid")));
+            file = at.join(format!("{} (Lichtpult).mid", name.trim_end_matches(".mid")));
         }
         std::fs::write(file, content)?;
     }
@@ -57,7 +57,7 @@ impl App {
             }
         });
         if made > 0 {
-            ui.label(RichText::new(tf!("In Live they are under User Library > Lichtwerk. Send their track to \"{OWN_INPUT}\", channel {LIVE_TRIGGERS}. Update them when you add cues.")).color(DIM));
+            ui.label(RichText::new(tf!("In Live they are under User Library > Lichtpult. Send their track to \"{OWN_INPUT}\", channel {LIVE_TRIGGERS}. Update them when you add cues.")).color(DIM));
         }
     }
 
@@ -75,7 +75,7 @@ impl App {
             self.edited(r, "");
             return;
         }
-        let to = library.join("Lichtwerk").join(clips::file_name(&self.show.name));
+        let to = library.join("Lichtpult").join(clips::file_name(&self.show.name));
         match write(&to, &files) {
             Ok(()) => {
                 self.edited(r, &tf!("Made {} clips", files.len()));
@@ -95,7 +95,7 @@ mod tests {
 
     #[test]
     fn only_our_own_files_go() {
-        let dir = std::env::temp_dir().join(format!("lichtwerk-clips-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("lichtpult-clips-{}", uuid::Uuid::new_v4()));
         let mut s = Show::default();
         s.add_page("One");
         let red = s.add_button(0, "Red", vec![], None).unwrap();
@@ -108,7 +108,7 @@ mod tests {
         write(&dir, &clips::files(&s.make_clips())).unwrap();
         assert!(!dir.join("One/Red.mid").exists() && dir.join("One/Mine.mid").exists());
         assert_eq!(std::fs::read(dir.join("One/Blue.mid")).unwrap(), b"MThd mine too");
-        assert!(dir.join("One/Blue (Lichtwerk).mid").exists());
+        assert!(dir.join("One/Blue (Lichtpult).mid").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

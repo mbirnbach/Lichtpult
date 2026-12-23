@@ -1,6 +1,6 @@
 //! Effects for other lights, templates, finding presets and lights.
 
-use lichtwerk_core::{effect::*, patch::*, pattern::Pattern, *};
+use lichtpult_core::{effect::*, patch::*, pattern::Pattern, *};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 

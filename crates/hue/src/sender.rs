@@ -1,8 +1,8 @@
 //! Keeps the lights of one bridge as they should be, on a thread of its own.
 
 use crate::{api::{Area, Bridge, Contents, Kind, Problem}, dtls::Stream, plan::{Order, Planner, Want, EACH}, Color, Link, Look};
-use lichtwerk_core::{Channel, Function, Show};
-use lichtwerk_output::Output;
+use lichtpult_core::{Channel, Function, Show};
+use lichtpult_output::Output;
 use std::{
     collections::BTreeMap,
     io,

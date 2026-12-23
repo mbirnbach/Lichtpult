@@ -14,10 +14,10 @@ pub mod osc;
 pub mod view;
 
 use library::Library;
-use lichtwerk_core::{patch::LAST_UNIVERSE, *};
-use lichtwerk_hue::{Link, Sender};
-use lichtwerk_core::{feature::FEATURES, several::{between, Along}};
-use lichtwerk_output::Output;
+use lichtpult_core::{patch::LAST_UNIVERSE, *};
+use lichtpult_hue::{Link, Sender};
+use lichtpult_core::{feature::FEATURES, several::{between, Along}};
+use lichtpult_output::Output;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 use std::{
@@ -275,7 +275,7 @@ pub enum Guard {
     LiveOnly,
 }
 
-const LOCKED: &str = "Lichtwerk is locked";
+const LOCKED: &str = "Lichtpult is locked";
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     // A panic in one client must not take the lights down.
@@ -400,7 +400,7 @@ impl Live {
     }
 
     /// The Hue Bridges and how each is doing.
-    pub fn bridges(&self) -> Vec<(Link, lichtwerk_hue::State)> {
+    pub fn bridges(&self) -> Vec<(Link, lichtpult_hue::State)> {
         lock(&self.bridges).iter().map(|(l, s)| (l.clone(), s.state())).collect()
     }
 
@@ -411,7 +411,7 @@ impl Live {
             let same = old.iter().position(|o| o.0 == link).map(|i| old.remove(i));
             all.push(same.unwrap_or_else(|| {
                 let (live, id) = (Arc::downgrade(self), link.id.clone());
-                let spots = move || live.upgrade().map_or(vec![], |l| lichtwerk_hue::spots(&l.show(), &id));
+                let spots = move || live.upgrade().map_or(vec![], |l| lichtpult_hue::spots(&l.show(), &id));
                 (link.clone(), Sender::start(link, spots))
             }));
         }
@@ -847,7 +847,7 @@ impl Live {
     }
 
     /// The effects that a light shows right now. Values set by hand hide them.
-    pub fn copy_effects(&self, id: Uuid) -> lichtwerk_core::reuse::Copied {
+    pub fn copy_effects(&self, id: Uuid) -> lichtpult_core::reuse::Copied {
         let e = lock(&self.engine);
         let show = e.show();
         let mut on = e.active_presets();
@@ -955,7 +955,7 @@ impl Live {
     /// Follows Ableton Link instead of MIDI clock, or neither.
     pub fn set_link(&self, on: bool) -> Result<(), String> {
         if on && lock(&self.shared).source.is_none() {
-            return Err("Ableton Link is not part of this version of Lichtwerk".into());
+            return Err("Ableton Link is not part of this version of Lichtpult".into());
         }
         self.edit("Change Ableton Link", |s| {
             s.link = on;
@@ -1016,7 +1016,7 @@ impl Live {
             "bpm": (e.bpm * 100.0).round() / 100.0,
             "virtualdj": show.os2l,
             "midi_sent": show.midi_out,
-            "time_code": { "on": show.timecode, "now": self.timecode().map(|p| lichtwerk_core::timecode::written(p.at)) },
+            "time_code": { "on": show.timecode, "now": self.timecode().map(|p| lichtpult_core::timecode::written(p.at)) },
             "ableton_link": { "on": show.link, "starts_cuelist": show.link_start, "other_programs": lock(&self.shared).peers() },
             "hue_bridges": bridges.iter().map(|(l, s)| json!({ "name": l.name, "problem": s.problem, "fast": s.fast })).collect::<Vec<_>>(),
             "outputs": outputs.iter().map(|(name, problem)| json!({ "name": name, "problem": problem })).collect::<Vec<_>>(),
@@ -1421,7 +1421,7 @@ impl Live {
                 let mut shared = BTreeSet::new();
                 for (fx, beams, props) in set {
                     let whole = set_part(&show, fx, e.overrides.entry(fx.id).or_default(), beams, props);
-                    shared.extend(whole.iter().filter_map(lichtwerk_core::feature::Feature::of).filter_map(|x| FEATURES.iter().find(|f| f.0 == x)).map(|f| f.1));
+                    shared.extend(whole.iter().filter_map(lichtpult_core::feature::Feature::of).filter_map(|x| FEATURES.iter().find(|f| f.0 == x)).map(|f| f.1));
                 }
                 let whole = if shared.is_empty() { String::new() } else {
                     format!("; the LEDs share {}, so that changed for the whole light", shared.into_iter().collect::<Vec<_>>().join(" and "))

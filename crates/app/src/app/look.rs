@@ -2,8 +2,8 @@
 //! or comes in, and what controllers and other programs send.
 
 use super::*;
-use lichtwerk_core::midi::{Binding, Control};
-use lichtwerk_live::log::{Came, Entry, Kind};
+use lichtpult_core::midi::{Binding, Control};
+use lichtpult_live::log::{Came, Entry, Kind};
 
 const COLS: usize = 16;
 const CELL: Vec2 = vec2(38.0, 17.0);
@@ -252,7 +252,7 @@ fn channel(name: String) -> String {
 }
 
 /// The channels of each of these lights with their names.
-fn chosen(ui: &mut Ui, show: &Show, selected: &BTreeSet<Uuid>, out: &lichtwerk_core::engine::DmxFrame) {
+fn chosen(ui: &mut Ui, show: &Show, selected: &BTreeSet<Uuid>, out: &lichtpult_core::engine::DmxFrame) {
     let lights: Vec<&Fixture> = show.fixtures.iter().filter(|f| selected.contains(&f.id)).collect();
     if lights.is_empty() {
         ui.label(RichText::new(t("Select lights in the preview to see their values.")).color(DIM));

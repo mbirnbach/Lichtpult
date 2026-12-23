@@ -4,9 +4,9 @@
 use serde_json::{json, Value as Json};
 use std::{io::{BufRead, BufReader, Write}, path::Path, process::{Child, ChildStdin, Command, Stdio}, sync::mpsc::{channel, Receiver, RecvTimeoutError}, time::{Duration, Instant}};
 
-/// Under this name the program sees the tools of Lichtwerk. Not "lichtwerk",
+/// Under this name the program sees the tools of Lichtpult. Not "lichtpult",
 /// which people may have in the settings of the program already.
-pub const TOOLS: &str = "lichtwerk-app";
+pub const TOOLS: &str = "lichtpult-app";
 
 pub struct Program {
     child: Child,
@@ -64,10 +64,10 @@ impl Program {
         let hello = p.request("initialize", json!({
             "protocolVersion": 1,
             "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
-            "clientInfo": { "name": "lichtwerk", "title": "Lichtwerk", "version": env!("CARGO_PKG_VERSION") },
+            "clientInfo": { "name": "lichtpult", "title": "Lichtpult", "version": env!("CARGO_PKG_VERSION") },
         }), Some(Duration::from_secs(60)), &mut quiet)?;
         if hello["agentCapabilities"]["mcpCapabilities"]["http"] != true {
-            return Err(format!("This version of {name} cannot use the tools of Lichtwerk. A newer one may help."));
+            return Err(format!("This version of {name} cannot use the tools of Lichtpult. A newer one may help."));
         }
         let session = p.request("session/new", json!({
             "cwd": folder.to_string_lossy(),
