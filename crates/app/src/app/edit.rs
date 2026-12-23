@@ -750,6 +750,7 @@ impl App {
                     seconds(ui, t("Hold"), h);
                 }
             });
+            self.time_code(ui, cue);
             ui.checkbox(&mut cue.skip, t("Skip this cue"));
         }
         if let Some(fader) = fader {
@@ -840,6 +841,40 @@ fn slider_list(ui: &mut Ui, about: &str, m: &mut Sliders) {
     ui.add_space(4.0);
 }
 
+impl App {
+    /// When a song or film from another program gets to this cue.
+    fn time_code(&self, ui: &mut Ui, cue: &mut Cue) {
+        let now = self.live.timecode();
+        ui.horizontal(|ui| {
+            let mut on = cue.at.is_some();
+            if ui.checkbox(&mut on, t("At time code")).on_hover_text(t("For songs and films that another program plays")).changed() {
+                cue.at = on.then(|| now.map_or(0.0, |p| p.at));
+            }
+            let Some(at) = &mut cue.at else { return };
+            let key = ui.make_persistent_id((cue.id, "time code"));
+            let mut text = ui.data(|d| d.get_temp::<String>(key)).unwrap_or_else(|| timecode::written(*at));
+            let good = timecode::read(&text, now.map_or(25.0, |p| p.fps));
+            let r = ui.add(TextEdit::singleline(&mut text).desired_width(96.0).text_color_opt(good.is_none().then_some(ALERT)))
+                .on_hover_text(t("Hours, minutes and seconds, such as 1:02:03.5. Frames can come after another colon"));
+            r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, t("Time code of the cue")));
+            if r.has_focus() {
+                ui.data_mut(|d| d.insert_temp(key, text));
+            } else if r.lost_focus() {
+                ui.data_mut(|d| d.remove::<String>(key));
+                if let Some(t) = good {
+                    *at = t;
+                }
+            }
+            if ui.add_enabled(now.is_some(), egui::Button::new(tx("Now", "time code"))).on_hover_text(t("Takes the time the song is at")).on_disabled_hover_text(t("No time code is coming in")).clicked() {
+                *at = now.map_or(*at, |p| (p.at * 100.0).round() / 100.0);
+            }
+        });
+        if cue.at.is_some() && !self.show.timecode {
+            ui.label(RichText::new(t("This show does not follow time code yet. Switch it on under File, MIDI and keys.")).color(ALERT));
+        }
+    }
+}
+
 fn moved(page: &Page, cues: &BTreeSet<Uuid>, dx: f64, dy: f64) -> Vec<(Uuid, [f64; 4])> {
     page.buttons.iter().filter(|b| cues.contains(&b.cue)).map(|b| (b.cue, [b.rect[0] + dx, b.rect[1] + dy, b.rect[2], b.rect[3]])).collect()
 }
@@ -849,6 +884,7 @@ pub fn times(cue: &Cue) -> String {
     let n = |v: f64| format!("{} s", (v * 100.0).round() / 100.0);
     match (cue.skip, cue.hold) {
         (true, _) => t("skipped").into(),
+        _ if cue.at.is_some() => tf!("at {}, fade {}", timecode::written(cue.at.unwrap_or(0.0)), n(cue.fade_out)),
         (_, Some(h)) => tf!("hold {}, fade {}", n(h), n(cue.fade_out)),
         _ => tf!("fade {}", n(cue.fade_out)),
     }

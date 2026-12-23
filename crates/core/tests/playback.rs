@@ -5,7 +5,7 @@ use uuid::Uuid;
 const FIX: Uuid = Uuid::from_u128(1);
 
 fn ch(offset: u16, function: Function, ranges: Vec<DmxRange>) -> Channel {
-    Channel { offset, function, beams: vec![], ranges }
+    Channel { offset, function, beams: vec![], ranges, when: None }
 }
 fn full() -> Vec<DmxRange> {
     vec![DmxRange { from: 0, to: 255, ..Default::default() }]
@@ -84,7 +84,7 @@ fn add(s: &mut Show, n: u128, body: PresetBody, priority: i32, group: Option<u32
         flash: false,
         sticky: false,
         level: 1.0,
-        skip: false, startup: false, shutdown: false, guarded: false, modifiers: Default::default(),
+        skip: false, at: None, startup: false, shutdown: false, guarded: false, modifiers: Default::default(),
     });
     id
 }

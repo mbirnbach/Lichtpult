@@ -18,7 +18,7 @@ fn id(n: u128) -> Uuid {
 
 /// Three dimmers in a row; two pages; the second has a cuelist.
 fn show() -> Show {
-    let ch = Channel { offset: 0, function: Function::Dimmer, beams: vec![], ranges: vec![DmxRange { from: 0, to: 255, ..Default::default() }] };
+    let ch = Channel { offset: 0, function: Function::Dimmer, beams: vec![], ranges: vec![DmxRange { from: 0, to: 255, ..Default::default() }], when: None };
     let mode = Mode { name: None, footprint: 1, channels: vec![ch] };
     let mut s = Show { name: "Remote".into(), ..Show::default() };
     s.profiles.insert(id(1), Profile { id: id(1), manufacturer: "Test".into(), name: "Dimmer".into(), comments: None, columns: 0, pan_range: 0.0, tilt_range: 0.0, per_pixel: false, rings: vec![], modes: vec![mode] });
@@ -35,7 +35,7 @@ fn show() -> Show {
     for (n, name, preset) in [(30, "Front Lights", 20), (31, "Back", 21), (40, "001 Intro", 21), (41, "002 Verse", 22)] {
         s.cues.insert(id(n), Cue {
             id: id(n), name: name.into(), presets: vec![id(preset)], fade_in: 0.0, fade_out: 0.0, fade_in_curve: None, fade_out_curve: None, fade_in_parts: vec![], fade_out_parts: vec![], hold: None,
-            priority: [0; 3], group: (n >= 40).then_some(1), flash: false, sticky: false, level: 1.0, skip: false, startup: false, shutdown: false, guarded: false, modifiers: Default::default(),
+            priority: [0; 3], group: (n >= 40).then_some(1), flash: false, sticky: false, level: 1.0, skip: false, at: None, startup: false, shutdown: false, guarded: false, modifiers: Default::default(),
         });
     }
     s.palette = vec![PaletteNode::Group {

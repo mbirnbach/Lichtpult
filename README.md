@@ -49,9 +49,10 @@ controller with lit buttons, Ableton Live, VirtualDJ or a lighting desk. Effects
 
 ### Ask an AI
 
-AI assistants can connect to the open show. They know where each light hangs and what stands next to
-it, so you can ask for *"a warm light on the singer, and the back truss slowly turning blue"*. They work
-with the same tools as you, and undo takes everything back.
+A chat beside the stage knows where each light hangs and what stands next to it, so you can ask for
+*"a warm light on the singer, and the back truss slowly turning blue"*. Connect Claude, ChatGPT, Gemini,
+Mistral or a model on your own computer. It asks before it changes something, and undo takes changes to
+the show back. Without a service nothing is sent anywhere. Other AI programs can connect over MCP.
 
 ### Keep your Lightkey shows
 

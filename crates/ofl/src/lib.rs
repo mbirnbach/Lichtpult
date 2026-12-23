@@ -34,7 +34,8 @@ pub fn import(bytes: &[u8], manufacturer: Option<&str>) -> Result<Profile, Strin
     let j: Json = serde_json::from_slice(bytes).map_err(|e| format!("not a light type: {e}"))?;
     let name = j["name"].as_str().filter(|n| !n.trim().is_empty()).ok_or("the light type has no name")?;
     let modes = j["modes"].as_array().ok_or("the light type has no modes")?;
-    let mut r = Reader { pixels: Pixels::read(&j["matrix"]), j: &j, resting: vec![], pan: None, tilt: None };
+    let steady = steady(&j);
+    let mut r = Reader { pixels: Pixels::read(&j["matrix"]), j: &j, steady: &steady, resting: vec![], pan: None, tilt: None };
     let modes = modes.iter().map(|m| r.mode(m)).collect::<Result<Vec<_>, _>>()?;
     if modes.is_empty() {
         return Err("the light type has no modes".into());
@@ -61,11 +62,11 @@ pub fn import(bytes: &[u8], manufacturer: Option<&str>) -> Result<Profile, Strin
     })
 }
 
-/// "chauvet-dj" to "Chauvet Dj"
 /// Raise it when lights come out differently, so that a fresh download
 /// replaces what an older Lichtwerk made of the same file.
-const EDITION: u8 = 3;
+const EDITION: u8 = 4;
 
+/// "chauvet-dj" to "Chauvet Dj"
 fn title(key: &str) -> String {
     key.split(['-', '_']).map(|w| {
         let mut c = w.chars();
@@ -294,6 +295,8 @@ enum Hold {
 
 struct Reader<'a> {
     j: &'a Json,
+    /// Channels that others depend on, with only the values that leave those as they are.
+    steady: &'a Object,
     pixels: Pixels,
     /// Names of channels that stay at their default.
     resting: Vec<String>,
@@ -303,6 +306,18 @@ struct Reader<'a> {
 
 fn range(from: u8, to: u8, state: Option<String>, physical: Option<(f64, f64)>) -> DmxRange {
     DmxRange { from, to, state, physical }
+}
+
+/// Those values of channels that others depend on which change nothing there.
+fn steady(j: &Json) -> Object {
+    j["availableChannels"].as_object().into_iter().flatten().filter_map(|(k, ch)| {
+        let list = caps(ch);
+        let at = default_of(ch);
+        let rest = list.iter().find(|c| (c.from..=c.to).contains(&at)).filter(|_| list.iter().any(|c| c.j["switchChannels"].is_object()))?;
+        let mut ch = ch.clone();
+        ch["capabilities"] = list.iter().filter(|c| c.j["switchChannels"] == rest.j["switchChannels"]).map(|c| c.j.clone()).collect();
+        Some((k.clone(), ch))
+    }).collect()
 }
 
 /// How many bytes the numbers in a channel count in.
@@ -430,10 +445,10 @@ impl<'a> Reader<'a> {
             Some(true) => Hold::Own,
             Some(false) => Hold::Still,
         }).collect();
-        Ok(self.build(m["name"].as_str().map(String::from), &found, &fixed, self.degrees(m)))
+        Ok(self.build(m["name"].as_str().map(String::from), &list, &found, &fixed, self.degrees(m)))
     }
 
-    fn build(&mut self, name: Option<String>, found: &[Option<Slot<'a>>], fixed: &[Hold], zoom: (f64, f64)) -> Mode {
+    fn build(&mut self, name: Option<String>, keys: &[Option<String>], found: &[Option<Slot<'a>>], fixed: &[Hold], zoom: (f64, f64)) -> Mode {
         let kinds: Vec<&str> = found.iter().flatten().flat_map(|f| caps(f.j)).map(|c| c.kind).collect();
         let about = About {
             mixes: kinds.contains(&"ColorIntensity"),
@@ -444,6 +459,7 @@ impl<'a> Reader<'a> {
         };
         let mut wheels: BTreeMap<String, u8> = BTreeMap::new();
         let mut channels: Vec<Channel> = vec![];
+        let mut deciders: Vec<(&String, String, Vec<DmxRange>)> = vec![];
         for (i, f) in found.iter().enumerate() {
             let offset = i as u16;
             let Some(f) = f else {
@@ -451,8 +467,18 @@ impl<'a> Reader<'a> {
                 continue;
             };
             let hold = fixed.get(i).copied().unwrap_or_default();
-            let made = if hold != Hold::Free { vec![] } else { self.jobs(f, &about, &mut wheels) };
-            let own = if hold == Hold::Still { vec![] } else { own::jobs(f, &made) };
+            let made = match hold {
+                Hold::Free => self.jobs(f, &about, &mut wheels),
+                Hold::Own => vec![],
+                Hold::Still => match keys.get(i).and_then(Option::as_ref).and_then(|k| self.steady.get(k)) {
+                    Some(j) => self.jobs(&Slot { name: f.name.clone(), j, fine: 0, beams: f.beams.clone() }, &about, &mut wheels),
+                    None => vec![],
+                },
+            };
+            let own = own::jobs(f, &made);
+            if let (Hold::Still, Some(key), Some((Function::Extra(setting), ranges))) = (hold, keys.get(i).and_then(Option::as_ref), own.iter().find(|o| matches!(o.0, Function::Extra(_)))) {
+                deciders.push((key, setting.clone(), ranges.clone()));
+            }
             let made: Vec<_> = own.into_iter().chain(made).collect();
             if made.is_empty() {
                 let quiet = f.fine > 0 || caps(f.j).iter().all(|c| matches!(c.kind, "NoFunction" | "Maintenance"));
@@ -464,7 +490,17 @@ impl<'a> Reader<'a> {
                 let v = default_of(f.j);
                 channels.push(rest(offset, if f.fine > 0 { 0 } else { v }));
             }
-            channels.extend(made.into_iter().map(|(function, ranges)| Channel { offset, function, beams: f.beams.clone(), ranges }));
+            channels.extend(made.into_iter().map(|(function, ranges)| Channel { offset, function, beams: f.beams.clone(), ranges, when: None }));
+        }
+        own::tell_apart(&mut channels);
+        for (key, setting, choices) in &deciders {
+            // Only if the setting still has its name.
+            if channels.iter().any(|c| c.function == Function::Extra(setting.clone()) && c.ranges == *choices) {
+                for (i, k) in keys.iter().enumerate() {
+                    let Some(k) = k.as_ref().filter(|k| self.switched(k).is_some_and(|s| s.0 == *key)) else { continue };
+                    channels.extend(self.others(i as u16, key, k, setting, choices, &about, &mut wheels));
+                }
+            }
         }
         own::tell_apart(&mut channels);
         // A fine half works only with a coarse one that uses its whole range.
@@ -475,6 +511,32 @@ impl<'a> Reader<'a> {
             }
         }
         Mode { name, footprint: found.len() as u16, channels }
+    }
+
+    /// What a channel is while a setting is something else than usual.
+    fn others(&mut self, offset: u16, decider: &str, key: &str, setting: &str, choices: &[DmxRange], about: &About, wheels: &mut BTreeMap<String, u8>) -> Vec<Channel> {
+        let Some((_, usual)) = self.switched(key) else { return vec![] };
+        let all = caps(&self.j["availableChannels"][decider]);
+        let mut by: Vec<(&str, Vec<String>)> = vec![];
+        for r in choices {
+            let (Some(name), Some(cap)) = (&r.state, all.iter().find(|c| (c.from, c.to) == (r.from.min(r.to), r.from.max(r.to)))) else { continue };
+            let Some(to) = cap.j["switchChannels"][key].as_str().filter(|t| *t != usual) else { continue };
+            match by.iter_mut().find(|b| b.0 == to) {
+                Some(b) => b.1.push(name.clone()),
+                None => by.push((to, vec![name.clone()])),
+            }
+        }
+        let found: Vec<(Slot, Vec<String>)> = by.into_iter().filter_map(|(to, choices)| Some((self.find(to, 1)?, choices))).collect();
+        found.into_iter().flat_map(|(f, choices)| {
+            let made = self.jobs(&f, about, wheels);
+            let own = own::jobs(&f, &made);
+            let when = Some(When { setting: setting.into(), choices });
+            let mut out: Vec<Channel> = own.into_iter().chain(made).map(|(function, ranges)| Channel { offset, function, beams: f.beams.clone(), ranges, when: when.clone() }).collect();
+            if out.is_empty() {
+                out.push(Channel { when, ..rest(offset, if f.fine > 0 { 0 } else { default_of(f.j) }) });
+            }
+            out
+        }).collect()
     }
 
     fn degrees(&self, m: &Json) -> (f64, f64) {
@@ -817,7 +879,7 @@ fn count(wheels: &BTreeMap<String, u8>, kind: char) -> u8 {
 }
 
 fn rest(offset: u16, value: u8) -> Channel {
-    Channel { offset, function: Function::Unsupported("Fixed".into()), beams: vec![], ranges: vec![range(value, value, None, None)] }
+    Channel { offset, function: Function::Unsupported("Fixed".into()), beams: vec![], ranges: vec![range(value, value, None, None)], when: None }
 }
 
 fn off(c: &Cap) -> bool {

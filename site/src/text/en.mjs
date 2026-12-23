@@ -86,7 +86,7 @@ export default {
     repo: 'Source code on GitHub',
     repoSoon: 'The source code goes public on GitHub together with the first version.',
     notYet: 'Not in there yet',
-    missing: 'RDM, the Stage-Profi interface and MIDI time code. Many interfaces and Philips Hue have so far been tried only with simulated devices.',
+    missing: 'RDM and the Stage-Profi interface. Many interfaces and Philips Hue have so far been tried only with simulated devices.',
   },
   download: {
     h2: 'Download',

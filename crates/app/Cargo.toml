@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+lichtwerk-chat.workspace = true
 lichtwerk-core.workspace = true
 lichtwerk-lightkey.workspace = true
 lichtwerk-link.workspace = true

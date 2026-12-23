@@ -86,7 +86,7 @@ export default {
     repo: 'Quellcode auf GitHub',
     repoSoon: 'Der Quellcode erscheint zusammen mit der ersten Version auf GitHub.',
     notYet: 'Noch nicht dabei',
-    missing: 'RDM, das Interface Stage-Profi und MIDI-Timecode. Viele Interfaces und Philips Hue wurden bisher nur mit nachgebauten Geräten ausprobiert.',
+    missing: 'RDM und das Interface Stage-Profi. Viele Interfaces und Philips Hue wurden bisher nur mit nachgebauten Geräten ausprobiert.',
   },
   download: {
     h2: 'Download',

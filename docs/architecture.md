@@ -23,6 +23,7 @@ thread, so a slow window does not disturb the output.
 | `output` | DMX protocols. |
 | `hue` | Philips Hue Bridges in the local network: finding, linking, sending. |
 | `live` | Runs the engine at 40 frames/s on its own thread. Commands, MIDI, OSC, MCP. |
+| `chat` | The chat with an AI: services, programs, keys, and asking the operator first. |
 | `link` | Ableton Link, with Ableton's library (GPL). |
 | `app` | The desktop app, `lichtwerk-app`. |
 | `cli` | `lichtwerk` command, including `serve` for running without a window. |
@@ -210,6 +211,10 @@ thread, so a slow window does not disturb the output.
   Reading looks for the same id first, then the same name, for a cue also on another page.
 - **The control log costs nothing while closed** (`live/log.rs`): the text is only made when someone
   looks. It keeps the last 1000 messages. Ticks of a MIDI clock stay out; they would bury all else.
+- **MIDI time code picks the last cue whose time has passed** (`live/timecode.rs`, `follow_timecode`).
+  `Session::timed` remembers which one that was, so it acts only when that changes and `Go` works in
+  between. Eight messages make a time, which is seven quarter frames old when it is complete. Only
+  running time counts; full-frame messages (a jump while stopped) are not used.
 - **Clips for Ableton Live are notes on channel 16** whose velocity tells them apart once the 128
   notes are used up (`clips.rs`). Which clip has which note is part of the show, so sets stay right.
 - **MIDI on macOS needs the main thread.** New devices are only reported to the thread that
@@ -217,6 +222,16 @@ thread, so a slow window does not disturb the output.
 - **AI connects over MCP**, at `http://127.0.0.1:21680/mcp`. It has no password, so it only
   listens on this computer and refuses requests from web pages. The app has a switch that
   lets AI look but not change anything, neither the lights nor the show.
+- **The chat uses the same tools**, called directly. It speaks two protocols itself, Claude's Messages API
+  and the chat completions of OpenAI and most others, with `ureq` like the rest of the app: one small
+  client for all of them, instead of an SDK for each. Programs such as Claude Code speak the Agent Client
+  Protocol. They get the tools over MCP too, at an address of their own that contains a random part.
+- **Asking happens in the chat, not in the AI.** `mcp::weight` says how much a tool can upset, and the
+  thread that wants to use it waits for the operator. What a program wants to do with tools of its own
+  always asks, if the program reports it.
+- **Keys of services are kept by the system**: keychain, Credential Manager, or `secret-tool` on Linux.
+  Where that fails, they are forgotten at the end. They are never written to a file, and never sent over
+  plain HTTP to another computer.
 
 ## Proposed, not built
 

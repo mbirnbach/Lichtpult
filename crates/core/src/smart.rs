@@ -43,7 +43,7 @@ pub fn inside(universe: u16) -> bool {
 
 impl Kind {
     pub fn profile(self) -> Profile {
-        let whole = |offset, function| Channel { offset, function, beams: vec![], ranges: vec![DmxRange { from: 0, to: 255, ..Default::default() }] };
+        let whole = |offset, function| Channel { offset, function, beams: vec![], ranges: vec![DmxRange { from: 0, to: 255, ..Default::default() }], when: None };
         let color = |c: &str| Function::Color(c.into());
         let (id, name, mut channels) = match self {
             Kind::Color => (0, "Color light", vec![whole(2, color("Red")), whole(3, color("Green")), whole(4, color("Blue"))]),

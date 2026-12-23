@@ -224,6 +224,7 @@ In der Mitte siehst du kurze Meldungen und wie viele Lampen von Hand gesetzt sin
 | **Freeze** | Hält das Licht so fest, wie es ist |
 | **Blackout** | Dimmt alles auf null |
 | **Verbindungen** | Zeigt, wohin das Licht geht und was es steuert |
+| **Assistent** | Blendet den Chat mit einer KI ein oder aus |
 | **Palette** | Blendet die Palette ein oder aus |
 | **Sperren** | Schützt die Show vor Änderungen |
 
@@ -648,6 +649,17 @@ Mit Tastenbelegungen können dieselben Tasten bei einem anderen Song oder für e
 
 Alle Effekte und Sequenzen, die auf **Im Beat** stehen, folgen jetzt der Musik. Mit **Cueliste mit der Musik starten und stoppen** startet und stoppt auch die gerade gezeigte Cueliste zusammen mit dem Song. Schalte dafür in Ableton Live **Start Stop Sync** ein.
 
+### Songs und Filme mit Timecode
+
+Timecode sagt anderen Programmen, an welcher Stelle ein Song oder Film gerade ist, auf den Bruchteil einer Sekunde genau. Kann dein Musik- oder Videoprogramm MIDI-Timecode senden, folgt ihm eine Cueliste. Such in seinen MIDI-Einstellungen nach „MTC“. Ableton Live kann ihn nicht senden, nimm dort Clips.
+
+1. Schick im anderen Programm den MIDI-Timecode an **Lichtwerk Input**. Unter Windows brauchst du dafür ein virtuelles MIDI-Kabel, das ist ein kleines Zusatzprogramm.
+2. Öffne in Lichtwerk **Datei > MIDI und Tasten** und setz den Haken bei **Cuelisten folgen dem MIDI-Timecode**. Während der Song läuft, siehst du dort seine Zeit.
+3. Klick auf **Seite bearbeiten**, wähle einen Cue in der Liste und setz den Haken bei **Bei Timecode**.
+4. Gib die Zeit ein, zum Beispiel 0:01:23.5. Oder spiel den Song ab und klick im richtigen Moment auf **Jetzt**.
+
+Kommt der Song bei dieser Zeit an, geht der Cue an. Springst du an eine andere Stelle im Song, geht Lichtwerk zu dem Cue, der dort hingehört. Stoppt der Song, bleibt das Licht, wie es ist. Dazwischen kannst du weiter **Go** benutzen: Der nächste Cue mit einer Zeit übernimmt dann wieder.
+
 ### Clips für Ableton Live
 
 Lichtwerk kann für jeden Cue einen Clip machen. Diese Clips legst du in dein Set in Ableton Live, und das Licht folgt dem Song.
@@ -682,11 +694,43 @@ Programme, die OSC sprechen, können Lichtwerk steuern, aber nur, wenn sie auf d
 
 Den Port findest du unter **Verbindungen** bei **Fernsteuerung**.
 
-### KI-Assistenten
+### Der Assistent
 
-Ein KI-Assistent auf deinem Computer kann dir bei der Show helfen, wenn er MCP kann. Das ist ein verbreiteter Weg, auf dem Assistenten mit Programmen arbeiten. Die Adresse dafür steht unter **Verbindungen** bei **Fernsteuerung**.
+![Der Assistent neben der Bühne fragt, bevor er einen Cue einschaltet](pictures/de/assistant.webp)
 
-Der Assistent sieht, wo deine Lampen hängen und was sie können. Du kannst zum Beispiel um „ein warmes Licht auf die Sängerin“ bitten oder sagen: „Trag diese Lampe nach ihrer Anleitung ein.“ Was er tut, kannst du rückgängig machen wie deine eigenen Änderungen. Wenn er nichts ändern soll, nimm den Haken bei **KI darf das Licht ändern** weg.
+Der Assistent ist ein Chat mit einer KI neben deiner Bühne. Er sieht, wo deine Lampen hängen und was sie können. Bitte ihn zum Beispiel um „ein warmes Licht auf die Sängerin“ oder frag ihn, was ein Cue macht. Du brauchst ihn für nichts: Ohne einen Dienst sendet Lichtwerk nichts an eine KI.
+
+Zum Öffnen klickst du oben rechts auf **Assistent**. Beim ersten Mal wählst du, wer antwortet:
+
+- **Mit eigenem Schlüssel:** Claude, ChatGPT, Gemini, Mistral, OpenRouter oder **Anderer Dienst**. Den Schlüssel bekommst du auf der Website des Dienstes. Die meisten verlangen Geld für das, was du nutzt, unabhängig von einem Abo für ihre Chat-App. Füge den Schlüssel ein und klick auf **Verbinden**.
+- **Auf diesem Computer:** die kostenlosen Programme Ollama und LM Studio. Nichts verlässt den Computer, aber er muss stark sein. Nimm ein Modell, das Werkzeuge (Tools) benutzen kann, und gib ihm in den Einstellungen des Programms einen großen Kontext, 32.000 oder mehr. Sonst vergisst es die Hälfte von dem, was es braucht.
+- **Mit einem Assistenten, den du schon nutzt:** Claude Code, Codex und andere. Sie nutzen ihre eigene Anmeldung und sind für Leute gemacht, die programmieren. Manche können auch Dateien auf deinem Computer lesen.
+
+Was du schreibst, geht an den Dienst, den du wählst, zusammen mit dem, was der Assistent in deiner Show nachsieht, zum Beispiel die Namen von Lampen und Cues. Frag in der Schule oder bei der Arbeit vorher, ob du ihn benutzen darfst.
+
+Wenn du vorher Lampen auswählst, kannst du „diese Lampen“ sagen. Mit Enter schickst du ab, mit Umschalt+Enter beginnst du eine neue Zeile.
+
+**Wann er fragt:**
+
+Oben im Chat wählst du, wie viel er darf:
+
+| Auswahl | Was das heißt |
+|---|---|
+| **Vor jeder Änderung fragen** | Ohne dein Ja ändert sich nichts. So fängt er an |
+| **Nur bei Wichtigem fragen** | Er fragt, bevor er etwas löscht oder etwas für alle Lampen ändert |
+| **Nie fragen** | Alles, was er tut, ist sofort auf den Lampen. Besser nicht während einer Show |
+
+**Alles erlauben** gilt, bis die Antwort fertig ist. **Antwort stoppen** beendet sie sofort. Änderungen an der Show kannst du rückgängig machen wie deine eigenen.
+
+Eine KI macht Fehler. Nimm **Ausprobieren**, wenn du ihre Ideen vor dem Publikum sehen willst.
+
+Dein Schlüssel liegt bei den Passwörtern des Computers, nicht in der Show. Unter Linux braucht es dafür das Programm `secret-tool` aus dem Paket `libsecret-tools`. Fehlt es, fragt Lichtwerk nach jedem Start wieder nach dem Schlüssel. Solange Lichtwerk gesperrt ist, ist der Assistent geschlossen.
+
+### KI-Programme außerhalb von Lichtwerk
+
+Auch ein KI-Assistent außerhalb von Lichtwerk kann mit der offenen Show arbeiten, wenn er MCP kann. Das ist ein verbreiteter Weg, auf dem Assistenten mit Programmen arbeiten. Die Adresse dafür steht unter **Verbindungen** bei **Fernsteuerung**. Er fragt in Lichtwerk nicht, bevor er etwas ändert.
+
+Wenn keine KI etwas ändern soll, nimm den Haken bei **KI darf das Licht ändern** weg. Das gilt auch für den Assistenten in Lichtwerk.
 
 ## Umstieg von Lightkey
 
@@ -704,9 +748,9 @@ Das ist neu:
 
 - Lichtwerk läuft auch auf Linux und Windows.
 - Es liest GDTF-Dateien der Hersteller und liest und schreibt Bühnenpläne als MVR-Dateien.
-- KI-Assistenten können mit der offenen Show arbeiten.
+- Ein Assistent im Fenster hilft bei der Show, wenn du einen KI-Dienst verbindest. Auch andere KI-Programme können mit der offenen Show arbeiten.
 
-Das fehlt zurzeit: MIDI-Timecode und das Interface Stage-Profi. Unter Windows und Linux werden manche Bühnenbilder aus Lightkey-Projekten nicht angezeigt.
+Das fehlt zurzeit: das Interface Stage-Profi und RDM, mit dem man Lampen vom Computer aus einstellt.
 
 ## Wenn etwas nicht klappt
 
@@ -784,6 +828,7 @@ Auf dem Mac drückst du in diesen Tabellen Cmd statt Strg. Nur `Strg+Tab` ist au
 | `Strg+,` | **Verbindungen** |
 | `Strg+Umschalt+M` | **MIDI und Tasten** |
 | `Strg+Umschalt+L` | Neues Fenster mit Live-Seite |
+| `Strg+I` | Assistent ein- oder ausblenden |
 | `Strg+W` | Dieses Fenster schließen |
 | `Strg+F` oder `F11` | Vollbild an oder aus |
 | `Strg+Q` | Beenden |

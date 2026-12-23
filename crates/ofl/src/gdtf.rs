@@ -53,11 +53,12 @@ fn import(text: &str) -> Result<Light, String> {
     let (mut modes, mut resting) = (vec![], vec![]);
     let (mut pan, mut tilt, mut split) = (None, None, false);
     for (name, p) in &parts {
-        let mut r = Reader { j: &p.wheels, pixels: Pixels::default(), resting: std::mem::take(&mut resting), pan, tilt };
+        let none = Default::default();
+        let mut r = Reader { j: &p.wheels, steady: &none, pixels: Pixels::default(), resting: std::mem::take(&mut resting), pan, tilt };
         let slots: Vec<Option<Slot>> = p.slots.iter().map(|s| s.as_ref().map(|(i, fine, beams)| {
             Slot { name: p.channels[*i].0.clone(), j: &p.channels[*i].1, fine: *fine, beams: beams.clone() }
         })).collect();
-        modes.push(r.build(Some(name.to_string()), &slots, &[], (10.0, 60.0)));
+        modes.push(r.build(Some(name.to_string()), &[], &slots, &[], (10.0, 60.0)));
         (resting, pan, tilt) = (r.resting, r.pan, r.tilt);
         split |= p.starts.len() > 1;
     }

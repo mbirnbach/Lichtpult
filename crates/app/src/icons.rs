@@ -5,7 +5,7 @@ use eframe::egui::*;
 use std::f32::consts::TAU;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Icon { Bulb, Snow, Eye, Undo, Keep, List, Plug, Lock, Unlock, Folder, Steps, Effect, Note, Back, Next, Pause, Play, Stop }
+pub enum Icon { Bulb, Snow, Eye, Undo, Keep, List, Plug, Lock, Unlock, Folder, Steps, Effect, Note, Chat, Back, Next, Pause, Play, Stop }
 
 /// A small cross that takes something away. Call `widget_info` on it to say what.
 pub fn cross(ui: &mut Ui) -> Response {
@@ -116,6 +116,12 @@ pub fn paint(p: &Painter, icon: Icon, at: Pos2, s: f32, c: Color32) {
             closed(&[(-5.4, -6.8), (5.4, -6.8), (5.4, 6.8), (-5.4, 6.8)]);
             for y in [-3.4, 0.0, 3.4] {
                 line(&[(-2.6, y), (2.6, y)]);
+            }
+        }
+        Icon::Chat => {
+            closed(&[(-6.8, -5.8), (6.8, -5.8), (6.8, 3.4), (-0.8, 3.4), (-4.2, 6.8), (-4.2, 3.4), (-6.8, 3.4)]);
+            for x in [-3.2, 0.0, 3.2] {
+                p.circle_filled(t(x, -1.2), 1.0 * k, c);
             }
         }
         Icon::Play => solid(&[(-4.0, -6.2), (6.2, 0.0), (-4.0, 6.2)]),

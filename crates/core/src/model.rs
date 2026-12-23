@@ -246,6 +246,17 @@ pub struct Channel {
     #[serde(default)]
     pub beams: Vec<u16>,
     pub ranges: Vec<DmxRange>,
+    /// It has this job only then, instead of those it has always.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<When>,
+}
+
+/// While a setting of the light is one of these choices, such as a program
+/// that makes the dimmer its speed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct When {
+    pub setting: String,
+    pub choices: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -468,6 +479,9 @@ pub struct Cue {
     /// One cue of the group is always on: it can be replaced, not switched off.
     pub sticky: bool,
     pub level: f64,
+    /// The time code at which a cuelist goes there, in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<f64>,
     /// A cuelist passes over it.
     #[serde(default)]
     pub skip: bool,
@@ -563,6 +577,9 @@ pub struct Show {
     /// Take the tempo from MIDI clock.
     #[serde(default)]
     pub midi_clock: bool,
+    /// Cuelists follow MIDI time code.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timecode: bool,
     /// Follow the tempo and beat of music programs over Ableton Link.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub link: bool,

@@ -27,6 +27,7 @@ pub mod smart;
 pub mod stage;
 pub mod swap;
 pub mod take;
+pub mod timecode;
 
 pub use engine::Engine;
 pub use model::*;

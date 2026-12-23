@@ -247,7 +247,7 @@ impl Reader {
                 offset: int(c, "channel").clamp(0, 511) as u16,
                 function,
                 beams: c.get("beamIndexes").map(Node::indexes).unwrap_or_default(),
-                ranges,
+                ranges, when: None
             });
         }
         out.sort_by_key(|c| c.offset);
@@ -1396,7 +1396,7 @@ impl Reader {
             group,
             flash,
             sticky: false,
-            skip: false,
+            skip: false, at: None,
             // Lightkey has this for buttons only.
             startup: !listed && n.get("activateAtStartup").and_then(Node::bool).unwrap_or(false),
             shutdown: !listed && flag(n, "activateAtShutdown"),
@@ -1893,9 +1893,9 @@ mod tests {
     fn settings_people_named() {
         let (mut r, _) = reader(&[]);
         let range = |from, to, state: Option<&str>, more: bool| DmxRange { from, to, state: state.map(String::from), physical: more.then_some((0.0, 1.0)) };
-        let channel = |offset, name: &str, ranges| Channel { offset, function: Function::Extra(name.into()), beams: vec![], ranges };
+        let channel = |offset, name: &str, ranges| Channel { offset, function: Function::Extra(name.into()), beams: vec![], ranges, when: None };
         let channels = vec![
-            Channel { offset: 0, function: Function::Dimmer, beams: vec![], ranges: vec![range(0, 255, None, false)] },
+            Channel { offset: 0, function: Function::Dimmer, beams: vec![], ranges: vec![range(0, 255, None, false)], when: None },
             channel(1, "Pattern", vec![range(0, 0, None, false), range(0, 255, None, true)]),
             channel(2, "X", vec![range(5, 5, None, false), range(0, 10, Some("Middle"), false), range(11, 255, Some("Aside"), true)]),
         ];

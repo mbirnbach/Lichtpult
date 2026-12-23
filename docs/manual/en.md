@@ -224,6 +224,7 @@ In the middle you see short messages and how many lights are set by hand. The bu
 | **Freeze** | Holds the light as it is |
 | **Blackout** | Dims everything to zero |
 | **Connections** | Shows where the light goes and what controls it |
+| **Assistant** | Shows or hides the chat with an AI |
 | **Palette** | Shows or hides the palette |
 | **Lock** | Protects the show from changes |
 
@@ -648,6 +649,17 @@ Ableton Link shares the tempo between music programs in the same network. Many p
 
 All effects and sequences that run **On the beat** now follow the music. With **Start and stop the cuelist with the music**, the cuelist on show also starts and stops with the song. In Ableton Live, switch on **Start Stop Sync** for this.
 
+### Songs and films with time code
+
+Time code tells other programs where a song or film is, down to a fraction of a second. If your music or video program can send MIDI time code, a cuelist can follow it. Look for "MTC" in its MIDI settings. Ableton Live cannot send it, so use clips there.
+
+1. In the other program, send MIDI time code to **Lichtwerk Input**. On Windows, use a virtual MIDI cable, a small extra program.
+2. In Lichtwerk, open **File > MIDI and keys** and tick **Let cuelists follow MIDI time code**. While the song plays, you see its time there.
+3. Click **Edit page**, choose a cue in the list and tick **At time code**.
+4. Type the time, such as 0:01:23.5. Or play the song and click **Now** at the right moment.
+
+When the song gets to that time, the cue goes on. If you jump to another place in the song, Lichtwerk goes to the cue that belongs there. If the song stops, the light stays as it is. You can still use **Go** in between: the next cue with a time takes over again.
+
 ### Clips for Ableton Live
 
 Lichtwerk can make a clip for each cue. You put these clips into your Live set, and the lights follow the song.
@@ -682,11 +694,43 @@ Programs that speak OSC can control Lichtwerk, but only if they run on the same 
 
 You find the port under **Connections**, at **Remote control**.
 
-### AI assistants
+### The assistant
 
-An AI assistant on your computer can help you with the show, if it can use MCP. This is a common way for assistants to work with programs. The address for it is under **Connections**, at **Remote control**.
+![The assistant beside the stage, asking before it switches on a cue](pictures/en/assistant.webp)
 
-The assistant can see where your lights hang and what they can do. You can ask for "a warm light on the singer" or "enter this light from its manual". You can undo what it does, like your own changes. Remove the tick at **AI may change the lights** if you do not want it to change anything.
+The assistant is a chat with an AI beside your stage. It can see where your lights hang and what they can do. Ask it for "a warm light on the singer", or ask what a cue does. You do not need it for anything: without a service, Lichtwerk sends nothing to any AI.
+
+To open it, click **Assistant** at the top right. The first time, you choose who answers:
+
+- **With a key of your own:** Claude, ChatGPT, Gemini, Mistral, OpenRouter or **Another service**. You get the key on the website of the service. Most charge for what you use, separately from a subscription to their chat app. Paste the key and click **Connect**.
+- **On this computer:** the free programs Ollama and LM Studio. Nothing leaves the computer, but it has to be a strong one. Choose a model that can use tools, and give it a large context in the settings of the program, 32,000 or more. Otherwise it forgets half of what it needs.
+- **With an assistant you use already:** Claude Code, Codex and others. They use their own login and are made for programmers. Some can also read files on your computer.
+
+What you write goes to the service you choose, together with what the assistant looks up in your show, such as the names of lights and cues. At school or at work, ask first whether you may use it.
+
+If you select lights first, you can say "these lights". Press Enter to send, and Shift+Enter for a new line.
+
+**When it asks:**
+
+At the top of the chat you choose how much it may do:
+
+| Choice | What it means |
+|---|---|
+| **Ask before every change** | Nothing changes without your yes. This is how it starts |
+| **Ask only when it matters** | It asks before it deletes something or changes something for all lights |
+| **Never ask** | Everything it does is on the lights at once. Better not during a show |
+
+**Allow all** counts until the answer is finished. **Stop answer** ends it at once. You can undo changes to the show like your own.
+
+An AI makes mistakes. Use **Try out** if you want to see its ideas before the audience does.
+
+Your key is kept with the passwords of the computer, not in the show. On Linux this needs the program `secret-tool`, from the package `libsecret-tools`. Without it, Lichtwerk asks for the key again after each start. While Lichtwerk is locked, the assistant is closed.
+
+### AI programs outside Lichtwerk
+
+An AI assistant outside Lichtwerk can also work with the open show, if it can use MCP. This is a common way for assistants to work with programs. The address for it is under **Connections**, at **Remote control**. It does not ask in Lichtwerk before it changes something.
+
+Remove the tick at **AI may change the lights** if no AI should change anything. This also counts for the assistant in Lichtwerk.
 
 ## Coming from Lightkey
 
@@ -704,9 +748,9 @@ These things are new:
 
 - Lichtwerk also runs on Linux and Windows.
 - It reads GDTF files from makers, and reads and writes stage plans as MVR files.
-- AI assistants can work with the open show.
+- An assistant in the window helps with the show, if you connect an AI service. Other AI programs can work with the open show too.
 
-These things are missing at the moment: MIDI time code, and the Stage-Profi interface. On Windows and Linux, some stage pictures from Lightkey projects are not shown.
+These things are missing at the moment: the Stage-Profi interface, and RDM for setting up lights from the computer.
 
 ## When something does not work
 
@@ -784,6 +828,7 @@ On a Mac, press Cmd instead of Ctrl. Only `Ctrl+Tab` is the same on all computer
 | `Ctrl+,` | **Connections** |
 | `Ctrl+Shift+M` | **MIDI and keys** |
 | `Ctrl+Shift+L` | New window with a Live page |
+| `Ctrl+I` | Show or hide the assistant |
 | `Ctrl+W` | Close this window |
 | `Ctrl+F`, or `F11` | Full screen on or off |
 | `Ctrl+Q` | Quit |

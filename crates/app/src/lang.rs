@@ -14,9 +14,9 @@ use std::sync::{Mutex, OnceLock};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lang { English, German }
 
-const GERMAN: [&str; 5] = [
+const GERMAN: [&str; 6] = [
     include_str!("../lang/de/frame.json"), include_str!("../lang/de/looks.json"), include_str!("../lang/de/control.json"),
-    include_str!("../lang/de/lights.json"), include_str!("../lang/de/parts.json"),
+    include_str!("../lang/de/lights.json"), include_str!("../lang/de/parts.json"), include_str!("../lang/de/assistant.json"),
 ];
 
 #[cfg(not(test))]

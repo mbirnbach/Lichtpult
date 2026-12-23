@@ -79,7 +79,9 @@ fn par_with_a_shutter() {
     assert_eq!(dmx(&p, 0, &[(Prop::Shutter, state("closed"))])[4], 4);
     // Without a dimmer the colours dim.
     assert_eq!(dmx(&p, 1, &[(Prop::Dimmer, Value::Num(0.5))]), [127, 127, 127, 0]);
-    assert!(p.comments.unwrap().contains("Program"));
+    // The program can be chosen, and the changing channel is then its speed.
+    assert_eq!(p.comments, None);
+    assert_eq!(dmx(&p, 0, &[on[2].clone(), (extra::choice("Program"), state("Auto")), (extra::choice("Speed"), Value::Num(0.0))])[5..7], [132, 0]);
 }
 
 #[test]
@@ -367,13 +369,49 @@ fn pulses_of_frost_and_shutter() {
     assert_eq!((ways(&s, 1), ways(&s, 2)), (ways(&back, 1), ways(&back, 2)));
 }
 
-/// Where a program decides what a normal function does, it stays at rest.
+/// While a program runs, the dimmer can be its speed.
 #[test]
-fn programs_that_others_depend_on_stay() {
+fn programs_give_channels_another_job() {
     let text = r##"{"name":"Party","modes":[{"name":"M","channels":["Program","Level"]}],"availableChannels":{
         "Program":{"capabilities":[{"dmxRange":[0,9],"type":"NoFunction","switchChannels":{"Level":"Dimmer"}},{"dmxRange":[10,255],"type":"Effect","effectName":"Show","switchChannels":{"Level":"Speed"}}]},
         "Dimmer":{"capability":{"type":"Intensity"}},"Speed":{"capability":{"type":"EffectSpeed","speedStart":"slow","speedEnd":"fast"}}}}"##;
     let p = import(text.as_bytes(), None).unwrap();
-    assert!(p.comments.as_deref().unwrap().contains("Program"));
-    assert_eq!(dmx(&p, 0, &[(Prop::Dimmer, Value::Num(1.0))]), [0, 255]);
+    assert_eq!(p.comments, None);
+    let full = (Prop::Dimmer, Value::Num(1.0));
+    let show = (extra::choice("Program"), state("Show"));
+    let speed = |v| (extra::choice("Speed"), Value::Num(v));
+    assert_eq!(dmx(&p, 0, &[full.clone(), speed(0.0)]), [0, 255]);
+    assert_eq!(dmx(&p, 0, &[full.clone(), show.clone(), speed(0.0)]), [132, 0]);
+    assert_eq!(dmx(&p, 0, &[show.clone(), speed(1.0)]), [132, 255]);
+    // Nobody set the speed, and the dimmer has no say in it.
+    assert_eq!(dmx(&p, 0, &[full.clone(), show.clone()]), [132, 0]);
+
+    // Nothing but the end of the program makes it dark.
+    let mut s = Show::default();
+    let id = s.add_lights(NewLights { profile: p.clone(), mode: 0, name: "L".into(), count: 1, pixels: 1, universe: 1, address: 0 }).unwrap()[0];
+    let mut e = Engine::new(Arc::new(s));
+    e.overrides.insert(id, FixtureLook { all: [full, show, speed(1.0)].into(), ..Default::default() });
+    e.tick(0.0);
+    e.blackout = true;
+    e.tick(1.0);
+    assert_eq!(e.tick(10.0)[&1][..2], [0, 0]);
+
+    // A type of one's own made from it keeps all that.
+    let own = lichtwerk_core::own::Own::read(&p, 0).unwrap();
+    assert_eq!(own.build().unwrap().modes[0].channels, p.modes[0].channels);
+}
+
+/// A wheel works, but only with the values that leave other channels as they are.
+#[test]
+fn wheels_that_others_depend_on_work() {
+    let text = r##"{"name":"Spot","modes":[{"name":"M","channels":["Gobo Wheel","Turn"]}],
+        "wheels":{"Gobo Wheel":{"slots":[{"type":"Open"},{"type":"Gobo","name":"Star"},{"type":"Gobo","name":"Dots"}]}},"availableChannels":{
+        "Gobo Wheel":{"capabilities":[{"dmxRange":[0,9],"type":"WheelSlot","slotNumber":1,"switchChannels":{"Turn":"Angle"}},
+            {"dmxRange":[10,19],"type":"WheelSlot","slotNumber":2,"switchChannels":{"Turn":"Spin"}},{"dmxRange":[20,29],"type":"WheelSlot","slotNumber":2,"switchChannels":{"Turn":"Angle"}},
+            {"dmxRange":[30,39],"type":"WheelSlot","slotNumber":3,"switchChannels":{"Turn":"Angle"}}]},
+        "Angle":{"capability":{"type":"WheelSlotRotation","wheel":"Gobo Wheel","angleStart":"0deg","angleEnd":"360deg"}},
+        "Spin":{"capability":{"type":"WheelSlotRotation","wheel":"Gobo Wheel","speedStart":"slow CW","speedEnd":"fast CW"}}}}"##;
+    let p = import(text.as_bytes(), None).unwrap();
+    let set = [(Prop::Gobo(0), state("2 Star")), (Prop::Other("goboRotationMode1".into()), state("indexed")), (Prop::Other("goboAngle1".into()), Value::Num(180.0))];
+    assert_eq!(dmx(&p, 0, &set), [24, 127]);
 }

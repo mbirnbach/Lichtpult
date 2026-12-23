@@ -47,6 +47,7 @@ fn main() -> eframe::Result {
         app.asks_finger(finger::asker());
         app.guarded_by(dir.as_ref().map(|d| d.join("lock.json")));
         app.remember(dir.as_ref().map(|d| d.join("last.json")));
+        app.remember_assistant(dir.as_ref().map(|d| d.join("assistant.json")));
         if let Some(f) = file {
             app.open(&f);
         }

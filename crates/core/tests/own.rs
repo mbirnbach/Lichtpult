@@ -164,8 +164,8 @@ fn ready_made_types_can_be_copied() {
     // What has no words here stays as it is, also with two on one channel.
     let mut p = own("dimmer fixed").build().unwrap();
     let r = |a, b| vec![DmxRange { from: a, to: b, ..Default::default() }];
-    p.modes[0].channels[1] = Channel { offset: 1, function: Function::GreenSaturation, beams: vec![], ranges: r(0, 100) };
-    p.modes[0].channels.push(Channel { offset: 1, function: Function::Frost, beams: vec![], ranges: r(101, 255) });
+    p.modes[0].channels[1] = Channel { offset: 1, function: Function::GreenSaturation, beams: vec![], ranges: r(0, 100), when: None };
+    p.modes[0].channels.push(Channel { offset: 1, function: Function::Frost, beams: vec![], ranges: r(101, 255), when: None });
     let o = Own::read(&p, 0).unwrap();
     assert_eq!((o.parts[1].kind.as_str(), &o.build().unwrap().modes[0].channels), (KEPT, &p.modes[0].channels));
 }

@@ -623,6 +623,23 @@ fn manual(l: Lang) {
     picture(&mut h, "control-log", Of::Window("Control log", 300.0));
     h.state_mut().as_mut().unwrap().toggle_log();
 
+    let (mut h, live) = club(wide);
+    call(&live, "switch_cue", json!({ "cue": own("Verse"), "on": true, "fade": 0 }));
+    let at = crate::tests::pretend_ai(vec![crate::tests::ai_uses("list_cues", json!({})), crate::tests::ai_uses("switch_cue", json!({ "cue": own("Chorus"), "on": true }))]);
+    let file = std::env::temp_dir().join(format!("lichtwerk-assistant-{}.json", uuid::Uuid::new_v4()));
+    let service = json!({ "id": "ollama", "name": "Ollama", "kind": "open_ai", "address": at, "model": "qwen3:32b", "models": ["qwen3:32b"] });
+    std::fs::write(&file, json!({ "open": true, "services": [service], "chosen": "ollama" }).to_string()).unwrap();
+    h.state_mut().as_mut().unwrap().remember_assistant(Some(file.clone()));
+    press(&mut h, t("Live"));
+    h.get_by_label(t("Write to the assistant")).click();
+    h.run_steps(2);
+    h.get_by_label(t("Write to the assistant")).type_text(if l == Lang::English { "The chorus is coming. Which cue fits?" } else { "Gleich kommt der Refrain. Welcher Cue passt?" });
+    h.run_steps(2);
+    press(&mut h, t("Send"));
+    crate::tests::sees(&mut h, t("Don't allow"));
+    picture(&mut h, "assistant", Of::All);
+    let _ = std::fs::remove_file(file);
+
     let (mut h, live) = club(size);
     // A page with nothing but the list.
     live.edit("List", |s| { s.pages[0].buttons.clear(); s.pages[0].name = if l == Lang::English { "Friday" } else { "Freitag" }.into(); Ok(()) }).unwrap();

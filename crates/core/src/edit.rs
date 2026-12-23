@@ -146,7 +146,7 @@ impl Show {
         let name = self.cue_name(name);
         self.cues.insert(id, Cue {
             id, name, presets, fade_in: fade, fade_out: fade, fade_in_curve: None, fade_out_curve: None, fade_in_parts: vec![], fade_out_parts: vec![], hold: None, priority,
-            group: None, flash: false, sticky: false, level: 1.0, skip: false, startup: false, shutdown: false, guarded: false, modifiers: Default::default(),
+            group: None, flash: false, sticky: false, level: 1.0, skip: false, at: None, startup: false, shutdown: false, guarded: false, modifiers: Default::default(),
         });
         id
     }
@@ -227,6 +227,9 @@ impl Show {
         let ok = |s: f64| (0.0..=3600.0).contains(&s);
         if !ok(new.fade_in) || !ok(new.fade_out) || !new.hold.is_none_or(ok) {
             return Err("times must be between 0 and 3600 seconds".into());
+        }
+        if !new.at.is_none_or(|t| (0.0..crate::timecode::DAY).contains(&t)) {
+            return Err("a time code is between 0:00:00 and 24:00:00".into());
         }
         new.fading_in().check()?;
         new.fading_out().check()?;

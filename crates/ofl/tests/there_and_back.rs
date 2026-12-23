@@ -4,8 +4,10 @@
 use lichtwerk_core::{patch::NewLights, *};
 use std::collections::BTreeMap;
 
-/// Offsets with their jobs, and what each value stands for.
+/// Offsets with their jobs, and what each value stands for. What channels do
+/// during a built-in program is not written.
 fn jobs(m: &Mode) -> BTreeMap<u16, Vec<String>> {
+    let m = &Mode { channels: m.channels.iter().filter(|c| c.when.is_none()).cloned().collect(), ..m.clone() };
     // Beams that only ever act together count as one.
     let count = m.channels.iter().flat_map(|c| &c.beams).max().map_or(1, |b| b + 1);
     let mut marks: Vec<Vec<usize>> = vec![];

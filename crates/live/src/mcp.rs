@@ -11,7 +11,7 @@ use tiny_http::{Header, Method, Request, Response, Server};
 pub const PORT: u16 = 21680;
 const MAX_BODY: usize = 1 << 20;
 
-const INTRO: &str = "Lichtwerk controls stage lighting. Start with list_fixtures to learn where every light hangs \
+pub const INTRO: &str = "Lichtwerk controls stage lighting. Start with list_fixtures to learn where every light hangs \
 and what it can do, and list_cues for looks that already exist. Prefer existing cues; use preview_cue to see a cue \
 without anyone in the room noticing. set_lights and spread_lights override cues until clear_lights; create_cue keeps such a look \
 as a button, save_preset as a building block. create_effect makes rainbows, chases and movements that run by themselves, create_sequence plays presets one after the other. modify makes a running cue faster, darker or turned without changing it. undo takes back the last change to the show, whoever made it. Changes are visible to the \
@@ -22,17 +22,22 @@ exact point in the room.";
 
 /// Listens in the background. With `allow` off, tools that change something refuse.
 pub fn serve(live: Arc<Live>, addr: SocketAddr, allow: Arc<AtomicBool>) -> io::Result<SocketAddr> {
+    listen(addr, "/mcp".into(), move |m| rpc(&live, allow.load(Ordering::Relaxed), m))
+}
+
+/// Answers messages sent to `path` with `reply`, in the background.
+pub fn listen(addr: SocketAddr, path: String, reply: impl Fn(&Json) -> Option<Json> + Send + 'static) -> io::Result<SocketAddr> {
     let server = Server::http(addr).map_err(|e| io::Error::other(e.to_string()))?;
     let bound = server.server_addr().to_ip().ok_or_else(|| io::Error::other("no address"))?;
     std::thread::spawn(move || {
         for request in server.incoming_requests() {
-            answer(&live, &allow, request);
+            answer(&path, &reply, request);
         }
     });
     Ok(bound)
 }
 
-fn answer(live: &Live, allow: &AtomicBool, mut request: Request) {
+fn answer(path: &str, reply: &dyn Fn(&Json) -> Option<Json>, mut request: Request) {
     let header = |r: &Request, name: &'static str| {
         r.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str().to_string())
     };
@@ -43,7 +48,7 @@ fn answer(live: &Live, allow: &AtomicBool, mut request: Request) {
         .any(|h| host == *h || host.strip_prefix(h).is_some_and(|p| p.starts_with(':')));
     let (code, body) = if header(&request, "Origin").is_some() || !local {
         (403, None)
-    } else if request.url() != "/mcp" {
+    } else if request.url() != path {
         (404, None)
     } else if *request.method() != Method::Post {
         (405, None)
@@ -52,7 +57,7 @@ fn answer(live: &Live, allow: &AtomicBool, mut request: Request) {
         let mut reader = io::Read::take(request.as_reader(), MAX_BODY as u64);
         match io::Read::read_to_string(&mut reader, &mut text).ok().and_then(|_| serde_json::from_str(&text).ok()) {
             None => (400, Some(json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": "not valid JSON" } }))),
-            Some(message) => match rpc(live, allow.load(Ordering::Relaxed), &message) {
+            Some(message) => match reply(&message) {
                 Some(reply) => (200, Some(reply)),
                 None => (202, None),
             },
@@ -68,6 +73,45 @@ fn answer(live: &Live, allow: &AtomicBool, mut request: Request) {
 
 /// One JSON-RPC message. Notifications get no answer.
 pub fn rpc(live: &Live, allow: bool, m: &Json) -> Option<Json> {
+    rpc_with(m, &|name, a| use_tool(live, allow, name, a))
+}
+
+/// What a tool says, as text.
+pub fn use_tool(live: &Live, allow: bool, name: &str, a: &Json) -> Result<String, String> {
+    call(live, allow, name, a).map(|v| match v {
+        Json::String(s) => s,
+        v => v.to_string(),
+    })
+}
+
+/// How much a tool can upset.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Weight {
+    /// Changes nothing.
+    Looks,
+    /// Changes lights or the show, and is easy to take back.
+    Changes,
+    /// Takes something away, or reaches further than one look.
+    Careful,
+}
+
+pub fn weight(name: &str, a: &Json) -> Weight {
+    match name {
+        "list_fixtures" | "list_cues" | "get_state" | "preview_cue" | "list_presets" | "list_light_types" | "list_stage" => Weight::Looks,
+        "delete_cue" | "delete_preset" | "remove_lights" | "remove_from_stage" | "change_light_type" | "command_lights" | "send_midi" | "undo" => Weight::Careful,
+        "set_global" => {
+            let gentle = |(k, v): (&String, &Json)| matches!(k.as_str(), "master" | "bpm") || k == "blind" && v == &json!(true);
+            if a.as_object().is_some_and(|o| o.iter().all(gentle)) { Weight::Changes } else { Weight::Careful }
+        }
+        "switch_cue" | "show_page" | "set_lights" | "spread_lights" | "set_defaults" | "group_lights" | "modify" | "switch_preset" | "save_preset" | "create_effect"
+        | "edit_effect" | "create_sequence" | "edit_sequence" | "create_cue" | "edit_cue" | "add_lights" | "describe_light_type" | "edit_light" | "add_to_stage"
+        | "edit_stage" | "clear_lights" => Weight::Changes,
+        _ => Weight::Careful,
+    }
+}
+
+/// One message, with tools that somebody else looks after.
+pub fn rpc_with(m: &Json, run: &dyn Fn(&str, &Json) -> Result<String, String>) -> Option<Json> {
     let id = m.get("id")?;
     let params = &m["params"];
     let result = match m["method"].as_str().unwrap_or("") {
@@ -84,9 +128,8 @@ pub fn rpc(live: &Live, allow: bool, m: &Json) -> Option<Json> {
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools() })),
         "tools/call" => {
-            let (text, error) = match call(live, allow, params["name"].as_str().unwrap_or(""), &params["arguments"]) {
-                Ok(Json::String(s)) => (s, false),
-                Ok(v) => (v.to_string(), false),
+            let (text, error) = match run(params["name"].as_str().unwrap_or(""), &params["arguments"]) {
+                Ok(s) => (s, false),
                 Err(e) => (e, true),
             };
             Ok(json!({ "content": [{ "type": "text", "text": text }], "isError": error }))
@@ -99,7 +142,7 @@ pub fn rpc(live: &Live, allow: bool, m: &Json) -> Option<Json> {
     })
 }
 
-fn tools() -> Json {
+pub fn tools() -> Json {
     let tool = |name: &str, about: &str, props: Json, required: &[&str], reads: bool| json!({
         "name": name,
         "description": about,
@@ -277,6 +320,7 @@ fn tools() -> Json {
             "add_set_lights": { "type": "boolean", "description": "Put the values from set_lights into the cue" },
             "fade_in": { "type": "number", "minimum": 0, "description": "Seconds" },
             "fade_out": { "type": "number", "minimum": 0, "description": "Seconds" },
+            "time_code": { "type": "string", "description": "When a cuelist that follows MIDI time code goes there, such as 1:02:03.5; empty for never. Only in cuelists" },
             "at_start": { "type": "boolean", "description": "Goes on when the show opens. Only for buttons" },
             "at_end": { "type": "boolean", "description": "Lit for half a second before the show closes, so moving heads stay where it puts them. Only for buttons" },
             "fade_in_curve": how("How it fades in"),
@@ -575,6 +619,15 @@ fn edit(live: &Live, name: &str, a: &Json) -> Result<String, String> {
             }
             c.fade_in = secs("fade_in")?.unwrap_or(c.fade_in);
             c.fade_out = secs("fade_out")?.unwrap_or(c.fade_out);
+            if let Some(t) = a["time_code"].as_str() {
+                if !show.pages.iter().any(|p| p.cuelist.contains(&id)) {
+                    return Err("\"time_code\" is only for cues in a cuelist".into());
+                }
+                c.at = if t.trim().is_empty() { None } else {
+                    let fps = live.timecode().map_or(25.0, |p| p.fps);
+                    Some(lichtwerk_core::timecode::read(t, fps).ok_or("write a time code like 1:02:03.5")?)
+                };
+            }
             fading(&a["fade_in_curve"], &mut c.fade_in_curve)?;
             for (k, to) in [("at_start", &mut c.startup), ("at_end", &mut c.shutdown)] {
                 let listed = show.pages.iter().any(|p| p.cuelist.contains(&id));
@@ -1135,4 +1188,17 @@ fn find_type(live: &Live, show: &Show, name: &str) -> Result<Arc<lichtwerk_core:
     view::light_types(show, &live.library().types()).into_iter()
         .find(|p| view::type_name(p).eq_ignore_ascii_case(name) || p.name.eq_ignore_ascii_case(name))
         .ok_or_else(|| format!("no light type \"{name}\"; see list_light_types"))
+}
+
+#[cfg(test)]
+#[test]
+fn every_tool_has_a_weight() {
+    for t in tools().as_array().unwrap() {
+        let name = t["name"].as_str().unwrap();
+        let (reads, destroys) = (t["annotations"]["readOnlyHint"] == true, t["annotations"]["destructiveHint"] == true);
+        assert_eq!(weight(name, &json!({})) == Weight::Looks, reads, "{name}");
+        assert!(!destroys || weight(name, &json!({})) == Weight::Careful, "{name}");
+    }
+    assert_eq!(weight("set_global", &json!({ "master": 0.5 })), Weight::Changes);
+    assert_eq!(weight("set_global", &json!({ "master": 0.5, "blackout": true })), Weight::Careful);
 }

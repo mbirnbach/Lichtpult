@@ -7,7 +7,7 @@ use eframe::egui::{self, Key, Ui};
 pub enum Action {
     NewShow, Open, Save, SaveAs, Quit,
     SelectAll, SelectNone, SameType, Copy, Paste, Group, Ungroup, SavePreset, Clear,
-    Design, Live, Patch, MoreLights, HueLights, Monitor, ControlLog, Palette, Connections,
+    Design, Live, Patch, MoreLights, HueLights, Monitor, ControlLog, Palette, Assistant, Connections,
     Blackout, Freeze, Blind, DropBlind, Always,
     Lock, RemoveLock, FullScreen, LiveWindow, Split(usize), PreviewWindow, CloseWindow,
     Language(Option<Lang>), TakePresets, UpdatePlan, WritePlan, PrintLights, LampsOn, LampsOff,
@@ -68,6 +68,7 @@ pub const MENU: &[(&str, &[Item])] = &[
         (Action::Live, k("Live"), Some((false, Key::L))),
         (Action::Patch, k("Patch"), Some((false, Key::T))),
         (Action::Palette, k("Show or hide palette"), None),
+        (Action::Assistant, k("Show or hide the assistant"), Some((false, Key::I))),
         (Action::LiveWindow, k("New window with a Live page"), Some((true, Key::L))),
         (Action::Split(1), k("One Live page"), None),
         (Action::Split(2), k("Two Live pages side by side"), None),
@@ -116,7 +117,7 @@ impl Bar {
         let code = |k: Key| Some(match k {
             Key::O => Code::KeyO, Key::S => Code::KeyS, Key::Q => Code::KeyQ, Key::A => Code::KeyA, Key::P => Code::KeyP,
             Key::Z => Code::KeyZ, Key::M => Code::KeyM, Key::T => Code::KeyT, Key::E => Code::KeyE, Key::N => Code::KeyN,
-            Key::D => Code::KeyD, Key::B => Code::KeyB, Key::G => Code::KeyG, Key::F => Code::KeyF, Key::L => Code::KeyL, Key::W => Code::KeyW, Key::Comma => Code::Comma, Key::Backspace => Code::Backspace,
+            Key::D => Code::KeyD, Key::B => Code::KeyB, Key::G => Code::KeyG, Key::F => Code::KeyF, Key::L => Code::KeyL, Key::I => Code::KeyI, Key::W => Code::KeyW, Key::Comma => Code::Comma, Key::Backspace => Code::Backspace,
             _ => return None,
         });
         let item = |(a, label, key): &Item| {

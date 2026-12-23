@@ -1121,6 +1121,7 @@ pub fn cues(show: &Show) -> Json {
             "group": c.group,
             // Names it stands under in the cuelist, the outer one first.
             "list_groups": p.groups_of(c.id).map(|g| &g.name).collect::<Vec<_>>(),
+            "time_code": c.at.map(lichtwerk_core::timecode::written),
             "at_start": c.startup,
             "at_end": c.shutdown,
             "fade_in": c.fade_in,

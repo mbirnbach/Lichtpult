@@ -70,6 +70,9 @@ fn every_light_of_the_library() {
     let mut told: BTreeMap<&str, usize> = BTreeMap::new();
     channels().filter(|c| c.function == Function::Command).flat_map(|c| &c.ranges).filter_map(|r| r.state.as_deref()).for_each(|s| *told.entry(s).or_default() += 1);
     println!("{settings} settings, commands {told:?}");
+    let changing = found.types.iter().filter(|p| p.modes.iter().flat_map(|m| &m.channels).any(|c| c.when.is_some())).count();
+    println!("{changing} light types whose programs give channels another job");
+    assert!(changing > 60);
     println!("{} moving speeds", channels().filter(|c| c.function == Function::MoveSpeed).count());
     assert!(told["lampOn"] > 20 && told["lampOff"] > 20 && settings > 2000);
     println!("{modes} modes, {} odd", odd.len());

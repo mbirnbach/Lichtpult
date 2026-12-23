@@ -19,7 +19,7 @@ pub const DIM: Color32 = Color32::from_rgb(170, 173, 206);
 pub const ALERT: Color32 = Color32::from_rgb(255, 170, 70);
 
 const WORDMARK: &str = "wordmark";
-const MEDIUM: &str = "medium";
+pub const MEDIUM: &str = "medium";
 
 /// Text looks at home when it is set in the font of the system: the files
 /// for normal and for stronger text. Where there is none, egui brings its own.

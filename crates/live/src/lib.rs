@@ -5,6 +5,7 @@ pub mod library;
 pub mod log;
 pub mod mcp;
 pub mod midi;
+pub mod timecode;
 // The Mac has this built in.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 mod announce;
@@ -114,6 +115,8 @@ struct Session {
     runs: Vec<Run>,
     /// Cues that are on but belong to a page that is not shown.
     waiting: BTreeSet<Uuid>,
+    /// The cue of each page that time code went to last.
+    timed: BTreeMap<usize, Uuid>,
     /// The end where the crossfade slider rests or came from, 0 or 1.
     end: f64,
 }
@@ -258,6 +261,7 @@ pub struct Live {
     /// How many frames were sent.
     frames: AtomicU64,
     guard: Mutex<Guard>,
+    timecode: Mutex<timecode::Timecode>,
 }
 
 /// What people may do.
@@ -311,6 +315,7 @@ impl Live {
             stop: AtomicBool::new(false),
             frames: AtomicU64::new(0),
             guard: Mutex::default(),
+            timecode: Mutex::default(),
         });
         let l = live.clone();
         let thread = std::thread::spawn(move || {
@@ -325,11 +330,14 @@ impl Live {
                     let mut e = lock(&l.engine);
                     let now = l.now();
                     music = music.or(lock(&l.shared).follow(&mut e, now));
+                    let at = l.timecode().filter(|_| e.show().timecode).map(|p| p.at);
+                    follow_timecode(&mut e, &mut lock(&l.session), at, now);
                     follow_cuelist(&mut e, &mut lock(&l.session), now);
                     let frame = e.tick(now);
                     match &mut *lock(&l.blind) {
                         Some((out, session)) => {
                             out.keep_time(&e);
+                            follow_timecode(out, session, at, now);
                             follow_cuelist(out, session, now);
                             out.tick(now)
                         }
@@ -976,6 +984,11 @@ impl Live {
         Some(CuelistState { cue: r.cue, hold: hold.map(|h| ((now - r.from).clamp(0.0, h), h)), paused: r.paused.is_some() })
     }
 
+    /// Where a song or film is that another program plays, if it does.
+    pub fn timecode(&self) -> Option<timecode::Position> {
+        lock(&self.timecode).now(self.now())
+    }
+
     pub fn now(&self) -> f64 {
         self.started.elapsed().as_secs_f64()
     }
@@ -1003,6 +1016,7 @@ impl Live {
             "bpm": (e.bpm * 100.0).round() / 100.0,
             "virtualdj": show.os2l,
             "midi_sent": show.midi_out,
+            "time_code": { "on": show.timecode, "now": self.timecode().map(|p| lichtwerk_core::timecode::written(p.at)) },
             "ableton_link": { "on": show.link, "starts_cuelist": show.link_start, "other_programs": lock(&self.shared).peers() },
             "hue_bridges": bridges.iter().map(|(l, s)| json!({ "name": l.name, "problem": s.problem, "fast": s.fast })).collect::<Vec<_>>(),
             "outputs": outputs.iter().map(|(name, problem)| json!({ "name": name, "problem": problem })).collect::<Vec<_>>(),
@@ -1519,6 +1533,45 @@ fn follow_cuelist(e: &mut Engine, s: &mut Session, now: f64) {
     }
 }
 
+/// Goes to the cue that belongs to a time in a song or film, also after a jump.
+/// In between, cues can be switched as always.
+fn follow_timecode(e: &mut Engine, s: &mut Session, at: Option<f64>, now: f64) {
+    let Some(at) = at else { return s.timed.clear() };
+    let show = e.show_arc();
+    for i in s.pages() {
+        let Some(page) = show.pages.get(i) else { continue };
+        let timed = |c: &Uuid| show.cues.get(c).filter(|c| !c.skip).and_then(|c| c.at);
+        let due = page.cuelist.iter().filter_map(|c| Some((*c, timed(c).filter(|t| *t <= at)?))).max_by(|a, b| a.1.total_cmp(&b.1));
+        let last = s.timed.get(&i).copied();
+        // Time code trembles a little. That is no way back.
+        if last.and_then(|c| timed(&c)).is_some_and(|t| t > at && t - at < 0.5) {
+            continue;
+        }
+        let Some((cue, _)) = due else {
+            s.timed.remove(&i);
+            continue;
+        };
+        let (current, _) = neighbours(e, page, false);
+        let paused = s.runs.iter().any(|r| r.paused.is_some() && Some(r.cue) == current);
+        if last == Some(cue) || paused || i == s.page && e.crossfading().is_some() {
+            continue;
+        }
+        s.timed.insert(i, cue);
+        if current != Some(cue) {
+            go_over(e, current, cue, None, now);
+        }
+    }
+}
+
+/// From one cue of a list to another. The fade time is that of the one left.
+fn go_over(e: &mut Engine, from: Option<Uuid>, to: Uuid, fade: Option<f64>, now: f64) {
+    let show = e.show_arc();
+    match from.and_then(|c| show.cues.get(&c)) {
+        Some(c) => e.activate_with(to, now, fade.or(Some(c.fade_out * e.fade_scale(c.id))), c.fading_out()),
+        None => e.activate(to, now, fade),
+    };
+}
+
 /// Goes to the next or previous cue. Behind the last one the list ends.
 /// Returns the new cue.
 fn step_cuelist(e: &mut Engine, s: &mut Session, page: &Page, back: bool, fade: Option<f64>, now: f64) -> Option<Uuid> {
@@ -1537,10 +1590,7 @@ fn step_cuelist(e: &mut Engine, s: &mut Session, page: &Page, back: bool, fade: 
             Some(n)
         }
         (_, Some(n)) => {
-            match left {
-                Some(c) => e.activate_with(n, now, fade, c.fading_out()),
-                None => e.activate(n, now, fade),
-            };
+            go_over(e, current, n, fade, now);
             Some(n)
         }
         (Some(c), None) if !back => {

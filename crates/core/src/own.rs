@@ -244,7 +244,7 @@ impl Part {
             return Ok(self.kept.clone());
         }
         let function = function(&self.kind).ok_or_else(|| format!("there is no channel kind \"{}\"", self.kind))?;
-        let one = |function: Function, ranges| Channel { offset: 0, function, beams: vec![], ranges };
+        let one = |function: Function, ranges| Channel { offset: 0, function, beams: vec![], ranges, when: None };
         if self.kind == "fixed" {
             return Ok(vec![one(function, vec![DmxRange { from: self.value, to: self.value, ..Default::default() }])]);
         }
@@ -326,8 +326,8 @@ impl Part {
         };
         // Whatever these words cannot say stays as it is.
         let bare: Vec<Channel> = here.iter().map(bare).collect();
-        if part.kind != KEPT && part.channels().is_ok_and(|c| c.iter().map(|c| (&c.function, &c.ranges)).eq(bare.iter().map(|c| (&c.function, &c.ranges)))
-            || part.kind == "fixed") {
+        if part.kind != KEPT && part.channels().is_ok_and(|c| c.iter().map(|c| (&c.function, &c.ranges, &c.when)).eq(bare.iter().map(|c| (&c.function, &c.ranges, &c.when)))
+            || part.kind == "fixed" && bare[0].when.is_none()) {
             part
         } else {
             Part { kept: bare, ..blank(KEPT) }

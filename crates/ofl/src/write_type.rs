@@ -89,6 +89,8 @@ struct Run {
 fn xml(p: &Profile, kind: &Kind, pan_back: bool) -> String {
     let mut o = Out::default();
     for (i, (m, name)) in p.modes.iter().zip(mode_names(p)).enumerate() {
+        // What a channel does during a built-in program is left out.
+        let m = &Mode { channels: m.channels.iter().filter(|c| c.when.is_none()).cloned().collect(), ..m.clone() };
         if !p.per_pixel || m.footprint as u32 * kind.pixels.max(1) as u32 <= 512 {
             o.mode(p, m, &name, i + 1, kind, pan_back);
         }

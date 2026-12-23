@@ -304,6 +304,10 @@ impl Midi {
             }
             return self.clock(input, *b, now);
         }
+        // Time code comes a hundred times a second, so it stays out of the log.
+        if let [0xf1, part] = bytes {
+            return crate::lock(&self.live.timecode).quarter(input, *part, now);
+        }
         match Event::read(bytes) {
             Some(e) => self.event(input, e, now),
             None => odd(Came::Nothing("Lichtwerk does not use this message")),
@@ -1147,8 +1151,8 @@ mod tests {
         let ranges = |all: &[&str]| all.iter().enumerate().map(|(i, s)| DmxRange { from: i as u8 * 10, to: i as u8 * 10 + 9, state: Some(s.to_string()), physical: None }).collect();
         let m = &mut head.modes[0];
         m.channels.retain(|c| c.offset < 3);
-        m.channels.push(Channel { offset: 3, function: Function::ColorWheel(0), beams: vec![], ranges: ranges(&["#ffffff", "#ff0000", "#00ff00", "#0000ff"]) });
-        m.channels.push(Channel { offset: 4, function: Function::Gobo(0), beams: vec![], ranges: ranges(&["open", "star", "dots"]) });
+        m.channels.push(Channel { offset: 3, function: Function::ColorWheel(0), beams: vec![], ranges: ranges(&["#ffffff", "#ff0000", "#00ff00", "#0000ff"]), when: None });
+        m.channels.push(Channel { offset: 4, function: Function::Gobo(0), beams: vec![], ranges: ranges(&["open", "star", "dots"]), when: None });
         let rgb = patch::generic().into_iter().find(|p| p.modes[0].channels.iter().any(|c| c.function == Function::Color("Red".into())) && !p.per_pixel).unwrap();
         let mut ids = vec![];
         for (profile, count, address) in [(rgb, 2, 1), (head, 1, 100)] {

@@ -20,6 +20,7 @@ use std::{
 use seek::{holds, Seek};
 use uuid::Uuid;
 
+mod assistant;
 mod edit;
 mod guard;
 mod hue;
@@ -141,6 +142,7 @@ pub struct App {
     pub(crate) ports: Vec<(String, String)>,
     port: String,
     ai_allowed: Arc<AtomicBool>,
+    assistant: assistant::Assistant,
     remote: Vec<(&'static str, Result<String, String>)>,
 }
 
@@ -190,13 +192,14 @@ impl App {
         let icon = icon();
         let pixels = ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
         let smooth = TextureOptions::LINEAR.with_mipmap_mode(Some(TextureFilter::Linear));
+        let assistant = assistant::Assistant::new(live.clone(), ai_allowed.clone(), remote);
         let mut app = App {
             icon: ctx.load_texture("icon", pixels, smooth),
             file: None, saved: show.clone(), editor: Default::default(), patch: Default::default(), more: Default::default(), studio: Default::default(), step_from_hand: false, aimed: None, asking: None, quitting: false, naming: None, seek: Seek::default(), typed: (String::new(), None), menu: if remote { menu::Bar::install() } else { None },
             live, engine: Some(engine), show: show.clone(), colors: BTreeMap::new(), warnings: vec![], tab: Tab::Live,
             selected: BTreeSet::new(), leds: None, drag: None, flashing: None, keys_down: vec![], windows: Default::default(), last: Default::default(), copied: None, spread: None, lock: Default::default(), spot: None, spot_moved: false, spot_slider: None, typed_value: None, take: None, newer: None, said: None, closed: BTreeSet::new(), midi, os2l, sending: None, midi_open: false, clips_at: None, learning: None, picked: Hsva::new(0.0, 0.0, 1.0, 1.0),
             palette_open: true, settings_open: false, hue: Default::default(), look: Default::default(), notes_open: false, message: None, protocol: Protocol::ArtNet, device: Device::Pro, usb_universe: 0, wires: vec![], dmx_in, source: Source::ArtNet { universe: 1 },
-            address: String::new(), ports: vec![], port: String::new(), ai_allowed, remote: services,
+            address: String::new(), ports: vec![], port: String::new(), ai_allowed, assistant, remote: services,
         };
         app.adopt(show, warnings);
         app
@@ -411,6 +414,7 @@ impl App {
                 self.tab = Tab::Patch;
             }
             Action::Palette => self.palette_open = !self.palette_open,
+            Action::Assistant => self.toggle_assistant(),
             Action::Connections => self.connect_window(),
             Action::Copy => self.copy_values(),
             Action::Paste => self.paste_values(),
@@ -622,6 +626,9 @@ impl App {
                     }
                     if !live_only && icons::button(ui, Icon::List, t("Palette"), false, self.palette_open, ACCENT, true).on_hover_text(t("Palette: the presets of this show")).clicked() {
                         self.palette_open = !self.palette_open;
+                    }
+                    if icons::button(ui, Icon::Chat, t("Assistant"), false, self.assistant.is_open() && !locked, ACCENT, !locked).on_hover_text(t("Assistant: ask an AI to help with the show")).clicked() {
+                        self.toggle_assistant();
                     }
                     if icons::button(ui, Icon::Plug, t("Connections"), false, None, ACCENT, !locked).on_hover_text(t("Connections: where the light goes, and what controls it")).clicked() {
                         self.connect_window();
@@ -1870,6 +1877,10 @@ impl App {
             .show(ui, |ui| self.toolbar(ui, manual));
         // Nothing but the start view while there is nothing to control.
         let empty = self.show.fixtures.is_empty() && self.show.pages.is_empty() && self.show.presets.is_empty() && self.show.stage.is_empty() && self.tab == Tab::Live && !self.editor.on;
+        if self.assistant.is_open() && !self.is_locked() {
+            Panel::right("assistant").default_size(330.0).size_range(270.0..=560.0).resizable(true).show_separator_line(false).frame(float(Margin { left: 2, right: 8, top: 8, bottom: 8 }))
+                .show(ui, |ui| self.assistant_panel(ui));
+        }
         if self.palette_open && !self.live_only() && !empty {
             Panel::right("palette").default_size(268.0).show_separator_line(false).frame(float(Margin { left: 2, right: 8, top: 8, bottom: 8 }))
                 .show(ui, |ui| self.palette(ui));

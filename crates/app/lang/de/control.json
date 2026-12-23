@@ -532,5 +532,19 @@
   "Prism angle {n}": "Prisma-Winkel {n}",
   "Endless pan": "Endlos-Pan",
   "Endless tilt": "Endlos-Tilt",
-  "Lamp and reset": "Leuchtmittel und Reset"
+  "Lamp and reset": "Leuchtmittel und Reset",
+  "At time code": "Bei Timecode",
+  "For songs and films that another program plays": "Für Songs und Filme, die ein anderes Programm abspielt",
+  "Hours, minutes and seconds, such as 1:02:03.5. Frames can come after another colon": "Stunden, Minuten und Sekunden, zum Beispiel 1:02:03.5. Nach einem weiteren Doppelpunkt können Frames stehen",
+  "Time code of the cue": "Timecode des Cues",
+  "Now [time code]": "Jetzt",
+  "Takes the time the song is at": "Übernimmt die Zeit, bei der der Song gerade ist",
+  "No time code is coming in": "Es kommt kein Timecode an",
+  "This show does not follow time code yet. Switch it on under File, MIDI and keys.": "Diese Show folgt noch keinem Timecode. Schalte ihn unter Datei, MIDI und Tasten ein.",
+  "at {}, fade {}": "bei {}, Blende {}",
+  "Let cuelists follow MIDI time code": "Cuelisten folgen dem MIDI-Timecode",
+  "Cues with a time go on when a song or film gets there": "Cues mit einer Zeit gehen an, wenn ein Song oder Film dort ankommt",
+  "Change time code": "Timecode ändern",
+  "receiving {}": "empfange {}",
+  "a time code is between 0:00:00 and 24:00:00": "ein Timecode liegt zwischen 0:00:00 und 24:00:00"
 }

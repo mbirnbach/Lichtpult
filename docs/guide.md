@@ -161,7 +161,8 @@ along while you hang and set the lights.
 Right-click a cue, preset, page, the master or a button like Blackout, choose "Assign MIDI
 control" and press a button or move a fader on your controller. Lit buttons and motor
 faders follow the show. File > MIDI lists all assignments, and can take the tempo from
-MIDI clock. "Add" there has jobs without a button in the window: next page, next cue in a frame,
+MIDI clock. Cuelists can follow MIDI time code: tick it there and give the cues a time under
+"At time code". "Add" there has jobs without a button in the window: next page, next cue in a frame,
 half or double tempo, choosing lights and more. "Faders for the selected lights" has hue,
 saturation, zoom and all else they can do; "Buttons for the selected lights" takes the next gobo or
 a certain colour of a colour wheel.
@@ -242,7 +243,7 @@ Other programs on the same computer can control the open show:
 
 - **OSC** on port 21600, with the addresses from the Lightkey user guide, for example
   `/live/Main_Page/cue/Red_Backlight/activate`.
-- **AI assistants** over MCP. They see where each light hangs, what it can do and what
+- **AI assistants** over MCP (the chat in the window is described in the [manual](manual/en.md#the-assistant)). They see where each light hangs, what it can do and what
   it does right now, and can preview a cue before using it. They can also patch lights and build effects, sequences and cues; undo takes that
   back like your own edits. For Claude Code:
   `claude mcp add --transport http lichtwerk http://127.0.0.1:21680/mcp`

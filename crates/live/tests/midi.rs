@@ -544,3 +544,76 @@ fn pages_side_by_side() {
     assert!(live.cuelist_of(two).is_none() || live.page() == two);
     live.stop();
 }
+
+/// Time code from another program, through the MIDI system of the computer.
+#[test]
+#[cfg(unix)]
+fn time_code_through_a_port() {
+    use midir::{os::unix::VirtualOutput, MidiOutput};
+    let name = format!("Time code test {}", std::process::id());
+    // Not every computer has a MIDI system.
+    let Some(mut song) = MidiOutput::new("test").ok().and_then(|o| o.create_virtual(&name).ok()) else { return };
+    let (live, _) = Live::start(Arc::new(show().0));
+    let m = Midi::serve(live.clone());
+    wait("the port", 10.0, || m.status().inputs.iter().any(|i| i.contains(&name)));
+    // 1:02:03 at 25 frames.
+    wait("the time", 5.0, || {
+        [0, 0, 3, 0, 2, 0, 1, 2].iter().enumerate().for_each(|(i, v)| song.send(&[0xf1, (i as u8) << 4 | v]).unwrap());
+        live.timecode().is_some_and(|p| (p.at - 3723.0).abs() < 0.5)
+    });
+    live.stop();
+}
+
+/// Sends time code from a time on, for a while, as a program at 25 frames does.
+fn play(m: &Midi, from: f64, secs: f64) {
+    let start = Instant::now();
+    let first = (from * 25.0).round() as u32;
+    for i in 0..(secs * 100.0) as u32 {
+        std::thread::sleep(Duration::from_secs_f64(i as f64 / 100.0).saturating_sub(start.elapsed()));
+        let frame = first + i / 8 * 2;
+        let (f, s, min, h) = (frame % 25, frame / 25 % 60, frame / 1500 % 60, frame / 90000);
+        let part = i % 8;
+        let v = [f & 15, f >> 4, s & 15, s >> 4, min & 15, min >> 4, h & 15, h >> 4 | 1 << 1][part as usize];
+        m.receive("DAW", &[0xf1, (part << 4 | v) as u8]);
+    }
+}
+
+#[test]
+fn cuelists_follow_time_code() {
+    let (mut s, ids) = show();
+    s.timecode = true;
+    for (c, at) in [(3, 3600.0), (4, 3610.0), (5, 3620.0)] {
+        s.cues.get_mut(&ids[c]).unwrap().at = Some(at);
+    }
+    let (live, _) = Live::start(Arc::new(s));
+    let m = Midi::new(live.clone());
+    let on = |c: usize| live.cues_on().contains(&ids[c]);
+    live.apply(Command::Page { page: "Two".into(), fade: Some(0.0) }).unwrap();
+
+    // Before the first cue nothing happens, then it comes on in time.
+    play(&m, 3599.5, 0.3);
+    assert!(live.cues_on().is_empty());
+    play(&m, 3599.8, 0.5);
+    assert!(on(3));
+    assert!(live.timecode().is_some_and(|p| (p.at - 3600.3).abs() < 0.2));
+    // A jump ahead goes past the one in between, and back again.
+    play(&m, 3625.0, 0.2);
+    assert!(on(5) && !on(3) && !on(4));
+    play(&m, 3612.0, 0.2);
+    assert!(on(4) && !on(5));
+    // Someone steps on by hand. Time code leaves that until the next cue.
+    live.apply(Command::Go { page: None, back: false, fade: None }).unwrap();
+    play(&m, 3612.2, 0.2);
+    assert!(on(5) && !on(4));
+    // When the song starts again from there, its cue is back.
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(live.timecode(), None);
+    assert!(on(5), "nothing changes while the song is stopped");
+    play(&m, 3613.0, 0.2);
+    assert!(on(4));
+    // Not without the show wanting it.
+    live.edit("", |s| { s.timecode = false; Ok(()) }).unwrap();
+    play(&m, 3621.0, 0.2);
+    assert!(on(4) && !on(5));
+    live.stop();
+}

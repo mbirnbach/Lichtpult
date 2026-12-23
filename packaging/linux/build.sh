@@ -51,7 +51,7 @@ Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Section: sound
 Priority: optional
 Depends: $linked, libegl1, libgl1, libwayland-client0, libwayland-egl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0
-Recommends: libvulkan1, mesa-vulkan-drivers, xdg-desktop-portal
+Recommends: libvulkan1, mesa-vulkan-drivers, xdg-desktop-portal, libsecret-tools
 Description: Control stage lights over DMX
  The preview shows the stage and what every light does, before and during
  the show. Opens Lightkey projects, works with MIDI controllers and Ableton

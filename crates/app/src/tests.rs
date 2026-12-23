@@ -37,7 +37,7 @@ fn click(h: &mut Harness<'static, Option<App>>, label: &str) {
 /// Two dimmers, a page with a button and a fader, one preset.
 fn small() -> Show {
     let id = Uuid::from_u128;
-    let ch = Channel { offset: 0, function: Function::Dimmer, beams: vec![], ranges: vec![DmxRange { from: 0, to: 255, ..Default::default() }] };
+    let ch = Channel { offset: 0, function: Function::Dimmer, beams: vec![], ranges: vec![DmxRange { from: 0, to: 255, ..Default::default() }], when: None };
     let mode = Mode { name: None, footprint: 1, channels: vec![ch] };
     let profile = Profile { id: id(1), manufacturer: "Test".into(), name: "Dimmer".into(), comments: None, pan_range: 0.0, tilt_range: 0.0, per_pixel: false, columns: 0, rings: vec![], modes: vec![mode] };
     let mut s = Show { name: "Small".into(), ..Show::default() };
@@ -60,7 +60,7 @@ fn small() -> Show {
     for (n, name, preset) in [(30, "Half", 20), (31, "Fade", 21)] {
         s.cues.insert(id(n), Cue {
             id: id(n), name: name.into(), presets: vec![id(preset)], fade_in: 0.0, fade_out: 0.0, fade_in_curve: None, fade_out_curve: None, fade_in_parts: vec![], fade_out_parts: vec![], hold: None,
-            priority: [0; 3], group: None, flash: false, sticky: false, level: 1.0, skip: false, startup: false, shutdown: false, guarded: false, modifiers: Default::default(),
+            priority: [0; 3], group: None, flash: false, sticky: false, level: 1.0, skip: false, at: None, startup: false, shutdown: false, guarded: false, modifiers: Default::default(),
         });
     }
     let button = |n, x, fader| Button { cue: id(n), rect: [x, 10.0, 110.0, 120.0], fader, vertical: fader };
@@ -405,6 +405,56 @@ fn cuelist_transport() {
     h.run_steps(2);
     click(&mut h, "Stop");
     assert!(!on(ids[0]) && !on(ids[1]));
+}
+
+/// A cue gets its time from a song that plays, and goes on by it.
+#[test]
+fn cues_at_a_time_code() {
+    let mut s = small();
+    let ids = ["Intro", "Verse"].map(|n| s.add_to_cuelist(0, None, n, vec![]).unwrap());
+    let (mut h, live) = harness(s);
+    let midi = h.state().as_ref().unwrap().midi();
+    // Two frames at 25 a second, from 1:02:03 on.
+    let song = |frame: u8| for (i, v) in [frame & 15, frame >> 4, 3, 0, 2, 0, 1, 2].into_iter().enumerate() {
+        midi.receive("DAW", &[0xf1, (i as u8) << 4 | v]);
+    };
+    click(&mut h, "Edit page");
+    click(&mut h, "Verse");
+    click(&mut h, "At time code");
+    assert_eq!(live.show().cues[&ids[1]].at, Some(0.0));
+    assert!(h.query_by_label_contains("does not follow time code yet").is_some());
+    song(10);
+    h.run_steps(1);
+    h.get_by_label("Now").click();
+    h.run_steps(3);
+    let at = |live: &lichtwerk_live::Live| live.show().cues[&ids[1]].at.unwrap();
+    assert!((at(&live) - 3723.4).abs() < 0.5, "{}", at(&live));
+    // Typed, and nonsense is not taken.
+    for (text, want) in [("1:02:03.5", 3723.5), ("later", 3723.5), ("1:02:00", 3720.0)] {
+        let field = h.get_by_role_and_label(Role::TextInput, "Time code of the cue");
+        field.focus();
+        h.run_steps(2);
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        h.run_steps(1);
+        h.get_by_role_and_label(Role::TextInput, "Time code of the cue").type_text(text);
+        h.run_steps(2);
+        h.key_press(Key::Enter);
+        h.run_steps(3);
+        assert_eq!(at(&live), want, "{text}");
+    }
+    shot(&mut h, "time_code_cue");
+    click(&mut h, "Done");
+    h.state_mut().as_mut().unwrap().midi_open = true;
+    h.run_steps(3);
+    click(&mut h, "Let cuelists follow MIDI time code");
+    assert!(live.show().timecode);
+    wait("the cue", || {
+        song(10);
+        live.cues_on().contains(&ids[1])
+    });
+    h.run_steps(2);
+    assert!(h.query_by_label_contains("receiving 1:02:03").is_some());
+    shot(&mut h, "time_code");
 }
 
 /// Pictures of the cuelist and the MIDI window, as above.
@@ -3049,5 +3099,140 @@ fn speaks_german() {
     click(&mut h, "View");
     click(&mut h, "Deutsch");
     assert_eq!(crate::lang::chosen(&settings), Some(Lang::German));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// An AI service that gives these answers.
+pub fn pretend_ai(answers: Vec<serde_json::Value>) -> String {
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let at = server.server_addr().to_ip().unwrap();
+    std::thread::spawn(move || {
+        let mut answers = answers.into_iter();
+        for r in server.incoming_requests() {
+            let body = if r.url().ends_with("/models") {
+                serde_json::json!({ "data": [{ "id": "small-model", "created": 1 }, { "id": "large-model", "created": 2 }] }).to_string()
+            } else {
+                let Some(d) = answers.next() else { return };
+                let end = if d["tool_calls"].is_null() { "stop" } else { "tool_calls" };
+                format!("data: {}\n\ndata: [DONE]\n\n", serde_json::json!({ "choices": [{ "delta": d, "finish_reason": end }] }))
+            };
+            let _ = r.respond(tiny_http::Response::from_string(body));
+        }
+    });
+    format!("http://{at}/v1")
+}
+
+pub fn ai_uses(tool: &str, args: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({ "tool_calls": [{ "index": 0, "id": "c1", "function": { "name": tool, "arguments": args.to_string() } }] })
+}
+
+/// Lets things happen on the other side, and draws.
+pub fn sees(h: &mut Harness<'static, Option<App>>, label: &str) {
+    let start = Instant::now();
+    while h.query_by_label_contains(label).is_none() {
+        if start.elapsed() > Duration::from_secs(5) {
+            if let Ok(shots) = std::env::var("LICHTWERK_SHOTS") {
+                h.render().unwrap().save(format!("{shots}/missing.png")).unwrap();
+            }
+            panic!("no \"{label}\"");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        h.run_steps(1);
+    }
+    h.run_steps(2);
+}
+
+#[test]
+fn chats_with_an_assistant() {
+    let shot = |h: &mut Harness<'static, Option<App>>, name: &str| if let Ok(shots) = std::env::var("LICHTWERK_SHOTS") {
+        h.render().unwrap().save(format!("{shots}/{name}.png")).unwrap();
+    };
+    let dir = std::env::temp_dir().join(format!("lichtwerk-assistant-{}", Uuid::new_v4()));
+    let file = dir.join("assistant.json");
+    let (mut h, live) = harness(small());
+    h.state_mut().as_mut().unwrap().remember_assistant(Some(file.clone()));
+    let at = pretend_ai(vec![
+        ai_uses("switch_cue", serde_json::json!({ "cue": "Half", "on": true })),
+        serde_json::json!({ "content": "**Half** is on now:\n- L10 at 50 %\n- L11 is off" }),
+        ai_uses("delete_cue", serde_json::json!({ "cue": "Half" })),
+        serde_json::json!({ "content": "Then it stays." }),
+    ]);
+
+    // Nothing is connected yet.
+    click(&mut h, "Assistant");
+    h.get_by_label("With a key of your own");
+    shot(&mut h, "assistant_setup");
+    h.get_by_label("Another service").scroll_to_me();
+    h.run_steps(3);
+    click(&mut h, "Another service");
+    h.get_by_label("Address, such as https://example.com/v1").click();
+    h.run_steps(2);
+    h.get_by_label("Address, such as https://example.com/v1").type_text("http://example.com/v1");
+    h.run_steps(2);
+    h.get_by_label("Key, if it needs one").click();
+    h.run_steps(2);
+    h.get_by_label("Key, if it needs one").type_text("secret");
+    h.run_steps(2);
+    click(&mut h, "Connect");
+    h.get_by_label_contains("has to start with https://");
+    shot(&mut h, "assistant_key");
+    let field = h.get_by_label("Address, such as https://example.com/v1");
+    field.click();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(2);
+    h.get_by_label("Address, such as https://example.com/v1").type_text(&at);
+    h.run_steps(2);
+    click(&mut h, "Connect");
+    sees(&mut h, "Stays on this computer");
+
+    // The key is in no file of ours.
+    let kept = std::fs::read_to_string(&file).unwrap();
+    assert!(kept.contains("large-model") && !kept.contains("secret"), "{kept}");
+    click(&mut h, "Model");
+    click(&mut h, "small-model");
+
+    // A letter typed here is no shortcut.
+    h.get_by_label("Write to the assistant").click();
+    h.run_steps(2);
+    h.get_by_label("Write to the assistant").type_text("Blue, please");
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    sees(&mut h, "Don't allow");
+    assert!(!live.read(|e| e.blackout));
+    assert_eq!(level(&live, 10), 0.0);
+    h.get_by_label("Switch on Half");
+    shot(&mut h, "assistant_asks");
+    click(&mut h, "Allow");
+    sees(&mut h, "L10 at 50");
+    wait("cue", || level(&live, 10) == 0.5);
+    shot(&mut h, "assistant_answer");
+
+    h.get_by_label("Write to the assistant").type_text("Delete it");
+    h.run_steps(2);
+    click(&mut h, "Send");
+    sees(&mut h, "Don't allow");
+    click(&mut h, "Don't allow");
+    sees(&mut h, "Then it stays.");
+    h.get_by_label("Delete the cue Half: not allowed");
+    assert!(live.show().cues.contains_key(&Uuid::from_u128(30)));
+
+    click(&mut h, "New chat");
+    h.get_by_label("What can my lights do?");
+    // Nobody chats while the window is locked.
+    live.set_guard(lichtwerk_live::Guard::NoEdits);
+    h.run_steps(3);
+    assert!(h.query_by_label("Write to the assistant").is_none());
+    live.set_guard(lichtwerk_live::Guard::Open);
+    h.run_steps(3);
+
+    // Without a service it asks for one again.
+    click(&mut h, "Model");
+    click(&mut h, "Change service…");
+    click(&mut h, "Disconnect 127.0.0.1");
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("127.0.0.1"));
+    h.get_by_label("With a key of your own");
+    click(&mut h, "Close the assistant");
+    assert!(h.query_by_label("With a key of your own").is_none());
     std::fs::remove_dir_all(&dir).unwrap();
 }

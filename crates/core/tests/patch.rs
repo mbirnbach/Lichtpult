@@ -146,8 +146,8 @@ fn wheel_head() -> Profile {
     let slot = |from, to, s: &str| DmxRange { from, to, state: Some(s.into()), physical: None };
     let m = &mut p.modes[0];
     m.channels.retain(|c| c.offset < 3);
-    m.channels.push(Channel { offset: 3, function: Function::ColorWheel(0), beams: vec![], ranges: vec![slot(0, 9, "#ffffff"), slot(10, 19, "#ff0000"), slot(20, 29, "#0000ff")] });
-    m.channels.push(Channel { offset: 4, function: Function::Gobo(0), beams: vec![], ranges: vec![slot(0, 9, "open"), slot(10, 19, "star")] });
+    m.channels.push(Channel { offset: 3, function: Function::ColorWheel(0), beams: vec![], ranges: vec![slot(0, 9, "#ffffff"), slot(10, 19, "#ff0000"), slot(20, 29, "#0000ff")], when: None });
+    m.channels.push(Channel { offset: 4, function: Function::Gobo(0), beams: vec![], ranges: vec![slot(0, 9, "open"), slot(10, 19, "star")], when: None });
     p
 }
 

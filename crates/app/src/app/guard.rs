@@ -108,6 +108,7 @@ impl App {
         self.set_editing(false);
         self.close_studio();
         self.hue.open = false;
+        self.assistant.lock();
         (self.settings_open, self.midi_open, self.more.open, self.learning, self.spread, self.naming) = (false, false, false, None, None, None);
         self.midi.learn(false);
         let live_only = self.lock.kept.as_ref().is_some_and(|k| k.live_only);

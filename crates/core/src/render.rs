@@ -84,8 +84,10 @@ pub fn render_fixture<'a>(
 ) {
     let Some((profile, mode)) = show.mode(fixture) else { return };
     let master = if fixture.ignores_master { 1.0 } else { master };
-    let has = |f: Function| mode.channels.iter().any(|c| c.function == f);
-    let has_dimmer = has(Function::Dimmer);
+    // Some programs give channels another job. In a blackout no program runs,
+    // as nothing else could make the light dark.
+    let changes = mode.channels.iter().any(|c| c.when.is_some());
+    let decides = |n: &str| changes && mode.channels.iter().any(|c| c.when.as_ref().is_some_and(|w| w.setting == n));
     let repeats = if profile.per_pixel { fixture.pixels } else { 1 };
 
     for pixel in 0..repeats {
@@ -94,6 +96,16 @@ pub fn render_fixture<'a>(
         let mut driven = vec![false; mode.footprint as usize];
         for ch in &mode.channels {
             let beam = if profile.per_pixel { pixel } else { ch.beams.first().copied().unwrap_or(0) };
+            let holds = |w: &When| master > 0.0 && matches!(value(beam, &choice(&w.setting)), Some(Value::State(s)) if w.choices.contains(s));
+            let counts = |c: &Channel| !changes || match &c.when {
+                Some(w) => holds(w),
+                None => !mode.channels.iter().any(|o| o.offset == c.offset && o.when.as_ref().is_some_and(holds)),
+            };
+            if !counts(ch) {
+                continue;
+            }
+            let has = |f: Function| mode.channels.iter().any(|c| c.function == f && counts(c));
+            let has_dimmer = has(Function::Dimmer);
             let num = |p: Prop, default: f64| value(beam, &p).and_then(Value::num).unwrap_or(default);
             let state = |p: Prop| match value(beam, &p) {
                 Some(Value::State(s)) => Some(s.as_str()),
@@ -270,7 +282,7 @@ pub fn render_fixture<'a>(
                     _ => first.map(centre),
                 },
                 // A light without a dimmer must go dark in a blackout, whatever its program does.
-                Function::Extra(_) if !has_dimmer && master <= 0.0 => None,
+                Function::Extra(n) if master <= 0.0 && (!has_dimmer || decides(n)) => None,
                 Function::Extra(n) => match value(beam, &choice(n)) {
                     Some(Value::State(s)) => named(s).map(|r| if r.physical.is_some() { in_range(r, num(amount(n), 0.5)) } else { centre(r) }),
                     Some(Value::Num(v)) => ch.ranges.get(1).filter(|r| r.state.is_none()).map(|r| in_range(r, *v)),

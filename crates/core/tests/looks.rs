@@ -11,7 +11,7 @@ fn full() -> Vec<DmxRange> {
 }
 
 fn channel(offset: u16, function: Function, beams: &[u16]) -> Channel {
-    Channel { offset, function, beams: beams.to_vec(), ranges: full() }
+    Channel { offset, function, beams: beams.to_vec(), ranges: full(), when: None }
 }
 
 fn profile(channels: Vec<Channel>) -> Profile {

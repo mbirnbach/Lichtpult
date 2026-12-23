@@ -437,6 +437,20 @@ impl App {
                     ui.label(RichText::new(tf!("receiving {bpm:.0} bpm")).color(DIM));
                 }
             });
+            let mut on = self.show.timecode;
+            ui.horizontal(|ui| {
+                let r = ui.checkbox(&mut on, t("Let cuelists follow MIDI time code"));
+                if r.on_hover_text(t("Cues with a time go on when a song or film gets there")).changed() {
+                    let r = self.live.edit("Change time code", |s| {
+                        s.timecode = on;
+                        Ok(())
+                    });
+                    self.edited(r, "");
+                }
+                if let Some(p) = self.live.timecode() {
+                    ui.label(RichText::new(tf!("receiving {}", timecode::written(p.at.floor()))).color(DIM));
+                }
+            });
             let show = self.show.clone();
             if !show.keys.is_empty() {
                 ui.separator();

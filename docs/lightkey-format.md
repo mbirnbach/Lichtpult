@@ -232,8 +232,9 @@ light's channel is one full turn. In profiles, the ranges of `LXGoboRotationCapa
   an opacity each (`strokeOpacity`, `fillOpacity`), and `opacity` is for the whole.
 - `strokeType` 1 is a truss, 0 a plain line; `strokeWidth` is its width.
 - `LXTextCanvasItem`: the words are in `contents.NSString`.
-- `ImageCanvasItem`: `imageData` is a PNG or a JPEG 2000 file. The import asks macOS to turn the
-  latter into PNG; elsewhere such a picture is left out with a warning.
+- `ImageCanvasItem`: `imageData` is a PNG or a JPEG 2000 file. The import turns the latter into
+  PNG (`picture.rs`). Some have colours that are multiplied with their opacity already: type 2 in
+  the `cdef` list of the file. They are divided by it again, or soft edges would be too dark.
 - Rectangles and ovals have not been seen in a file yet; the import goes by the class name.
 
 ## Inferred, still to be checked against real output
