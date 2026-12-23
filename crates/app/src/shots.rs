@@ -1,13 +1,13 @@
-//! Pictures and recordings for the website, made by the real app with three demo rigs.
-//! `site/record.sh` runs this. Nothing here is checked; the tests are in `tests.rs`.
+//! Pictures and recordings for the website and the README, made by the real app with three demo rigs.
+//! `site/record.sh` runs this, and `docs/pictures/make.sh` for those in the README. Nothing here is checked; the tests are in `tests.rs`.
 
 use crate::app::App;
-use eframe::egui::{Pos2, Role, Vec2};
+use eframe::egui::{self, Pos2, Role, Vec2};
 use egui_kittest::{kittest::Queryable, Harness};
 use lichtwerk_core::*;
 use lichtwerk_live::{mcp, Live};
 use serde_json::{json, Value as Json};
-use std::{sync::Arc, time::Duration};
+use std::{sync::Arc, time::{Duration, Instant}};
 use uuid::Uuid;
 
 type Window = Harness<'static, Option<App>>;
@@ -191,10 +191,15 @@ fn record(show: Arc<Show>, r: &Rig, dir: &str) {
     std::fs::write(format!("{dir}/{}.dmx", r.name), bytes).unwrap();
 }
 
-fn window(show: Show) -> (Window, Arc<Live>) {
+fn window(show: Show, size: Vec2, sharp: f32, pointer: bool) -> (Window, Arc<Live>) {
     let mut show = Some(show);
-    let mut h = Harness::builder().with_size(Vec2::new(1380.0, 860.0)).with_pixels_per_point(2.0).wgpu().allow_missing_glyphs().build_ui_state(
-        move |ui, app: &mut Option<App>| app.get_or_insert_with(|| App::new(ui.ctx(), show.take().unwrap_or_default(), vec![], false)).draw(ui),
+    let mut h = Harness::builder().with_size(size).with_pixels_per_point(sharp).wgpu().allow_missing_glyphs().build_ui_state(
+        move |ui, app: &mut Option<App>| {
+            app.get_or_insert_with(|| App::new(ui.ctx(), show.take().unwrap_or_default(), vec![], false)).draw(ui);
+            if let Some(at) = ui.input(|i| i.pointer.latest_pos()).filter(|_| pointer) {
+                draw_pointer(ui.ctx(), at);
+            }
+        },
         None,
     );
     h.run_steps(3);
@@ -233,6 +238,12 @@ fn lay_out(live: &Live) {
         }
         let slide: Vec<Uuid> = faders.iter().map(|f| id(f.0)).collect();
         for (i, f) in slide.iter().enumerate() { at.insert(*f, [410.0 + i as f64 * 66.0, 0.0, 58.0, 250.0]); }
+        // Buttons that touch replace each other. The app sees to that when someone moves them.
+        let sets: Vec<Vec<Uuid>> = std::iter::once(CUES.iter().map(|c| id(c.0)).collect())
+            .chain((0..3).map(|g| parts.iter().filter(|p| p.2 == g as f64).map(|p| id(p.0)).collect())).collect();
+        for (n, set) in sets.iter().enumerate() {
+            for c in set { s.cues.get_mut(c).unwrap().group = Some(n as u32 + 1); }
+        }
         for b in &mut s.pages[0].buttons {
             if let Some(r) = at.get(&b.cue) { b.rect = [r[0] + 12.0, r[1] + 10.0, r[2], r[3]]; }
             b.fader = slide.contains(&b.cue);
@@ -242,13 +253,18 @@ fn lay_out(live: &Live) {
     }).unwrap();
 }
 
+fn blank() -> Show {
+    let mut start = Show { name: "Friday at the club".into(), ..Show::default() };
+    start.pages.push(Page { name: "Show".into(), cues: vec![], frames: vec![], buttons: vec![], fade: 0.0, cuelist: vec![], groups: vec![], loops: false, priority: 5, modifiers: Default::default() });
+    start
+}
+
 /// Set LICHTWERK_SITE to a folder for the results.
 fn make(r: &Rig) {
     let Ok(dir) = std::env::var("LICHTWERK_SITE") else { return };
     std::fs::create_dir_all(&dir).unwrap();
-    let mut start = Show { name: "Friday at the club".into(), ..Show::default() };
-    start.pages.push(Page { name: "Show".into(), cues: vec![], frames: vec![], buttons: vec![], fade: 0.0, cuelist: vec![], groups: vec![], loops: false, priority: 5, modifiers: Default::default() });
-    let (mut h, live) = window(start);
+    let start = blank();
+    let (mut h, live) = window(start, Vec2::new(1380.0, 860.0), 2.0, false);
     build(&live, r);
     record(live.show(), r, &dir);
     if r.name != "club" { return }
@@ -279,3 +295,133 @@ fn website_club() { make(&RIGS[1]) }
 
 #[test]
 fn website_hall() { make(&RIGS[2]) }
+
+/// The window of a test has no mouse pointer of its own.
+fn draw_pointer(ctx: &egui::Context, at: Pos2) {
+    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::unique("pointer")));
+    let v = |x: f32, y: f32| at + Vec2::new(x, y);
+    let edge = egui::Stroke::new(1.5, egui::Color32::WHITE);
+    let ink = egui::Color32::BLACK;
+    // The arrow in two halves, since only convex shapes are filled.
+    p.add(egui::Shape::convex_polygon(vec![v(0.0, 0.0), v(0.0, 18.0), v(4.4, 14.0)], ink, egui::Stroke::NONE));
+    p.add(egui::Shape::convex_polygon(vec![v(0.0, 0.0), v(4.4, 14.0), v(13.0, 13.0)], ink, egui::Stroke::NONE));
+    p.add(egui::Shape::closed_line(vec![v(0.0, 0.0), v(0.0, 18.0), v(4.4, 14.0), v(13.0, 13.0)], edge));
+}
+
+/// Frames as they come, each with the time it was on show.
+struct Film { h: Window, at: Pos2, frames: Vec<(image::RgbaImage, Instant)> }
+
+impl Film {
+    fn frame(&mut self) {
+        if let Some(last) = self.frames.last() {
+            std::thread::sleep((last.1 + Duration::from_millis(70)).saturating_duration_since(Instant::now()));
+        }
+        self.h.run_steps(1);
+        let now = Instant::now();
+        // The window of a test has a black edge.
+        let f = self.h.render().unwrap();
+        let f = image::imageops::crop_imm(&f, 12, 12, f.width() - 24, f.height() - 24).to_image();
+        self.frames.push((f, now));
+    }
+
+    fn rest(&mut self, seconds: f32) {
+        let end = Instant::now() + Duration::from_secs_f32(seconds);
+        while Instant::now() < end {
+            self.frame();
+        }
+    }
+
+    /// As a hand moves: slow, fast, slow.
+    fn go(&mut self, to: Pos2, seconds: f32) {
+        let (from, start) = (self.at, Instant::now());
+        loop {
+            let t = (start.elapsed().as_secs_f32() / seconds).min(1.0);
+            self.at = from + (to - from) * (t * t * (3.0 - 2.0 * t));
+            self.h.hover_at(self.at);
+            self.frame();
+            if t >= 1.0 { return }
+        }
+    }
+
+    fn click(&mut self) {
+        self.h.drag_at(self.at);
+        self.frame();
+        self.h.drop_at(self.at);
+        self.frame();
+    }
+
+    fn button(&self, name: &str) -> Pos2 {
+        let at = self.h.get_all_by_role_and_label(Role::Button, name).next().unwrap().rect().center();
+        at
+    }
+
+    fn save(self, dir: &str, name: &str) {
+        let dir = format!("{dir}/{name}");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut list = String::new();
+        for (i, (f, t)) in self.frames.iter().enumerate() {
+            // PPM, because packing them takes far longer than filming.
+            let mut b = format!("P6\n{} {}\n255\n", f.width(), f.height()).into_bytes();
+            b.extend(f.pixels().flat_map(|p| [p.0[0], p.0[1], p.0[2]]));
+            std::fs::write(format!("{dir}/{i:04}.ppm"), b).unwrap();
+            let ms = self.frames.get(i + 1).map_or(80, |n| (n.1 - *t).as_millis());
+            list += &format!("-d {ms} {i:04}.ppm\n");
+        }
+        std::fs::write(format!("{dir}/list.txt"), list).unwrap();
+    }
+}
+
+fn film() -> (Film, Arc<Live>) {
+    let (mut h, live) = window(blank(), Vec2::new(1240.0, 800.0), 1.5, true);
+    build(&live, &RIGS[1]);
+    lay_out(&live);
+    call(&live, "switch_cue", json!({ "cue": "Doors", "on": true, "fade": 0 }));
+    h.run_steps(3);
+    let at = Pos2::new(700.0, 420.0);
+    h.hover_at(at);
+    (Film { h, at, frames: vec![] }, live)
+}
+
+/// Set LICHTWERK_README to a folder for the results.
+#[test]
+fn readme_live() {
+    let Ok(dir) = std::env::var("LICHTWERK_README") else { return };
+    let (mut f, _live) = film();
+    f.h.get_by_label("Live").click();
+    f.h.run_steps(3);
+    f.rest(0.6);
+    for cue in ["Verse", "Chorus", "Break", "Doors"] {
+        let to = f.button(cue);
+        f.go(to, 0.7);
+        f.click();
+        f.rest(2.3);
+    }
+    f.save(&dir, "live");
+}
+
+#[test]
+fn readme_colour() {
+    let Ok(dir) = std::env::var("LICHTWERK_README") else { return };
+    let (mut f, _live) = film();
+    f.h.get_by_label("Design").click();
+    f.h.run_steps(3);
+    f.rest(0.6);
+    let light = f.button("MH4");
+    f.go(light, 0.8);
+    f.click();
+    f.rest(0.5);
+    let round = |r: egui::Rect, turn: f32, far: f32| r.center() + Vec2::angled(turn * std::f32::consts::TAU) * r.width().min(r.height()) * far;
+    let disc = f.h.get_by_label("Colour disc").rect();
+    f.go(round(disc, 0.55, 0.3), 0.7);
+    f.h.drag_at(f.at);
+    for i in 1..=12 { f.go(round(disc, 0.55 + i as f32 * 0.075, 0.36), 0.2); }
+    f.h.drop_at(f.at);
+    f.rest(0.4);
+    let area = f.h.get_by_role_and_label(Role::Group, "Position").rect();
+    f.go(round(area, 0.25, 0.1), 0.7);
+    f.h.drag_at(f.at);
+    for i in 1..=12 { f.go(round(area, 0.25 + i as f32 / 12.0, 0.25), 0.2); }
+    f.h.drop_at(f.at);
+    f.rest(1.0);
+    f.save(&dir, "colour");
+}
