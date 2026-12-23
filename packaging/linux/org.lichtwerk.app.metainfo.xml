@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.lichtwerk.app</id>
+  <name>Lichtwerk</name>
+  <summary>Control stage lights</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="org.lichtwerk"><name>Lichtwerk</name></developer>
+  <description>
+    <p>Lichtwerk controls stage lights over DMX. The preview shows your stage and what every light does, before and during the show.</p>
+    <p>It opens Lightkey projects, works with MIDI controllers and Ableton Live, and sends over USB interfaces, Art-Net and sACN.</p>
+  </description>
+  <launchable type="desktop-id">org.lichtwerk.app.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+  <releases><release version="@VERSION@" date="@DATE@"/></releases>
+</component>

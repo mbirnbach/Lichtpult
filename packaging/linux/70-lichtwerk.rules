@@ -1,0 +1,12 @@
+# Lets the person at the computer use USB DMX interfaces without a password.
+# The number has to be below 73, which is where "uaccess" is applied.
+# ModemManager would otherwise talk to them as if they were modems.
+ACTION=="remove", GOTO="lichtwerk_end"
+SUBSYSTEM!="tty", GOTO="lichtwerk_end"
+
+# FTDI: Enttec, DMXking, Eurolite MK2 and most cables
+ATTRS{idVendor}=="0403", ATTRS{idProduct}=="6001|6010|6011|6014|6015", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+# The first Eurolite USB-DMX512 PRO
+ATTRS{idVendor}=="04d8", ATTRS{idProduct}=="fa63", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+
+LABEL="lichtwerk_end"

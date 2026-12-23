@@ -1586,8 +1586,8 @@ impl App {
             ui.label(RichText::new(match self.device {
                 Device::Pro => "Enttec DMX USB Pro, DMXking ultraDMX and others with a processor of their own.",
                 Device::ProTwo => "The second output gets the next universe.",
-                Device::Open => "Enttec Open DMX USB and cheap cables. They depend on this computer, so lights can flicker when it is very busy.",
-                Device::Eurolite => "Also the MK2 and the PRO cable.",
+                Device::Open => "Enttec Open DMX USB and cheap cables. They depend on this computer, so lights can flicker when it is very busy. A black Eurolite box can look the same from here: choose Eurolite for it.",
+                Device::Eurolite => "The first one, the MK2 and the PRO cable.",
             }).color(DIM));
         } else {
             let hint = match self.protocol {

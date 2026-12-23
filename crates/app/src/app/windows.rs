@@ -235,7 +235,7 @@ impl App {
                 None => "Live".into(),
             };
             let size = pane.start.map_or(if preview { [900.0, 560.0] } else { [760.0, 520.0] }, |s| [s[2], s[3]]);
-            let mut b = ViewportBuilder::default().with_title(title).with_app_id("lichtwerk").with_inner_size(size).with_min_inner_size([320.0, 240.0]).with_icon(crate::icon());
+            let mut b = ViewportBuilder::default().with_title(title).with_app_id(crate::ID).with_inner_size(size).with_min_inner_size([320.0, 240.0]).with_icon(crate::icon());
             if let Some(s) = pane.start {
                 b = b.with_position([s[0], s[1]]);
             }

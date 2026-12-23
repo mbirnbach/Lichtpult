@@ -18,6 +18,9 @@ pub fn folder() -> Option<PathBuf> {
     if let Some(dir) = var("LICHTWERK_LIGHTS") {
         return Some(dir);
     }
+    if let Some(dir) = portable(std::env::current_exe().ok()?.parent()?).filter(|_| cfg!(windows)) {
+        return Some(dir);
+    }
     let base = if cfg!(target_os = "macos") {
         var("HOME")?.join("Library/Application Support")
     } else if cfg!(windows) {
@@ -26,6 +29,13 @@ pub fn folder() -> Option<PathBuf> {
         var("XDG_DATA_HOME").or_else(|| Some(var("HOME")?.join(".local/share")))?
     };
     Some(base.join("Lichtwerk/lights"))
+}
+
+/// The portable version for Windows has a folder "Data" next to the program and
+/// keeps everything in there, for example on a USB stick.
+fn portable(program: &Path) -> Option<PathBuf> {
+    let data = program.join("Data");
+    data.is_dir().then(|| data.join("lights"))
 }
 
 /// The kinds of id the importers give, which tell where a type is from.
@@ -111,4 +121,19 @@ impl Library {
 
 fn sort(types: &mut [Arc<Profile>]) {
     types.sort_by_cached_key(|p| (p.manufacturer.to_lowercase(), p.name.to_lowercase(), p.id));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_portable_version_keeps_its_things() {
+        let dir = std::env::temp_dir().join(format!("lichtwerk-portable-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(portable(&dir), None, "installed");
+        std::fs::create_dir(dir.join("Data")).unwrap();
+        assert_eq!(portable(&dir), Some(dir.join("Data").join("lights")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

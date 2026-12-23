@@ -1,0 +1,23 @@
+# Takes the finished programs from build.sh.
+app-id: org.lichtwerk.app
+runtime: org.freedesktop.Platform
+runtime-version: "25.08"
+sdk: org.freedesktop.Sdk
+command: lichtwerk-app
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  # USB interfaces, MIDI and graphics
+  - --device=all
+  # Shows are saved where people want them
+  - --filesystem=home
+modules:
+  - name: lichtwerk
+    buildsystem: simple
+    build-commands:
+      - cp -r bin share /app/
+    sources:
+      - type: dir
+        path: ../../target/stage/common/usr

@@ -17,7 +17,7 @@ build presets and cues. It has not been tested on real lights.
 cargo run --release -p lichtwerk-app
 ```
 
-On macOS, `packaging/macos.sh` builds `target/Lichtwerk.app`.
+Installers for all systems, and how a release is made: [packaging/README.md](packaging/README.md).
 
 **First start:** Lichtwerk offers to download ready-made lights, more than 650 models from many
 makers (about 3 MB, from the free [Open Fixture Library](https://open-fixture-library.org)). You
@@ -223,7 +223,7 @@ target/debug/lichtwerk serve show.lightkeyproj --artnet 10.0.0.5     # no window
 | Colour temperature, green, warm and cool white, amber, lime and UV | |
 | Movement, colour, dimmer and pattern effects down to single LEDs, gobo and prism rotation, swinging and shaking gobos, spinning colour and gobo wheels, endless pan/tilt, split wheel colours | |
 | Light groups, spreading values over lights, copying between lights, favourite colours, single LEDs by hand, default values, effects copied and kept as templates, presets taken from another show, lights out of use, a printed list of lights | |
-| Art-Net, sACN, ESP Net, OLA, Enttec DMX USB Pro and compatibles, Open DMX USB and simple cables, Eurolite USB-DMX512 PRO (USB, ESP Net and OLA not yet tried with real devices); DMX input from a lighting desk (Art-Net, sACN, ESP Net, USB); Philips Hue (only tried with a simulated bridge so far) | RDM; the first Eurolite USB-DMX512-PRO and Stage-Profi |
+| Art-Net, sACN, ESP Net, OLA, Enttec DMX USB Pro and compatibles, Open DMX USB and simple cables, Eurolite USB-DMX512 PRO (USB, ESP Net and OLA not yet tried with real devices); DMX input from a lighting desk (Art-Net, sACN, ESP Net, USB); Philips Hue (only tried with a simulated bridge so far) | RDM; Stage-Profi |
 | Desktop app: preview, live pages, palette, manual control, saving presets and shows, drawing effect curves, movement paths and fades, editing effects, sequences, cues, cuelists and pages, undo | |
 | Stage plan: trusses, risers, instruments, people, labels, pictures, imported from Lightkey and MVR files too | JPEG 2000 pictures from Lightkey on Windows and Linux |
 | Patching: light types from GDTF files and the Open Fixture Library, generic ones and your own with wheels, gobos and several heads, addresses, places on the stage, changing the type of lights in a finished show, taking over newer MVR files, writing MVR files | Effect channels of imported types |

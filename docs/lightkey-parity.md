@@ -58,9 +58,9 @@ real show first.
 
 ## Connections
 
-- [x] Open DMX USB, Eurolite PRO MK2, DMXking with two outputs, ESP Net, OLA (written from public
+- [x] Open DMX USB, Eurolite USB-DMX512-PRO (the first, the MK2 and the cable), DMXking with two outputs, ESP Net, OLA (written from public
   sources, not yet tried with real devices)
-- [ ] The original Eurolite USB-DMX512-PRO where it does not show up as a serial port; Stage-Profi
+- [ ] Stage-Profi
 - [x] DMX input over Art-Net, sACN, ESP Net and USB, as buttons and faders of a lighting desk; its
   assignments are imported (not yet tried with a real desk)
 - [x] Announcing OS2L on Windows and Linux too (own mDNS; tested on this computer only, not with VirtualDJ)

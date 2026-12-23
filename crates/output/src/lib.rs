@@ -400,7 +400,8 @@ pub fn likely(about: &str) -> Device {
     if has("04d8:fa63") || has("eurolite") {
         Device::Eurolite
     } else if has("0403:") && !has("pro") && !has("ultradmx") && !has("dmxking") && !has("tri") {
-        // The bare chip of simple cables.
+        // The bare chip of simple cables. Eurolite's MK2 has the same without a
+        // name of its own, so the window has a hint about it.
         Device::Open
     } else {
         Device::Pro

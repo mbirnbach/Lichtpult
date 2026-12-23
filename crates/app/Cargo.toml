@@ -31,6 +31,9 @@ tiny_http = "0.12"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
 
+[build-dependencies]
+winresource = { version = "0.1.34", default-features = false }
+
 [[bin]]
 name = "lichtwerk-app"
 path = "src/main.rs"

@@ -19,6 +19,9 @@ mod wheel;
 use app::App;
 use eframe::egui;
 
+/// Linux finds the icon of a window through the .desktop file of this name.
+pub(crate) const ID: &str = "org.lichtwerk.app";
+
 /// macOS takes the icon from the app bundle and fits it to the others in the
 /// Dock, so ours is only set when there is no bundle.
 fn icon() -> egui::IconData {
@@ -29,7 +32,7 @@ fn icon() -> egui::IconData {
 fn main() -> eframe::Result {
     let file = std::env::args_os().nth(1).map(std::path::PathBuf::from);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("Lichtwerk").with_app_id("lichtwerk")
+        viewport: egui::ViewportBuilder::default().with_title("Lichtwerk").with_app_id(ID)
             .with_icon(icon())
             // On a Mac our toolbar is the title bar.
             .with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false)

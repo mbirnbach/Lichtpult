@@ -1,0 +1,251 @@
+# Tests and builds Lichtwerk for all systems.
+#
+# Publishing a release on GitHub starts it, and the finished downloads are added
+# to that release. Started by hand (Actions > Release > Run workflow), it does the
+# same without a release: the downloads are kept at the run for three days.
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+env:
+  RUSTUP_TOOLCHAIN: "1.99.1"
+  CARGO_TERM_COLOR: always
+  LINUX_LIBRARIES: build-essential cmake clang libclang-dev pkg-config libasound2-dev libudev-dev libfontconfig-dev libxkbcommon-dev libwayland-dev
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: The release has to be named after the version in Cargo.toml
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "Lichtwerk $version"
+          if [ -n "$TAG" ] && [ "$TAG" != "v$version" ]; then
+            echo "::error::The release is called $TAG, but Cargo.toml says $version. It has to be v$version."
+            exit 1
+          fi
+
+  test:
+    name: Tests (${{ matrix.os }})
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Libraries, and MIDI ports for the tests
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $LINUX_LIBRARIES mesa-vulkan-drivers
+          sudo apt-get install -y "linux-modules-extra-$(uname -r)" && sudo modprobe snd-seq && sudo chmod a+rw /dev/snd/seq || echo "::notice::No MIDI here, so its test is left out."
+      - run: rustup toolchain install $RUSTUP_TOOLCHAIN --profile minimal
+      - run: cargo test --workspace --locked --no-fail-fast
+
+  linux:
+    name: Linux packages
+    needs: version
+    # An older system, so that the packages also run on others that are not brand new.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Libraries and tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $LINUX_LIBRARIES dpkg-dev flatpak flatpak-builder desktop-file-utils appstream
+          # Lets flatpak build in its sandbox.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          cd "$RUNNER_TEMP"
+          curl -fsSLo appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          curl -fsSLo runtime https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          sha256sum -c <<'SUMS'
+          ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool
+          2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime
+          SUMS
+          chmod +x appimagetool
+      - run: rustup toolchain install $RUSTUP_TOOLCHAIN --profile minimal
+      - run: cargo fetch --locked
+      - run: APPIMAGETOOL="$RUNNER_TEMP/appimagetool" APPIMAGE_RUNTIME="$RUNNER_TEMP/runtime" sh packaging/linux/build.sh deb appimage flatpak
+      - name: Check the entry for the app menu
+        run: |
+          desktop-file-validate packaging/linux/org.lichtwerk.app.desktop
+          appstreamcli validate --no-net target/stage/common/usr/share/metainfo/org.lichtwerk.app.metainfo.xml || echo "::warning::appstreamcli has remarks"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: target/dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  try-linux:
+    name: Try on ${{ matrix.os }}
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux
+          path: dist
+      - name: Install the package, start it and the AppImage
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb imagemagick mesa-vulkan-drivers udev
+          sudo apt-get install -y ./dist/*.deb
+          udevadm verify /usr/lib/udev/rules.d/70-lichtwerk.rules || echo "::warning::udevadm has remarks"
+          lichtwerk --help
+          mkdir pictures
+          sh packaging/linux/try.sh pictures/deb.png lichtwerk-app crates/ofl/tests/files/stage.mvr
+          chmod +x dist/*.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 sh packaging/linux/try.sh pictures/appimage.png dist/*.AppImage crates/ofl/tests/files/stage.mvr
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-${{ matrix.os }}
+          path: pictures
+          retention-days: 3
+
+  windows:
+    name: Windows installer
+    needs: version
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install $RUSTUP_TOOLCHAIN --profile minimal
+      - run: cargo fetch --locked
+      - run: packaging\windows\build.ps1
+        shell: pwsh
+      - run: packaging\windows\try.ps1 windows.png
+        shell: pwsh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: target/dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pictures-windows
+          path: windows.png
+          retention-days: 3
+
+  macos:
+    name: Mac disk image
+    needs: version
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install $RUSTUP_TOOLCHAIN --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin
+      - run: cargo fetch --locked
+      - name: Signing certificate
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          API_KEY: ${{ secrets.APPLE_API_KEY }}
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          if [ -z "$CERTIFICATE" ] || [ -z "$API_KEY" ]; then
+            if [ "$GITHUB_EVENT_NAME" = release ]; then
+              echo "::error::The secrets for signing are missing, see packaging/README.md."
+              exit 1
+            fi
+            echo "::warning::Without the secrets for signing, this app is only for trying the build."
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          secret=$(uuidgen)
+          printf %s "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          printf %s "$API_KEY" > "$RUNNER_TEMP/api.p8"
+          security create-keychain -p "$secret" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$secret" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$PASSWORD" -k "$keychain" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$secret" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          name=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)
+          [ -n "$name" ] || { echo "::error::MACOS_CERTIFICATE has no Developer ID Application certificate with its key."; exit 1; }
+          echo "SIGN=$name" >> "$GITHUB_ENV"
+          echo "NOTARY=--key $RUNNER_TEMP/api.p8 --key-id $API_KEY_ID --issuer $API_ISSUER" >> "$GITHUB_ENV"
+      - run: sh packaging/macos/build.sh universal
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install dmgbuild==1.6.5
+          PATH="$RUNNER_TEMP/python/bin:$PATH" sh packaging/macos/dmg.sh
+      - name: Start the app from the disk image
+        run: |
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/image" target/dist/*.dmg
+          codesign --verify --strict --verbose=2 "$RUNNER_TEMP/image/Lichtwerk.app"
+          "$RUNNER_TEMP/image/Lichtwerk.app/Contents/MacOS/lichtwerk-app" & p=$!
+          sleep 15
+          kill $p
+          hdiutil detach -force "$RUNNER_TEMP/image"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: target/dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+      - name: Remove the signing certificate
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2> /dev/null || true
+          rm -f "$RUNNER_TEMP/api.p8" "$RUNNER_TEMP/certificate.p12"
+
+  publish:
+    name: Add to the release
+    # All or nothing, so that a release is never half complete.
+    needs: [test, linux, try-linux, windows, macos]
+    if: github.event_name == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: "{linux,windows,macos}"
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release upload "$TAG" * --clobber --repo "$GITHUB_REPOSITORY"
