@@ -177,13 +177,14 @@ jobs:
           API_KEY: ${{ secrets.APPLE_API_KEY }}
           API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          FINAL: ${{ github.event_name == 'release' && !github.event.release.prerelease }}
         run: |
           if [ -z "$CERTIFICATE" ] || [ -z "$API_KEY" ]; then
-            if [ "$GITHUB_EVENT_NAME" = release ]; then
+            if [ "$FINAL" = true ]; then
               echo "::error::The secrets for signing are missing, see packaging/README.md."
               exit 1
             fi
-            echo "::warning::Without the secrets for signing, this app is only for trying the build."
+            echo "::warning::Without the secrets for signing, this app is only for trying: macOS warns about it."
             exit 0
           fi
           keychain="$RUNNER_TEMP/signing.keychain-db"

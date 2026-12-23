@@ -16,6 +16,9 @@ If anything fails, nothing is added to the release.
 1. Set `version` in `Cargo.toml`, run `cargo check`, commit both files and push.
 2. On GitHub, create a release with the tag `v` and that version, for example `v0.1.0`.
 
+A pre-release also works without the secrets for signing. Its Mac app is not signed, so macOS blocks it
+until someone allows it in System Settings > Privacy & Security.
+
 To try the builds without a release: Actions > Release > Run workflow. The downloads and pictures of
 the running app are then at the bottom of the run, for three days.
 
@@ -24,7 +27,7 @@ count several times. That is why it does not run for every push.
 
 ## Signing for macOS, once
 
-A release needs these secrets in the repository. Only you can create them.
+A release that is not a pre-release needs these secrets in the repository. Only you can create them.
 
 1. **Certificate:** in Keychain Access, under "My Certificates", choose "Developer ID Application",
    export it as `certificate.p12` and give it a new password. It has to include the private key.
