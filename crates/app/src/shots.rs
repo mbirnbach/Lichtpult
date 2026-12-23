@@ -1,7 +1,8 @@
-//! Pictures and recordings for the website and the README, made by the real app with three demo rigs.
-//! `site/record.sh` runs this, and `docs/pictures/make.sh` for those in the README. Nothing here is checked; the tests are in `tests.rs`.
+//! Pictures and recordings for the website and the README, made by the real app with three demo rigs,
+//! and the pictures of the manual in every language (`docs/manual/pictures.sh`).
+//! `site/record.sh` runs the first, and `docs/pictures/make.sh` for those in the README. Nothing here is checked; the tests are in `tests.rs`.
 
-use crate::app::App;
+use crate::{app::App, lang::{self, t, Lang}};
 use eframe::egui::{self, Pos2, Role, Vec2};
 use egui_kittest::{kittest::Queryable, Harness};
 use lichtwerk_core::*;
@@ -425,3 +426,214 @@ fn readme_colour() {
     f.rest(1.0);
     f.save(&dir, "colour");
 }
+
+/// What the demo show has in it, for pictures in German.
+const NAMES: &[(&str, &str)] = &[
+    ("Friday at the club", "Freitag im Club"), ("Show", "Show"), ("Violet fan", "Violetter Fächer"), ("Blue cross", "Blaues Kreuz"),
+    ("Red and gold", "Rot und Gold"), ("Teal and pink", "Türkis und Pink"), ("Candle", "Kerzenlicht"), ("Warm white", "Warmweiß"),
+    ("Slow wave", "Langsame Welle"), ("Strip glow", "Glühen"), ("Circles", "Kreise"), ("Wide sweep", "Weiter Schwenk"), ("Nod", "Nicken"),
+    ("Running light", "Lauflicht"), ("Rainbow", "Regenbogen"), ("Drops", "Tropfen"), ("Fire", "Feuer"), ("Colour chase", "Farblauf"),
+    ("Doors", "Einlass"), ("Verse", "Strophe"), ("Chorus", "Refrain"), ("Break", "Break"), ("Ballad", "Ballade"), ("Encore", "Zugabe"),
+    ("Fan", "Fächer"), ("Cross", "Kreuz"), ("Teal", "Türkis"), ("Circle", "Kreis"), ("Sweep", "Schwenk"), ("Nodding", "Nicken"),
+    ("Strips rainbow", "Leisten Regenbogen"), ("Strips fire", "Leisten Feuer"), ("PAR chase", "PARs Farblauf"), ("PARs", "PARs"), ("Heads", "Köpfe"),
+    ("Walk-in", "Auftritt"), ("Opener", "Erster Song"), ("Opener, chorus", "Erster Song, Refrain"), ("Slow song", "Ruhiger Song"), ("Last song", "Letzter Song"),
+    ("Stage", "Bühne"), ("Drum riser", "Podest"), ("Drums", "Schlagzeug"), ("Singer", "Gesang"), ("Guitar", "Gitarre"), ("Bass", "Bass"),
+    ("Back truss", "Hintere Traverse"), ("Front truss", "Vordere Traverse"), ("Audience", "Publikum"), ("Colours", "Farben"),
+    ("Back heads", "Köpfe hinten"), ("Front heads", "Köpfe vorne"), ("Floor heads", "Köpfe am Boden"), ("Strips", "Leisten"),
+];
+
+fn own(name: &str) -> &str {
+    if lang::now() == Lang::English { return name }
+    NAMES.iter().find(|n| n.0 == name).unwrap_or_else(|| panic!("no German for {name}")).1
+}
+
+fn in_german(j: &mut Json) {
+    match j {
+        Json::Object(o) => for (key, v) in o.iter_mut() {
+            match v {
+                Json::String(s) if key == "name" || key == "label" => if let Some(n) = NAMES.iter().find(|n| n.0 == s) { *s = n.1.into() },
+                v => in_german(v),
+            }
+        },
+        Json::Array(a) => a.iter_mut().for_each(in_german),
+        _ => {}
+    }
+}
+
+fn press(h: &mut Window, label: &str) {
+    h.get_all_by_label(label).next().unwrap().click();
+    h.run_steps(4);
+}
+
+/// The whole window, or only what is explained, so that it can be read on paper too.
+enum Of { All, Tabs, Window(&'static str, f32) }
+
+fn picture(h: &mut Window, name: &str, of: Of) {
+    let dir = format!("{}/{}", std::env::var("LICHTWERK_MANUAL").unwrap(), if lang::now() == Lang::English { "en" } else { "de" });
+    std::fs::create_dir_all(&dir).unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    // The pointer goes to the edge, which is cut off.
+    let end = h.ctx.content_rect().max - Vec2::splat(1.0);
+    h.hover_at(end);
+    h.run_steps(4);
+    let f = h.render().unwrap();
+    let r = match of {
+        Of::Window(w, tall) => {
+            let r = h.ctx.memory(|m| m.area_rect(egui::Id::unique(w))).unwrap_or_else(|| panic!("no window {w}"));
+            egui::Rect::from_min_max(r.min, Pos2::new(r.max.x, r.max.y.min(r.min.y + tall)))
+        }
+        // From the master to where the tabs end.
+        Of::Tabs => {
+            let left = h.get_all_by_label("Master").next().unwrap().rect();
+            let r = h.query_by_role_and_label(Role::TextInput, t("Find a preset")).or_else(|| h.query_by_label(t("Presets of the show appear here."))).map_or(f.width() as f32 / 2.0 - 8.0, |n| n.rect().min.x - 20.0);
+            egui::Rect::from_min_max(Pos2::new(8.0, left.min.y - 10.0), Pos2::new(r, f.height() as f32 / 2.0 - 8.0))
+        }
+        Of::All => egui::Rect::from_min_size(Pos2::new(8.0, 8.0), Vec2::new(f.width() as f32 / 2.0 - 16.0, f.height() as f32 / 2.0 - 16.0)),
+    };
+    let r = r * 2.0;
+    image::imageops::crop_imm(&f, r.min.x as u32, r.min.y as u32, r.width() as u32, r.height() as u32).to_image().save(format!("{dir}/{name}.png")).unwrap();
+}
+
+fn club(size: Vec2) -> (Window, Arc<Live>) {
+    let (mut h, live) = window(blank(), size, 2.0, false);
+    build(&live, &RIGS[1]);
+    lay_out(&live);
+    if lang::now() == Lang::German {
+        let mut j = serde_json::to_value(&*live.show()).unwrap();
+        in_german(&mut j);
+        live.load(Arc::new(serde_json::from_value(j).unwrap()));
+    }
+    h.run_steps(4);
+    (h, live)
+}
+
+fn put_in(h: &mut Window, field: &str, value: &str) {
+    h.get_all_by_role_and_label(Role::SpinButton, field).next().unwrap().click();
+    h.run_steps(3);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(1);
+    h.get_all_by_role(Role::SpinButton).find(|n| n.is_focused()).unwrap().type_text(value);
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+}
+
+/// Set LICHTWERK_MANUAL to a folder for the results.
+fn manual(l: Lang) {
+    if std::env::var("LICHTWERK_MANUAL").is_err() { return }
+    lang::speak(l);
+    let size = Vec2::new(1180.0, 760.0);
+    let wide = Vec2::new(1400.0, 800.0);
+    let (mut h, _) = window(Show::default(), Vec2::new(1180.0, 600.0), 2.0, false);
+    picture(&mut h, "start", Of::All);
+    let (mut h, _) = window(Show::default(), size, 2.0, false);
+    press(&mut h, t("Add lights"));
+    press(&mut h, "LED PAR");
+    h.get_all_by_role(Role::ComboBox).next().unwrap().click();
+    h.run_steps(4);
+    let mode = if l == Lang::English { "Dimmer, RGB (4 channels)" } else { "Dimmer, RGB (4 Kanäle)" };
+    press(&mut h, mode);
+    put_in(&mut h, t("How many"), "4");
+    picture(&mut h, "add-lights", Of::Tabs);
+    press(&mut h, t("Connections"));
+    // An interface that is not there, so nothing real gets anything.
+    h.state_mut().as_mut().unwrap().ports = vec![("/dev/none-1".into(), "DMX USB PRO (0403:6001)".into())];
+    press(&mut h, "USB");
+    press(&mut h, t("USB interface"));
+    press(&mut h, "DMX USB PRO (0403:6001), /dev/none-1");
+    picture(&mut h, "connections", Of::Window("Connections", 264.0));
+
+    let (mut h, live) = club(size);
+    let on = |c: &str, on: bool| { call(&live, "switch_cue", json!({ "cue": own(c), "on": on, "fade": 0 })); };
+    on("Doors", true);
+    on("Strips rainbow", true);
+    press(&mut h, t("Live"));
+    picture(&mut h, "window", Of::All);
+
+    let (mut h, live) = club(wide);
+    let on = |c: &str, on: bool| { call(&live, "switch_cue", json!({ "cue": own(c), "on": on, "fade": 0 })); };
+    on("Chorus", true);
+    press(&mut h, t("Design"));
+    h.get_all_by_role_and_label(Role::Button, "MH2").next().unwrap().click();
+    picture(&mut h, "design", Of::All);
+    press(&mut h, t("Patch"));
+    picture(&mut h, "patch", Of::All);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    on("Chorus", false);
+    h.get_all_by_role_and_label(Role::Button, own("Back truss")).last().unwrap().click();
+    h.run_steps(4);
+    picture(&mut h, "stage-things", Of::All);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+
+    press(&mut h, t("Design"));
+    press(&mut h, t("New effect"));
+    picture(&mut h, "effect", Of::Tabs);
+    press(&mut h, t("My own curve"));
+    press(&mut h, t("Ready-made"));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    picture(&mut h, "curve", Of::Tabs);
+    press(&mut h, t("Done"));
+    call(&live, "undo", json!({}));
+
+    let steps: Vec<Json> = ["Blue cross", "Violet fan", "Teal and pink"].iter().map(|p| json!({ "preset": own(p) })).collect();
+    let name = if l == Lang::English { "Slow colours" } else { "Ruhige Farben" };
+    call(&live, "create_sequence", json!({ "name": name, "steps": steps, "hold": 8, "fade": 4 }));
+    call(&live, "switch_preset", json!({ "preset": name, "on": true }));
+    let id = *live.show().presets.iter().find(|p| p.1.name == name).unwrap().0;
+    h.run_steps(2);
+    h.state_mut().as_mut().unwrap().edit_preset(id);
+    h.run_steps(4);
+    picture(&mut h, "sequence", Of::Tabs);
+    press(&mut h, t("Done"));
+    call(&live, "switch_preset", json!({ "preset": name, "on": false }));
+
+    press(&mut h, t("Live"));
+    press(&mut h, t("Edit page"));
+    press(&mut h, own("Chorus"));
+    picture(&mut h, "edit-page", Of::Tabs);
+    press(&mut h, t("Done"));
+
+    use lichtwerk_core::midi::{Action, Binding, Control, How};
+    let of = |n: &str| live.show().cues.values().find(|c| c.name == own(n)).unwrap().id;
+    let pad = Some("Launchpad Mini".to_string());
+    let faders = Some("nanoKONTROL2".to_string());
+    let cc = |cc| Control::Cc { channel: 1, cc, value: None };
+    let note = |note| Control::Note { channel: 1, note };
+    let mut all: Vec<Binding> = ["Doors", "Verse", "Chorus", "Break"].iter().enumerate().map(|(i, c)| Binding::new(pad.clone(), note(36 + i as u8), Action::Cue { cue: of(c), how: How::Toggle })).collect();
+    all.push(Binding::new(pad.clone(), note(48), Action::Blackout));
+    all.push(Binding::new(faders.clone(), cc(0), Action::CueLevel { cue: of("PARs") }));
+    all.push(Binding::new(faders.clone(), cc(7), Action::Master));
+    live.edit("MIDI", |s| { s.midi = all.clone(); Ok(()) }).unwrap();
+    let midi = h.state().as_ref().unwrap().midi();
+    h.run_steps(3);
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::M);
+    h.run_steps(5);
+    picture(&mut h, "midi", Of::Window("MIDI and keys", 410.0));
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::M);
+    h.run_steps(2);
+    h.state_mut().as_mut().unwrap().toggle_log();
+    h.run_steps(2);
+    for m in [[0x90, 37, 100], [0x80, 37, 0], [0x90, 38, 100], [0x80, 38, 0], [0xb0, 7, 96], [0x90, 60, 100]] {
+        midi.receive(if m[0] == 0xb0 { "nanoKONTROL2" } else { "Launchpad Mini" }, &m);
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    picture(&mut h, "control-log", Of::Window("Control log", 300.0));
+    h.state_mut().as_mut().unwrap().toggle_log();
+
+    let (mut h, live) = club(size);
+    // A page with nothing but the list.
+    live.edit("List", |s| { s.pages[0].buttons.clear(); s.pages[0].name = if l == Lang::English { "Friday" } else { "Freitag" }.into(); Ok(()) }).unwrap();
+    press(&mut h, t("Live"));
+    press(&mut h, t("Start"));
+    press(&mut h, t("Go"));
+    picture(&mut h, "cuelist", Of::Tabs);
+}
+
+#[test]
+fn manual_english() { manual(Lang::English) }
+
+#[test]
+fn manual_german() { manual(Lang::German) }

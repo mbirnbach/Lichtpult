@@ -44,10 +44,17 @@ impl App {
     /// Not asked again on the next start.
     fn answered(&mut self) {
         self.more.welcome = false;
+        self.keep_setting("offer_lights", false.into());
+    }
+
+    /// If this fails, the only harm is one more question.
+    pub fn keep_setting(&mut self, name: &str, value: serde_json::Value) {
         let Some(f) = &self.more.settings else { return };
-        // If this fails, the only harm is one more question.
+        let mut all: serde_json::Map<String, serde_json::Value> = std::fs::read(f).ok()
+            .and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        all.insert(name.into(), value);
         let _ = f.parent().map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|_| std::fs::write(f, "{\"offer_lights\": false}\n"));
+            .and_then(|_| std::fs::write(f, serde_json::Value::Object(all).to_string() + "\n"));
     }
 
     pub fn more_window(&mut self, ctx: &Context) {
@@ -65,7 +72,7 @@ impl App {
             match state {
                 Some(State::Done(n)) => {
                     self.more.job = None;
-                    self.tell(format!("{n} lights are ready in the Patch tab"), false);
+                    self.tell(tf!("{n} lights are ready in the Patch tab"), false);
                 }
                 // No dialog in the middle of a show.
                 Some(State::Failed(e)) => {
@@ -87,30 +94,30 @@ impl App {
             let title = |ui: &mut Ui, t: &str| ui.label(RichText::new(t).size(18.0).strong());
             match &state {
                 None | Some(State::Cancelled) => {
-                    title(ui, if welcome { "Welcome to Lichtwerk" } else if again { "Update your lights" } else { "Get more lights" });
+                    title(ui, if welcome { t("Welcome to Lichtwerk") } else if again { t("Update your lights") } else { t("Get more lights") });
                     ui.label(if again && !welcome {
-                        "Download the newest list of ready-made lights. Your own lights and shows stay as they are."
+                        t("Download the newest list of ready-made lights. Your own lights and shows stay as they are.")
                     } else {
-                        "Would you like to download ready-made lights? There are more than 650 models from many makers. You pick yours by name, and Lichtwerk knows how to control it."
+                        t("Would you like to download ready-made lights? There are more than 650 models from many makers. You pick yours by name, and Lichtwerk knows how to control it.")
                     });
-                    ui.label(RichText::new("It's free, about 3 MB, and takes a few seconds. After that you don't need the internet.").color(DIM));
+                    ui.label(RichText::new(t("It's free, about 3 MB, and takes a few seconds. After that you don't need the internet.")).color(DIM));
                     if welcome {
-                        ui.label(RichText::new("You can also do this later: choose \"Get more lights\" in the Lights menu.").color(DIM));
+                        ui.label(RichText::new(t("You can also do this later: choose \"Get more lights\" in the Lights menu.")).color(DIM));
                     }
                     ui.horizontal(|ui| {
-                        let main = egui::Button::new(RichText::new("Download lights").color(Color32::WHITE)).fill(ACCENT);
+                        let main = egui::Button::new(RichText::new(t("Download lights")).color(Color32::WHITE)).fill(ACCENT);
                         start = ui.add(main).clicked();
-                        forget = ui.button("Not now").clicked();
+                        forget = ui.button(t("Not now")).clicked();
                     });
-                    ui.label(RichText::new("From the Open Fixture Library, a free community project.").small().color(DIM));
+                    ui.label(RichText::new(t("From the Open Fixture Library, a free community project.")).small().color(DIM));
                 }
                 Some(State::Loading(v)) => {
-                    title(ui, "Downloading lights");
+                    title(ui, t("Downloading lights"));
                     ui.add(egui::ProgressBar::new(*v).fill(ACCENT).show_percentage());
-                    ui.label(RichText::new("You can keep working in the meantime.").color(DIM));
+                    ui.label(RichText::new(t("You can keep working in the meantime.")).color(DIM));
                     ui.horizontal(|ui| {
-                        close = ui.button("Continue in the background").clicked();
-                        if ui.button("Cancel").clicked() {
+                        close = ui.button(t("Continue in the background")).clicked();
+                        if ui.button(t("Cancel")).clicked() {
                             if let Some(j) = &self.more.job {
                                 j.cancel();
                             }
@@ -118,21 +125,21 @@ impl App {
                     });
                 }
                 Some(State::Done(n)) => {
-                    title(ui, "Your lights are ready");
-                    ui.label(format!("{n} lights are now in the Patch tab. Type the maker or model there to find yours."));
+                    title(ui, t("Your lights are ready"));
+                    ui.label(tf!("{n} lights are now in the Patch tab. Type the maker or model there to find yours."));
                     ui.horizontal(|ui| {
-                        let main = egui::Button::new(RichText::new("Add my lights").color(Color32::WHITE)).fill(ACCENT);
+                        let main = egui::Button::new(RichText::new(t("Add my lights")).color(Color32::WHITE)).fill(ACCENT);
                         patch = ui.add(main).clicked();
-                        close = ui.button("Close").clicked();
+                        close = ui.button(t("Close")).clicked();
                     });
                 }
                 Some(State::Failed(e)) => {
-                    title(ui, "That didn't work");
-                    ui.label(e);
+                    title(ui, t("That didn't work"));
+                    ui.label(say(e));
                     ui.horizontal(|ui| {
-                        let main = egui::Button::new(RichText::new("Try again").color(Color32::WHITE)).fill(ACCENT);
+                        let main = egui::Button::new(RichText::new(t("Try again")).color(Color32::WHITE)).fill(ACCENT);
                         start = ui.add(main).clicked();
-                        close = ui.button("Close").clicked();
+                        close = ui.button(t("Close")).clicked();
                     });
                 }
             }

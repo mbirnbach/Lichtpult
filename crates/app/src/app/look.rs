@@ -34,7 +34,7 @@ impl App {
         }
         ctx.request_repaint_after(Duration::from_millis(50));
         let mut open = true;
-        egui::Window::new("DMX monitor").open(&mut open).collapsible(false).resizable(false).default_pos([330.0, 80.0]).show(ctx, |ui| self.monitor(ui));
+        egui::Window::new(t("DMX monitor")).id(Id::unique("DMX monitor")).open(&mut open).collapsible(false).resizable(false).default_pos([330.0, 80.0]).show(ctx, |ui| self.monitor(ui));
         self.look.monitor = open;
     }
 
@@ -49,7 +49,7 @@ impl App {
         }
         ui.set_width(CELL.x * COLS as f32 + 34.0);
         ui.horizontal(|ui| {
-            let name = |input: bool, u: u16| format!("Universe {u}{}", if input { ", coming in" } else { "" });
+            let name = |input: bool, u: u16| if input { tf!("Universe {u}, coming in") } else { tf!("Universe {u}") };
             let r = ComboBox::from_id_salt("universe").width(170.0).selected_text(name(l.input, l.universe)).show_ui(ui, |ui| {
                 for (input, u) in out.keys().map(|u| (false, *u)).chain(inp.keys().map(|u| (true, *u))) {
                     if ui.selectable_label((l.input, l.universe) == (input, u), name(input, u)).clicked() {
@@ -57,20 +57,20 @@ impl App {
                     }
                 }
             });
-            r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "Universe to watch"));
-            ui.add_enabled(!l.input, Checkbox::new(&mut l.chosen, "Only the selected lights"));
+            r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, t("Universe to watch")));
+            ui.add_enabled(!l.input, Checkbox::new(&mut l.chosen, t("Only the selected lights")));
         });
         if l.chosen && !l.input {
             return chosen(ui, &show, &self.selected, &out);
         }
         let values: Vec<u8> = if l.input { inp.get(&l.universe).cloned().unwrap_or_default() } else { out.get(&l.universe).map_or(vec![], |d| d.to_vec()) };
         if values.is_empty() {
-            ui.label(RichText::new("No lights with a DMX address yet.").color(DIM));
+            ui.label(RichText::new(t("No lights with a DMX address yet.")).color(DIM));
             return;
         }
         let rows = values.len().div_ceil(COLS);
         let (r, p) = ui.allocate_painter(vec2(CELL.x * COLS as f32 + 34.0, CELL.y * rows as f32), Sense::hover());
-        r.widget_info(|| WidgetInfo::labeled(Role::Group, true, "DMX values"));
+        r.widget_info(|| WidgetInfo::labeled(Role::Group, true, t("DMX values")));
         let from = r.rect.min + vec2(34.0, 0.0);
         for (i, v) in values.iter().enumerate() {
             let at = Rect::from_min_size(from + vec2((i % COLS) as f32, (i / COLS) as f32) * CELL, CELL).shrink(1.0);
@@ -88,8 +88,8 @@ impl App {
         let c = q.y as usize * COLS + (q.x as usize).min(COLS - 1);
         let Some(v) = values.get(c) else { return };
         let who = show.occupant(universe, c as u32, c as u32 + 1, None).filter(|_| !input);
-        let what = who.map_or(String::new(), |f| format!("\n{}: {}", f.name, view::channel_name(&show, f, c as u16 - f.address)));
-        r.on_hover_text_at_pointer(format!("Channel {}: {v} of 255, {:.0} %{what}", c + 1, *v as f64 / 2.55));
+        let what = who.map_or(String::new(), |f| format!("\n{}: {}", f.name, channel(view::channel_name(&show, f, c as u16 - f.address))));
+        r.on_hover_text_at_pointer(tf!("Channel {}: {v} of 255, {:.0} %{what}", c + 1, *v as f64 / 2.55));
     }
 
     pub fn toggle_log(&mut self) {
@@ -106,7 +106,7 @@ impl App {
             (self.look.turn, self.look.entries) = (turn, all);
         }
         let mut open = true;
-        egui::Window::new("Control log").open(&mut open).collapsible(false).default_pos([330.0, 80.0]).default_size([720.0, 420.0]).show(ctx, |ui| self.log(ui));
+        egui::Window::new(t("Control log")).id(Id::unique("Control log")).open(&mut open).collapsible(false).default_pos([330.0, 80.0]).default_size([720.0, 420.0]).show(ctx, |ui| self.log(ui));
         if !open {
             self.toggle_log();
         }
@@ -115,41 +115,41 @@ impl App {
     fn log(&mut self, ui: &mut Ui) {
         let l = &mut self.look;
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut l.kind, None, "Everything");
+            ui.selectable_value(&mut l.kind, None, t("Everything"));
             for (k, name) in Kind::ALL {
-                ui.selectable_value(&mut l.kind, Some(k), name);
+                ui.selectable_value(&mut l.kind, Some(k), say(name));
             }
-            let r = ui.add(TextEdit::singleline(&mut l.filter).hint_text("Find").desired_width(140.0));
-            r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Find in the log"));
+            let r = ui.add(TextEdit::singleline(&mut l.filter).hint_text(tx("Find", "log")).desired_width(140.0));
+            r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, t("Find in the log")));
         });
         let mut find = None;
         let words = l.filter.to_lowercase();
         let fits = |e: &&Entry| e.kind.is_none() || (l.kind.is_none() || e.kind == l.kind) && {
-            let line = e.line().to_lowercase();
+            let line = line(e).to_lowercase();
             words.split_whitespace().all(|w| line.contains(w))
         };
         let shown: Vec<&Entry> = l.entries.iter().filter(fits).collect();
         ui.horizontal(|ui| {
-            if ui.button(if l.paused { "Go on" } else { "Pause" }).clicked() {
+            if ui.button(if l.paused { t("Go on") } else { t("Pause") }).clicked() {
                 l.paused = !l.paused;
                 self.live.log.set_on(!l.paused);
             }
-            if ui.button("Set a mark").on_hover_text("A line, to find this moment again").clicked() {
+            if ui.button(t("Set a mark")).on_hover_text(t("A line, to find this moment again")).clicked() {
                 self.live.log.mark();
             }
-            if ui.button("Clear the log").clicked() {
+            if ui.button(t("Clear the log")).clicked() {
                 self.live.log.clear();
             }
-            if ui.add_enabled(!shown.is_empty(), egui::Button::new("Copy")).on_hover_text("All lines shown here").clicked() {
-                ui.ctx().copy_text(shown.iter().map(|e| e.line() + "\n").collect());
+            if ui.add_enabled(!shown.is_empty(), egui::Button::new(t("Copy"))).on_hover_text(t("All lines shown here")).clicked() {
+                ui.ctx().copy_text(shown.iter().map(|e| line(e) + "\n").collect());
             }
             if l.paused {
-                ui.label(RichText::new("Paused").color(ALERT));
+                ui.label(RichText::new(t("Paused")).color(ALERT));
             }
         });
         ui.separator();
         if shown.is_empty() {
-            ui.label(RichText::new(if l.entries.is_empty() { "Nothing yet. Move something on your controller, or send something from the other program." } else { "Nothing here fits. Choose Everything or empty the search." }).color(DIM));
+            ui.label(RichText::new(if l.entries.is_empty() { t("Nothing yet. Move something on your controller, or send something from the other program.") } else { t("Nothing here fits. Choose Everything or empty the search.") }).color(DIM));
             ui.allocate_space(ui.available_size());
             return;
         }
@@ -163,10 +163,10 @@ impl App {
                         ui.new_child(UiBuilder::new().max_rect(r).layout(Layout::left_to_right(Align::Center))).add(Label::new(RichText::new(text).color(color)).truncate());
                     };
                     cell(60.0, &e.time(), DIM);
-                    let Some(kind) = e.kind else { return cell(66.0, "Mark", MARK) };
-                    cell(66.0, kind.name(), DIM);
-                    cell(130.0, &e.who, DIM);
-                    cell(210.0, &e.what, TEXT);
+                    let Some(kind) = e.kind else { return cell(66.0, tx("Mark", "log"), MARK) };
+                    cell(66.0, &say(kind.name()), DIM);
+                    cell(130.0, &who(e), DIM);
+                    cell(210.0, &what(e), TEXT);
                     let color = match e.came {
                         Came::Failed(_) => ALERT,
                         Came::Done(_) => TEXT,
@@ -174,11 +174,11 @@ impl App {
                     };
                     // Clips have no row in the list.
                     if let Some(b) = e.by.as_ref().filter(|b| !matches!(b.control, Control::Clip { .. })) {
-                        if ui.small_button("Show").on_hover_text("Shows this assignment under MIDI and keys").clicked() {
+                        if ui.small_button(tx("Show", "assignment")).on_hover_text(t("Shows this assignment under MIDI and keys")).clicked() {
                             find = Some(b.clone());
                         }
                     }
-                    ui.add(Label::new(RichText::new(e.result()).color(color)).truncate());
+                    ui.add(Label::new(RichText::new(outcome(e.result())).color(color)).truncate());
                 });
             }
         });
@@ -192,7 +192,7 @@ impl App {
             return;
         }
         if !self.show.midi.contains(&b) {
-            return self.tell("This assignment was changed or removed since then".into(), true);
+            return self.tell(t("This assignment was changed or removed since then").into(), true);
         }
         if !b.set.is_empty() {
             self.midi.choose_set(Some(&b.set));
@@ -202,28 +202,77 @@ impl App {
     }
 }
 
+/// Who the line of the log is about.
+fn who(e: &Entry) -> String {
+    if e.who == "all controllers" { say(&e.who) } else { e.who.clone() }
+}
+
+/// Only what we wrote ourselves is translated, not what other programs sent.
+fn what(e: &Entry) -> String {
+    if e.kind == Some(Kind::Midi) || e.kind == Some(Kind::Dmx) { say(&e.what) } else { e.what.clone() }
+}
+
+/// A line of the log as it is shown, with tabs.
+fn line(e: &Entry) -> String {
+    match e.kind {
+        None => e.line(),
+        Some(k) => format!("{}\t{}\t{}\t{}\t{}", e.time(), say(k.name()), who(e), what(e), outcome(e.result())),
+    }
+}
+
+/// What a button or message did, as the engine says it, also several in a row.
+pub fn outcome(english: &str) -> String {
+    let whole = say(english);
+    if whole != english {
+        return whole;
+    }
+    english.split(", ").map(|one| {
+        let said = say(one);
+        if said != one {
+            said
+        } else if let Some(n) = one.strip_suffix(" on") {
+            tf!("{n} on")
+        } else if let Some(n) = one.strip_suffix(" off") {
+            tf!("{n} off")
+        } else {
+            said
+        }
+    }).collect::<Vec<_>>().join(", ")
+}
+
+/// The name of a channel, which may say for which LED it is.
+fn channel(name: String) -> String {
+    match name.rsplit_once(", LED ") {
+        Some((what, n)) => {
+            let what = say(what);
+            tf!("{what}, LED {n}")
+        }
+        None => say(&name),
+    }
+}
+
 /// The channels of each of these lights with their names.
 fn chosen(ui: &mut Ui, show: &Show, selected: &BTreeSet<Uuid>, out: &lichtwerk_core::engine::DmxFrame) {
     let lights: Vec<&Fixture> = show.fixtures.iter().filter(|f| selected.contains(&f.id)).collect();
     if lights.is_empty() {
-        ui.label(RichText::new("Select lights in the preview to see their values.").color(DIM));
+        ui.label(RichText::new(t("Select lights in the preview to see their values.")).color(DIM));
         return;
     }
     ScrollArea::vertical().max_height(480.0).auto_shrink([false, true]).show(ui, |ui| {
         for f in lights {
             if f.hue.is_some() {
                 ui.label(crate::theme::title(&f.name));
-                ui.label(RichText::new("A Hue light, which has no DMX").color(DIM));
+                ui.label(RichText::new(t("A Hue light, which has no DMX")).color(DIM));
                 continue;
             }
-            ui.label(crate::theme::title(format!("{}, universe {}", f.name, f.universe)));
+            ui.label(crate::theme::title(tf!("{}, universe {}", f.name, f.universe)));
             let Some(dmx) = out.get(&f.universe) else { continue };
             Grid::new(f.id).num_columns(3).spacing([16.0, 2.0]).show(ui, |ui| {
                 for i in 0..show.footprint(f) {
                     let at = f.address as usize + i as usize;
                     let Some(v) = dmx.get(at) else { break };
                     ui.label(RichText::new(format!("{}", at + 1)).color(DIM));
-                    ui.label(view::channel_name(show, f, i));
+                    ui.label(channel(view::channel_name(show, f, i)));
                     ui.label(v.to_string());
                     ui.end_row();
                 }

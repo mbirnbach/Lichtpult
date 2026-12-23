@@ -86,7 +86,7 @@ export default {
     repo: 'Source code on GitHub',
     repoSoon: 'The source code goes public on GitHub together with the first version.',
     notYet: 'Not in there yet',
-    missing: 'RDM, Philips Hue, Open DMX USB interfaces, MIDI time code, separate windows for the preview and the Live view. The app itself speaks English only for now.',
+    missing: 'RDM, the Stage-Profi interface and MIDI time code. Many interfaces and Philips Hue have so far been tried only with simulated devices.',
   },
   download: {
     h2: 'Download',
@@ -95,12 +95,18 @@ export default {
     yours: 'your system',
     mobile: 'Lichtwerk runs on a computer. Open this page there to download it.',
     names: { mac: 'macOS', windows: 'Windows', linux: 'Linux' },
-    button: 'Download', wait: 'not out yet',
+    kinds: { app: 'Download', portable: 'Without installing', deb: 'For Ubuntu and Mint', appimage: 'AppImage', flatpak: 'Flatpak' }, wait: 'not out yet',
   },
   foot: {
     lightkey: 'Lichtwerk is not affiliated with Lightkey or Monospace GmbH. Other names belong to their owners.',
     privacy: 'This site sets no cookies, counts no visitors and loads nothing from other servers. It only remembers your choice of language, in your browser.',
     imprint: 'Imprint',
+  },
+  manual: {
+    path: '/manual/', pdf: '/manual/lichtwerk-manual.pdf', name: 'Manual', contents: 'Contents', page: 'page',
+    lead: 'From the first cable to the running show. Also for people who have never plugged in a stage light.',
+    print: 'PDF to print', version: 'For version {v}',
+    legal: 'You may copy this manual, hand it out and change it, under the GNU General Public License, version 3 or later, like Lichtwerk itself.',
   },
   missing: { h1: 'No light at this address', text: 'This page does not exist.', back: 'To the start page' },
 };

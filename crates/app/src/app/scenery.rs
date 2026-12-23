@@ -36,14 +36,14 @@ impl App {
         self.flush();
         let mut picture = None;
         if kind == Thing::Picture {
-            let Some(f) = rfd::FileDialog::new().add_filter("Pictures", &["png", "jpg", "jpeg"]).pick_file() else { return };
-            match std::fs::read(&f).map_err(|e| format!("cannot read it: {e}")).and_then(crate::things::picture) {
+            let Some(f) = rfd::FileDialog::new().add_filter(t("Pictures"), &["png", "jpg", "jpeg"]).pick_file() else { return };
+            match std::fs::read(&f).map_err(|e| tf!("cannot read it: {e}")).and_then(crate::things::picture) {
                 Ok(p) => picture = Some(p),
-                Err(e) => return self.tell(capital(&e), true),
+                Err(e) => return self.tell(capital(&say(&e)), true),
             }
         }
         let r = self.live.edit("Add to the stage", |s| {
-            let id = s.add_object(kind, "", at)?;
+            let id = s.add_object(kind, t(kind.name()), at)?;
             if let (Some((bytes, w, h)), Some(o)) = (picture, s.stage.iter_mut().find(|o| o.id == id)) {
                 o.size = (120.0, (120.0 * h / w.max(1.0)).clamp(1.0, 5000.0));
                 o.picture = Some(Picture(Arc::new(bytes)));
@@ -68,7 +68,7 @@ impl App {
         self.flush();
         let Some(id) = self.patch.picked.take() else { return };
         let r = self.live.edit("Remove from the stage", |s| s.remove_object(id));
-        self.edited(r, "Removed from the stage");
+        self.edited(r, t("Removed from the stage"));
     }
 
     pub fn nudge_object(&mut self, dx: f64, dy: f64) {
@@ -81,12 +81,12 @@ impl App {
     /// Everything on the stage, and a way to add more.
     pub fn stage_list(&mut self, ui: &mut Ui) {
         ui.add_space(10.0);
-        ui.label(crate::theme::title("On the stage"));
-        ui.label(RichText::new("Show where things are, so you and AI assistants know the room.").color(DIM));
+        ui.label(crate::theme::title(t("On the stage")));
+        ui.label(RichText::new(t("Show where things are, so you and AI assistants know the room.")).color(DIM));
         let mut add = None;
-        ui.menu_button("Add to the stage", |ui| {
+        ui.menu_button(t("Add to the stage"), |ui| {
             for (kind, name, _) in THINGS {
-                if ui.button(*name).clicked() {
+                if ui.button(t(name)).clicked() {
                     add = Some(*kind);
                     ui.close();
                 }
@@ -120,14 +120,14 @@ impl App {
             return;
         };
         let text = o.kind == Thing::Text;
-        let label = if text { "Words" } else { "Thing name" };
+        let label = if text { t("Words") } else { t("Thing name") };
         let field = if text { TextEdit::multiline(&mut o.name).desired_rows(2) } else { TextEdit::singleline(&mut o.name) };
-        let r = ui.add(field.hint_text(if text { "Text" } else { "Name" }).desired_width(180.0));
+        let r = ui.add(field.hint_text(if text { t("Text") } else { t("Name") }).desired_width(180.0));
         r.widget_info(|| WidgetInfo::labeled(if text { Role::MultilineTextInput } else { Role::TextInput }, true, label));
         if !text && o.kind != Thing::Picture {
-            ComboBox::from_id_salt("thing").width(180.0).height(420.0).selected_text(o.kind.name()).show_ui(ui, |ui| {
+            ComboBox::from_id_salt("thing").width(180.0).height(420.0).selected_text(t(o.kind.name())).show_ui(ui, |ui| {
                 for (kind, name, _) in THINGS.iter().filter(|t| !matches!(t.0, Thing::Text | Thing::Picture)) {
-                    ui.selectable_value(&mut o.kind, *kind, *name);
+                    ui.selectable_value(&mut o.kind, *kind, t(name));
                 }
             });
         }
@@ -137,27 +137,27 @@ impl App {
         };
         ui.horizontal(|ui| {
             if text {
-                size(ui, "Size", &mut o.size.1);
+                size(ui, t("Size"), &mut o.size.1);
             } else {
-                size(ui, "Width", &mut o.size.0);
-                size(ui, "Depth", &mut o.size.1);
+                size(ui, t("Width"), &mut o.size.0);
+                size(ui, t("Depth"), &mut o.size.1);
             }
         });
         if !text {
             let mut on = o.height_m.is_some();
             ui.horizontal(|ui| {
-                if ui.checkbox(&mut on, "Height").on_hover_text("Of its top above the floor. Helps AI assistants to know the room.").changed() {
+                if ui.checkbox(&mut on, t("Height")).on_hover_text(t("Of its top above the floor. Helps AI assistants to know the room.")).changed() {
                     o.height_m = on.then_some(if o.kind == Thing::Truss { 4.0 } else { 1.0 });
                 }
                 if let Some(h) = &mut o.height_m {
                     ui.add(DragValue::new(h).range(0.0..=100.0).speed(0.05).max_decimals(2).suffix(" m"))
-                        .widget_info(|| WidgetInfo::labeled(Role::SpinButton, true, "Height in metres"));
+                        .widget_info(|| WidgetInfo::labeled(Role::SpinButton, true, t("Height in metres")));
                 }
             });
         }
         ui.horizontal(|ui| {
-            for (label, by) in [("Turn left", 15.0), ("Turn right", -15.0)] {
-                if ui.button(label).clicked() {
+            for (label, by) in [(k("Turn left"), 15.0), (k("Turn right"), -15.0)] {
+                if ui.button(t(label)).clicked() {
                     o.rotation_deg = (o.rotation_deg + by).rem_euclid(360.0);
                 }
             }
@@ -166,7 +166,7 @@ impl App {
             ui.horizontal(|ui| {
                 let mut part = o.color.map_or(170, |c| c[3]) as f64 / 2.55;
                 let r = ui.add(Slider::new(&mut part, 0.0..=100.0).suffix(" %").max_decimals(0));
-                if r.labelled_by(ui.label("Strength").id).changed() {
+                if r.labelled_by(ui.label(t("Strength")).id).changed() {
                     o.color = Some([255, 255, 255, (part * 2.55).round() as u8]);
                 }
             });
@@ -177,20 +177,20 @@ impl App {
             });
         }
         self.patch.object = Some(o);
-        let order = ui.horizontal(|ui| (ui.button("To the front").clicked(), ui.button("To the back").clicked())).inner;
+        let order = ui.horizontal(|ui| (ui.button(t("To the front")).clicked(), ui.button(t("To the back")).clicked())).inner;
         if order.0 || order.1 {
             self.flush();
             let r = self.live.edit("Change the order", |s| s.raise_object(id, order.0));
             self.edited(r, "");
         }
-        let (copy, remove) = ui.horizontal(|ui| (ui.button("Duplicate").clicked(), ui.button("Remove").clicked())).inner;
+        let (copy, remove) = ui.horizontal(|ui| (ui.button(t("Duplicate")).clicked(), ui.button(t("Remove")).clicked())).inner;
         if copy {
             self.copy_object();
         }
         if remove {
             self.remove_object();
         }
-        ui.label(RichText::new("Drag it in the preview, or use the arrow keys. The white dots change its size and turn it.").color(DIM));
+        ui.label(RichText::new(t("Drag it in the preview, or use the arrow keys. The white dots change its size and turn it.")).color(DIM));
         let busy = ui.input(|i| i.pointer.any_down()) || ui.ctx().egui_wants_keyboard_input();
         if !busy {
             self.flush_object();

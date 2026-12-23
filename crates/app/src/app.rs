@@ -1,3 +1,5 @@
+#[allow(unused_imports)]
+use crate::{lang::{self, k, say, t, tx, Lang}, tf};
 use crate::{icons::{self, Icon}, menu::{self, Action}, stage, theme::*};
 use eframe::egui::{self, ecolor::Hsva, *, Modifiers};
 use lichtwerk_core::*;
@@ -152,15 +154,15 @@ fn holds_types(path: &Path) -> bool {
 }
 
 pub fn load(path: &Path) -> Result<(Show, Vec<String>), String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+    let bytes = std::fs::read(path).map_err(|e| tf!("Cannot read {}: {e}", path.display()))?;
     if path.extension().is_some_and(|e| e == "json") {
-        return serde_json::from_slice(&bytes).map(|s| (s, vec![])).map_err(|e| format!("Not a Lichtwerk show: {e}"));
+        return serde_json::from_slice(&bytes).map(|s| (s, vec![])).map_err(|e| tf!("Not a Lichtwerk show: {e}"));
     }
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mvr")) {
         return lichtwerk_ofl::stage(&name, &bytes);
     }
-    lichtwerk_lightkey::import(&name, &bytes).map(|i| (i.show, i.warnings)).map_err(|e| format!("Cannot open this file: {e}"))
+    lichtwerk_lightkey::import(&name, &bytes).map(|i| (i.show, i.warnings)).map_err(|e| tf!("Cannot open this file: {e}"))
 }
 
 impl App {
@@ -266,7 +268,7 @@ impl App {
         }
         match next {
             Next::Pick => {
-                if let Some(f) = rfd::FileDialog::new().add_filter("Shows", &["lightkeyproj", "json", "mvr"]).pick_file() {
+                if let Some(f) = rfd::FileDialog::new().add_filter(t("Shows"), &["lightkeyproj", "json", "mvr"]).pick_file() {
                     self.open(&f);
                 }
             }
@@ -290,7 +292,7 @@ impl App {
     fn save(&mut self, choose: bool) {
         let file = match &self.file {
             Some(f) if !choose => Some(f.clone()),
-            _ => rfd::FileDialog::new().add_filter("Lichtwerk show", &["json"]).set_file_name(format!("{}.json", self.show.name)).save_file(),
+            _ => rfd::FileDialog::new().add_filter(t("Lichtwerk show"), &["json"]).set_file_name(format!("{}.json", if self.show.name == "New show" { t("New show") } else { &self.show.name })).save_file(),
         };
         if let Some(f) = file {
             self.save_to(&f);
@@ -308,9 +310,9 @@ impl App {
                 self.file = Some(file.to_path_buf());
                 self.saved = self.show.clone();
                 self.belongs_to(Some(file));
-                self.tell(format!("Saved {}", file.file_name().unwrap_or_default().to_string_lossy()), false);
+                self.tell(tf!("Saved {}", file.file_name().unwrap_or_default().to_string_lossy()), false);
             }
-            Err(e) => self.tell(format!("Not saved: {e}"), true),
+            Err(e) => self.tell(tf!("Not saved: {e}"), true),
         }
     }
 
@@ -325,6 +327,13 @@ impl App {
         match a {
             Action::Lock => self.toggle_lock(),
             Action::RemoveLock => self.remove_lock(),
+            Action::Language(l) => {
+                crate::lang::speak(l.unwrap_or_else(crate::lang::of_computer));
+                self.keep_setting("language", match l { None => serde_json::Value::Null, Some(Lang::German) => "de".into(), Some(Lang::English) => "en".into() });
+                if self.menu.is_some() {
+                    self.menu = menu::Bar::install();
+                }
+            }
             Action::FullScreen => {
                 let front = self.front(ctx);
                 let on = ctx.input_for(front, |i| i.viewport().fullscreen.unwrap_or(false));
@@ -352,7 +361,10 @@ impl App {
                 self.flush();
                 let redo = a == Action::Redo;
                 match self.live.undo(redo) {
-                    Ok(what) => self.tell(format!("{}: {what}", if redo { "Redone" } else { "Undone" }), false),
+                    Ok(what) => {
+                        let what = say(&what);
+                        self.tell(if redo { tf!("Redone: {what}") } else { tf!("Undone: {what}") }, false);
+                    }
                     Err(e) => self.tell(e, false),
                 }
                 self.refresh();
@@ -361,7 +373,7 @@ impl App {
             Action::NewCue => self.new_cue("", None, lichtwerk_live::Place::Button(None)),
             Action::NewPage => {
                 self.flush();
-                let r = self.live.edit("New page", |s| Ok(s.add_page("")));
+                let r = self.live.edit("New page", |s| Ok(s.add_page(t("New page"))));
                 if let Some(i) = self.edited(r, "") {
                     self.run(Command::Page { page: self.show.pages[i].name.clone(), fade: None });
                     self.set_editing(true);
@@ -384,7 +396,7 @@ impl App {
             Action::Clear => self.run(Command::ClearFixtures { fixtures: vec![], leds: vec![] }),
             Action::SavePreset => {
                 if self.live.read(|e| e.overrides.is_empty()) {
-                    self.tell("Set some lights by hand first".into(), true);
+                    self.tell(t("Set some lights by hand first").into(), true);
                 } else {
                     self.naming = Some((Naming::Preset, String::new()));
                 }
@@ -445,38 +457,38 @@ impl App {
         if let Some((what, mut name)) = self.naming.take() {
             let mut keep = true;
             let (title, button) = match what {
-                Naming::Preset => ("Save as preset", "Save preset"),
-                Naming::Template(_) => ("Save effect as template", "Save template"),
-                Naming::Rename(_) => ("Rename template", "Rename"),
-                Naming::NewSet(_) => ("New control set", "Add control set"),
-                Naming::RenameSet(_) => ("Rename control set", "Rename"),
+                Naming::Preset => (k("Save as preset"), k("Save preset")),
+                Naming::Template(_) => (k("Save effect as template"), k("Save template")),
+                Naming::Rename(_) => (k("Rename template"), k("Rename")),
+                Naming::NewSet(_) => (k("New control set"), k("Add control set")),
+                Naming::RenameSet(_) => (k("Rename control set"), k("Rename")),
             };
             let r = crate::theme::modal(Id::unique("name")).show(ctx, |ui| {
                 ui.set_width(300.0);
-                ui.label(crate::theme::title(title));
+                ui.label(crate::theme::title(t(title)));
                 if matches!(what, Naming::Template(_)) {
-                    ui.label(RichText::new("It will be under \"Your own\" when you choose an effect, for any lights of this show.").color(DIM));
+                    ui.label(RichText::new(t("It will be under \"Your own\" when you choose an effect, for any lights of this show.")).color(DIM));
                 }
                 if matches!(what, Naming::NewSet(_)) {
-                    ui.label(RichText::new("The same buttons and faders can do something else in each set, for another song or another person.").color(DIM));
+                    ui.label(RichText::new(t("The same buttons and faders can do something else in each set, for another song or another person.")).color(DIM));
                 }
-                let field = ui.add(TextEdit::singleline(&mut name).hint_text("Name").desired_width(f32::INFINITY));
-                field.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "New name"));
+                let field = ui.add(TextEdit::singleline(&mut name).hint_text(t("Name")).desired_width(f32::INFINITY));
+                field.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, t("New name")));
                 let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 if !enter {
                     field.request_focus();
                 }
                 ui.horizontal(|ui| {
                     let ready = !name.trim().is_empty();
-                    if ui.add_enabled(ready, egui::Button::new(button)).clicked() || enter && ready {
+                    if ui.add_enabled(ready, egui::Button::new(t(button))).clicked() || enter && ready {
                         match &what {
                             Naming::Preset => {
                                 let r = self.live.save_preset(&name);
-                                self.edited(r, "Preset saved");
+                                self.edited(r, t("Preset saved"));
                             }
                             Naming::Template(e) => {
                                 let r = self.live.edit("Save template", |s| s.save_template(&name, e));
-                                self.edited(r, "Template saved");
+                                self.edited(r, t("Template saved"));
                             }
                             Naming::Rename(id) => {
                                 let r = self.live.edit("Rename template", |s| s.rename_template(*id, &name));
@@ -487,7 +499,7 @@ impl App {
                                 if r.is_ok() {
                                     self.midi.choose_set(Some(name.trim()));
                                 }
-                                self.edited(r, "Control set added. Assign controls to fill it");
+                                self.edited(r, t("Control set added. Assign controls to fill it"));
                             }
                             Naming::RenameSet(old) => {
                                 let now = self.midi.control_set();
@@ -500,7 +512,7 @@ impl App {
                         }
                         keep = false;
                     }
-                    keep &= !ui.button("Cancel").clicked();
+                    keep &= !ui.button(t("Cancel")).clicked();
                 });
             });
             if keep && !r.should_close() {
@@ -511,12 +523,12 @@ impl App {
             let (mut save, mut drop, mut cancel) = (false, false, false);
             let r = crate::theme::modal(Id::unique("unsaved")).show(ctx, |ui| {
                 ui.set_width(320.0);
-                ui.label(crate::theme::title("Save your changes first?"));
-                ui.label(RichText::new("Changes to cues, presets and pages are lost otherwise.").color(DIM));
+                ui.label(crate::theme::title(t("Save your changes first?")));
+                ui.label(RichText::new(t("Changes to cues, presets and pages are lost otherwise.")).color(DIM));
                 ui.horizontal(|ui| {
-                    save = ui.button("Save").clicked();
-                    drop = ui.button("Don't save").clicked();
-                    cancel = ui.button("Cancel").clicked();
+                    save = ui.button(t("Save")).clicked();
+                    drop = ui.button(t("Don't save")).clicked();
+                    cancel = ui.button(t("Cancel")).clicked();
                 });
             });
             if save {
@@ -533,7 +545,7 @@ impl App {
     }
 
     fn tell(&mut self, text: String, problem: bool) {
-        self.message = Some((text, problem, Instant::now()));
+        self.message = Some((say(&text), problem, Instant::now()));
     }
 
     fn run(&mut self, c: Command) {
@@ -547,20 +559,20 @@ impl App {
     fn start_view(&mut self, ui: &mut Ui, area: Rect) {
         let c = area.center();
         logo(ui, &self.icon, c - vec2(0.0, 50.0));
-        ui.painter().text(c + vec2(0.0, 24.0), Align2::CENTER_CENTER, "Open a Lightkey project or a Lichtwerk show, or start with your lights.", FontId::proportional(16.0), TEXT);
+        ui.painter().text(c + vec2(0.0, 24.0), Align2::CENTER_CENTER, t("Open a Lightkey project or a Lichtwerk show, or start with your lights."), FontId::proportional(16.0), TEXT);
         let ctx = ui.ctx().clone();
         if let Some(f) = self.last.again.clone() {
             let name = f.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             let button = Rect::from_center_size(c + vec2(0.0, 110.0), vec2(270.0, 34.0));
-            if ui.put(button, egui::Button::new(format!("Open {name} again")).truncate()).clicked() {
+            if ui.put(button, egui::Button::new(tf!("Open {name} again")).truncate()).clicked() {
                 self.leave(&ctx, Next::Open(f));
             }
         }
-        for (x, label, a) in [(-70.0, "Open a show", Action::Open), (70.0, "Add lights", Action::Patch)] {
+        for (x, label, a) in [(-70.0, k("Open a show"), Action::Open), (70.0, k("Add lights"), Action::Patch)] {
             let button = Rect::from_center_size(c + vec2(x, 68.0), vec2(130.0, 34.0));
             // What most people want first stands out.
             let fill = if a == Action::Open { ACCENT } else { KEY };
-            if ui.put(button, egui::Button::new(label).fill(fill)).clicked() {
+            if ui.put(button, egui::Button::new(t(label)).fill(fill)).clicked() {
                 self.act(&ctx, a);
             }
         }
@@ -586,17 +598,17 @@ impl App {
                 }
                 ui.separator();
             }
-            let mut outputs = self.live.outputs();
+            let mut outputs: Vec<_> = self.live.outputs().into_iter().map(|(n, p)| (say(&n), p)).collect();
             outputs.extend(self.live.bridges().into_iter().map(|(l, s)| (l.name, s.problem)));
-            let trouble = outputs.iter().find_map(|(n, p)| p.as_ref().map(|p| format!("{n}: {p}")));
+            let trouble = outputs.iter().find_map(|(n, p)| p.as_ref().map(|p| format!("{n}: {}", say(p))));
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.add_space(8.0);
-                let name = if self.show.name.is_empty() && self.show.fixtures.is_empty() { "No show open" } else if self.show.name.is_empty() { "New show" } else { &self.show.name };
-                ui.label(title(if self.unsaved() { format!("{name} (not saved)") } else { name.into() }));
+                let name = if self.show.name.is_empty() && self.show.fixtures.is_empty() { t("No show open") } else if self.show.name.is_empty() || self.show.name == "New show" { t("New show") } else { &self.show.name };
+                ui.label(title(if self.unsaved() { tf!("{name} (not saved)") } else { name.into() }));
                 let (text, c) = match (&trouble, outputs.len()) {
                     (Some(t), _) => (t.clone(), ALERT),
-                    (None, 0) => ("No output".into(), DIM),
+                    (None, 0) => (t("No output").into(), DIM),
                     (None, _) => (outputs.iter().map(|o| o.0.as_str()).collect::<Vec<_>>().join(", "), DIM),
                 };
                 ui.label(RichText::new(text).small().color(c));
@@ -604,36 +616,36 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (locked, live_only) = (self.is_locked(), self.live_only());
                 icons::pill(ui, |ui| {
-                    if icons::button(ui, if locked { Icon::Lock } else { Icon::Unlock }, if locked { "Unlock" } else { "Lock" }, locked, locked, ACCENT, true)
-                        .on_hover_text(if locked { "Unlock the show to change it" } else { "Lock: play the show without changing it by accident" }).clicked() {
+                    if icons::button(ui, if locked { Icon::Lock } else { Icon::Unlock }, if locked { t("Unlock") } else { t("Lock") }, locked, locked, ACCENT, true)
+                        .on_hover_text(if locked { t("Unlock the show to change it") } else { t("Lock: play the show without changing it by accident") }).clicked() {
                         self.toggle_lock();
                     }
-                    if !live_only && icons::button(ui, Icon::List, "Palette", false, self.palette_open, ACCENT, true).on_hover_text("Palette: the presets of this show").clicked() {
+                    if !live_only && icons::button(ui, Icon::List, t("Palette"), false, self.palette_open, ACCENT, true).on_hover_text(t("Palette: the presets of this show")).clicked() {
                         self.palette_open = !self.palette_open;
                     }
-                    if icons::button(ui, Icon::Plug, "Connections", false, None, ACCENT, !locked).on_hover_text("Connections: where the light goes, and what controls it").clicked() {
+                    if icons::button(ui, Icon::Plug, t("Connections"), false, None, ACCENT, !locked).on_hover_text(t("Connections: where the light goes, and what controls it")).clicked() {
                         self.connect_window();
                     }
                     if !self.warnings.is_empty() {
-                        let name = format!("Import notes ({})", self.warnings.len());
+                        let name = tf!("Import notes ({})", self.warnings.len());
                         if icons::button(ui, Icon::Note, &name, false, self.notes_open, ALERT, true).on_hover_text(&name).clicked() {
                             self.notes_open = !self.notes_open;
                         }
                     }
                 });
                 icons::pill(ui, |ui| {
-                    let k = icons::button(ui, Icon::Bulb, "Blackout", true, blackout, Color32::from_rgb(255, 118, 118), true).on_hover_text("Dim everything to zero (B)");
+                    let k = icons::button(ui, Icon::Bulb, t("Blackout"), true, blackout, Color32::from_rgb(255, 118, 118), true).on_hover_text(t("Dim everything to zero (B)"));
                     k.context_menu(|ui| self.midi_menu(ui, Job::Blackout));
                     if k.clicked() {
                         self.run(Command::Blackout { on: !blackout });
                     }
-                    let k = icons::button(ui, Icon::Snow, "Freeze", true, frozen, Color32::from_rgb(140, 214, 255), true).on_hover_text("Hold the output as it is");
+                    let k = icons::button(ui, Icon::Snow, t("Freeze"), true, frozen, Color32::from_rgb(140, 214, 255), true).on_hover_text(t("Hold the output as it is"));
                     k.context_menu(|ui| self.midi_menu(ui, Job::Freeze));
                     if k.clicked() {
                         self.run(Command::Freeze { on: !frozen });
                     }
                     let blind = self.live.is_blind();
-                    let k = icons::button(ui, Icon::Eye, "Try out", true, blind, ALERT, true).on_hover_text("The lights stay as they are while you change things in the preview");
+                    let k = icons::button(ui, Icon::Eye, t("Try out"), true, blind, ALERT, true).on_hover_text(t("The lights stay as they are while you change things in the preview"));
                     k.context_menu(|ui| self.midi_menu(ui, Job::Blind));
                     if k.clicked() {
                         self.run(Command::Blind { on: !blind, keep: true });
@@ -641,10 +653,10 @@ impl App {
                 });
                 if !live_only {
                     icons::pill(ui, |ui| {
-                        if icons::button(ui, Icon::Undo, "Clear", false, None, ACCENT, manual > 0).on_hover_text("Clear: give the lights back to the cues").clicked() {
+                        if icons::button(ui, Icon::Undo, t("Clear"), false, None, ACCENT, manual > 0).on_hover_text(t("Clear: give the lights back to the cues")).clicked() {
                             self.run(Command::ClearFixtures { fixtures: vec![], leds: vec![] });
                         }
-                        if icons::button(ui, Icon::Keep, "Save as preset", false, None, ACCENT, manual > 0 && !locked).on_hover_text("Save as preset: keep what you set by hand").clicked() {
+                        if icons::button(ui, Icon::Keep, t("Save as preset"), false, None, ACCENT, manual > 0 && !locked).on_hover_text(t("Save as preset: keep what you set by hand")).clicked() {
                             self.naming = Some((Naming::Preset, String::new()));
                         }
                     });
@@ -653,9 +665,9 @@ impl App {
                     (Some((t, problem, at)), _) if at.elapsed() < Duration::from_secs(6) => {
                         RichText::new(t).color(if *problem { ALERT } else { TEXT })
                     }
-                    (_, 0) => RichText::new("No overrides").color(DIM),
-                    (_, 1) => RichText::new("1 light set by hand").color(ALERT),
-                    (_, n) => RichText::new(format!("{n} lights set by hand")).color(ALERT),
+                    (_, 0) => RichText::new(t("No overrides")).color(DIM),
+                    (_, 1) => RichText::new(t("1 light set by hand")).color(ALERT),
+                    (_, n) => RichText::new(tf!("{n} lights set by hand")).color(ALERT),
                 };
                 ui.add(Label::new(text).truncate());
             });
@@ -664,22 +676,22 @@ impl App {
 
     fn master(&mut self, ui: &mut Ui) {
         let (mut level, bpm, beat) = self.live.read(|e| (e.master, e.bpm, e.beat(self.live.now())));
-        ui.vertical_centered(|ui| ui.label(title("Master")));
+        ui.vertical_centered(|ui| ui.label(title(t("Master"))));
         let space = ui.available_rect_before_wrap();
         let bar = Rect::from_min_max(space.min, pos2(space.right(), space.bottom() - 46.0));
-        let (moved, r) = fader_at(ui, bar, "Master", &mut level, true);
+        let (moved, r) = fader_at(ui, bar, t("Master"), &mut level, true);
         r.context_menu(|ui| self.midi_menu(ui, Job::Master));
         if moved {
             self.run(Command::Master { level });
         }
         let tap = Rect::from_min_max(pos2(space.left(), space.bottom() - 40.0), space.max);
-        let r = key(ui, tap, "", &[], false).on_hover_text("Tap the beat here, or press T. Scroll to fine-tune.");
-        r.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Tap tempo"));
+        let r = key(ui, tap, "", &[], false).on_hover_text(t("Tap the beat here, or press T. Scroll to fine-tune."));
+        r.widget_info(|| WidgetInfo::labeled(Role::Button, true, t("Tap tempo")));
         let linked = self.live.link_peers().is_some_and(|n| n > 0);
         let line = if linked { tap.translate(vec2(0.0, -6.0)) } else { tap };
         label_in(ui, line, &format!("{bpm:.0} bpm"), TEXT, Align2::CENTER_CENTER);
         if linked {
-            ui.painter().text(tap.center() + vec2(0.0, 10.0), Align2::CENTER_CENTER, "Link", FontId::proportional(10.0), DIM);
+            ui.painter().text(tap.center() + vec2(0.0, 10.0), Align2::CENTER_CENTER, t("Link"), FontId::proportional(10.0), DIM);
         }
         // A short flash on every beat.
         let flash = (1.0 - beat.rem_euclid(1.0) * 4.0).max(0.0) as f32;
@@ -697,8 +709,8 @@ impl App {
     fn live_page(&mut self, ui: &mut Ui) {
         let show = self.show.clone();
         if self.live.page() >= show.pages.len() {
-            ui.label("This show has no page for buttons yet.");
-            if ui.button("Add a page").clicked() {
+            ui.label(t("This show has no page for buttons yet."));
+            if ui.button(t("Add a page")).clicked() {
                 let ctx = ui.ctx().clone();
                 self.act(&ctx, Action::NewPage);
             }
@@ -727,7 +739,7 @@ impl App {
             let mut area = Rect::from_min_size(origin, Vec2::ZERO);
             let whole = Rect::from_min_size(origin, ui.available_size());
             ui.interact(whole, ui.scope_id().with("ground"), Sense::click()).context_menu(|ui| {
-                if ui.button("Edit page").clicked() {
+                if ui.button(t("Edit page")).clicked() {
                     if at != self.live.page() {
                         self.run(Command::Page { page: page.name.clone(), fade: None });
                     }
@@ -784,7 +796,7 @@ impl App {
         view::sliders(show, page).into_iter().flat_map(|s| {
             // Other programs can move some that have no slider of their own.
             self.live.read(|e| MODIFIERS.iter().map(|m| m.0).filter(|m| s.of.values.contains_key(m) || e.modifier(s.of, *m) != m.neutral())
-                .map(|m| (s.name.to_string(), s.of, m)).collect::<Vec<_>>())
+                .map(|m| (if s.kind == "cuelist" { say(s.name) } else { s.name.to_string() }, s.of, m)).collect::<Vec<_>>())
         }).collect()
     }
 
@@ -816,12 +828,12 @@ impl App {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let moved = (v - start).abs() > 1e-6;
                         let text = RichText::new(m.show(v)).small().color(if moved { ALERT } else { DIM });
-                        let r = ui.add(Label::new(text).selectable(false).sense(Sense::click())).on_hover_text("Click to go back to where it starts");
+                        let r = ui.add(Label::new(text).selectable(false).sense(Sense::click())).on_hover_text(t("Click to go back to where it starts"));
                         if r.clicked() {
                             to = Some(None);
                         }
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            ui.add(Label::new(RichText::new(m.label()).small()).selectable(false).truncate());
+                            ui.add(Label::new(RichText::new(t(m.label())).small()).selectable(false).truncate());
                         });
                     });
                 });
@@ -829,17 +841,17 @@ impl App {
                 ui.spacing_mut().slider_width = 150.0;
                 ui.spacing_mut().interact_size.y = 15.0;
                 let r = ui.add(Slider::new(&mut place, 0.0..=1.0).show_value(false).trailing_fill(m.place(m.neutral()) < 0.01));
-                r.widget_info(|| WidgetInfo::slider(true, place, format!("{} of {name}", m.label())));
+                r.widget_info(|| WidgetInfo::slider(true, place, tf!("{} of {name}", t(m.label()))));
                 if r.changed() {
                     // Easy to put back in the middle by hand.
                     let near = (place - m.place(m.neutral())).abs() < 0.015;
                     to = Some(Some(if near { m.neutral() } else { m.at(place) }));
                 }
                 r.context_menu(|ui| {
-                    if ui.button("No change").on_hover_text("Where the cue is as it was made").clicked() {
+                    if ui.button(t("No change")).on_hover_text(t("Where the cue is as it was made")).clicked() {
                         to = Some(Some(m.neutral()));
                     }
-                    begin = ui.button("Always start here").clicked();
+                    begin = ui.button(t("Always start here")).clicked();
                     self.midi_menu(ui, Job::Modifier { of: of.id, modifier: m });
                 });
                 ui.add(Label::new(RichText::new(name).small().color(DIM)).selectable(false).truncate());
@@ -855,7 +867,7 @@ impl App {
             let mut new = of.clone();
             new.values.insert(m, v);
             let r = self.live.edit("Change slider", |s| s.set_modifiers(new));
-            self.edited(r, "The slider starts here from now on");
+            self.edited(r, t("The slider starts here from now on"));
         }
     }
 
@@ -878,7 +890,7 @@ impl App {
     /// Opens a cue in edit mode, by its context menu or a click with Cmd or Ctrl.
     fn edit_from(&mut self, k: &Response, cue: Uuid, job: Job) -> bool {
         k.context_menu(|ui| {
-            if ui.button("Edit cue").clicked() {
+            if ui.button(t("Edit cue")).clicked() {
                 self.select_cue(cue);
             }
             self.midi_menu(ui, job);
@@ -903,11 +915,11 @@ impl App {
                 }
             };
             let go = |back| Command::Go { page: Some(page.name.clone()), back, fade: None };
-            k(ui, Icon::Back, "Back", go(true), Job::CuelistBack);
-            k(ui, Icon::Next, "Go", go(false), Job::CuelistNext);
+            k(ui, Icon::Back, t("Back"), go(true), Job::CuelistBack);
+            k(ui, Icon::Next, t("Go"), go(false), Job::CuelistNext);
             let paused = state.is_some_and(|s| s.paused);
-            k(ui, if paused { Icon::Play } else { Icon::Pause }, if paused { "Resume" } else { "Pause" }, Command::PauseCuelist { page: of(), on: None }, Job::CuelistPause);
-            k(ui, if state.is_some() { Icon::Stop } else { Icon::Play }, if state.is_some() { "Stop" } else { "Start" }, Command::RunCuelist { page: of(), on: None }, Job::CuelistStartStop);
+            k(ui, if paused { Icon::Play } else { Icon::Pause }, if paused { t("Resume") } else { t("Pause") }, Command::PauseCuelist { page: of(), on: None }, Job::CuelistPause);
+            k(ui, if state.is_some() { Icon::Stop } else { Icon::Play }, if state.is_some() { t("Stop") } else { t("Start") }, Command::RunCuelist { page: of(), on: None }, Job::CuelistStartStop);
         });
         // Only the page of the main window can be faded by hand.
         if main {
@@ -955,7 +967,7 @@ impl App {
         let show = self.show.clone();
         let lights: Vec<&Fixture> = show.fixtures.iter().filter(|f| self.selected.contains(&f.id)).collect();
         let Some(first) = lights.first() else {
-            ui.centered_and_justified(|ui| ui.label(RichText::new("Select lights in the preview to change them.").color(DIM)));
+            ui.centered_and_justified(|ui| ui.label(RichText::new(t("Select lights in the preview to change them.")).color(DIM)));
             return;
         };
         if self.spread.is_some() {
@@ -989,11 +1001,11 @@ impl App {
                         let (set, own) = (by_hand.iter().any(any), own.iter().any(|l| any(l)));
                         let (menu, _) = egui::containers::menu::MenuButton::from_button(egui::Button::new(crate::theme::title(title)).frame(false)).ui(ui, |ui| {
                             for (label, what, can, hint) in [
-                                ("Use as default", Fallback::Set, set, "These lights do this whenever nothing else tells them what to do"),
-                                ("Set to default", Fallback::Load, own, "Take the default as if it was set by hand"),
-                                ("Forget default", Fallback::Reset, own, "Go back to what these lights do out of the box"),
+                                (k("Use as default"), Fallback::Set, set, k("These lights do this whenever nothing else tells them what to do")),
+                                (k("Set to default"), Fallback::Load, own, k("Take the default as if it was set by hand")),
+                                (k("Forget default"), Fallback::Reset, own, k("Go back to what these lights do out of the box")),
                             ] {
-                                if ui.add_enabled(can, egui::Button::new(label)).on_hover_text(hint).on_disabled_hover_text(if what == Fallback::Set { "Change it first" } else { "There is no default of your own" }).clicked() {
+                                if ui.add_enabled(can, egui::Button::new(t(label))).on_hover_text(t(hint)).on_disabled_hover_text(if what == Fallback::Set { t("Change it first") } else { t("There is no default of your own") }).clicked() {
                                     asked.set(Some((what, about)));
                                 }
                             }
@@ -1001,7 +1013,7 @@ impl App {
                         let at = menu.rect.right_center() + vec2(7.0, 1.0);
                         let c = if own { Color32::from_rgb(120, 200, 255) } else { DIM };
                         ui.painter().add(Shape::convex_polygon(vec![at + vec2(-3.5, -2.0), at + vec2(3.5, -2.0), at + vec2(0.0, 2.5)], c, Stroke::NONE));
-                        menu.on_hover_text(if own { "Has a default of your own. Click to change it" } else { "Click for default values" });
+                        menu.on_hover_text(if own { t("Has a default of your own. Click to change it") } else { t("Click for default values") });
                         // Not everything can differ from LED to LED.
                         if single && !about.iter().any(|a| match a {
                             Feature::Dimmer => show.reach(shown, &Prop::Dimmer, &[beam]).is_some(),
@@ -1010,22 +1022,22 @@ impl App {
                             Feature::Shutter => show.reach(shown, &Prop::Shutter, &[beam]).is_some(),
                             _ => false,
                         }) {
-                            ui.label(RichText::new("Whole light").size(10.0).color(DIM));
+                            ui.label(RichText::new(t("Whole light")).size(10.0).color(DIM));
                         }
                         add(ui);
                     });
                 });
             };
             if has("dimmer") {
-                card(ui, "Dimmer", 56.0, &[Feature::Dimmer, Feature::Shutter], &mut |ui| {
+                card(ui, t("Dimmer"), 56.0, &[Feature::Dimmer, Feature::Shutter], &mut |ui| {
                     let mut v = num(Prop::Dimmer).unwrap_or(0.0);
-                    if fader(ui, ui.available_rect_before_wrap(), "Dimmer", &mut v, true) {
+                    if fader(ui, ui.available_rect_before_wrap(), t("Dimmer"), &mut v, true) {
                         set.push(("dimmer", json!(v)));
                     }
                 });
             }
             if has("color") {
-                card(ui, "Colour", 206.0, &[Feature::Color], &mut |ui| {
+                card(ui, t("Colour"), 206.0, &[Feature::Color], &mut |ui| {
                     let slots: Vec<String> = can["color"]["wheel"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect();
                     let current = view::color_of(&now);
                     let spin = &can["color_spin"]["turns_per_second"];
@@ -1040,7 +1052,7 @@ impl App {
                             }
                             let mut new = crate::wheel::disc(ui, side, &mut self.picked);
                             let mut v = self.picked.v as f64 * 100.0;
-                            if slide(ui, "Lightness", &mut v, (0.0, 100.0), " %", 0).changed() {
+                            if slide(ui, t("Lightness"), &mut v, (0.0, 100.0), " %", 0).changed() {
                                 self.picked.v = v as f32 / 100.0;
                                 new = true;
                             }
@@ -1055,7 +1067,7 @@ impl App {
                             }
                             if let (Some(lo), Some(hi)) = (spin[0].as_f64(), spin[1].as_f64()) {
                                 let mut v = view::color_spin(&now).clamp(lo, hi);
-                                if slide(ui, "Colour wheel turns per second", &mut v, (lo, hi), "", 2).on_hover_text("Runs through all colours of the wheel").changed() {
+                                if slide(ui, t("Colour wheel turns per second"), &mut v, (lo, hi), "", 2).on_hover_text(t("Runs through all colours of the wheel")).changed() {
                                     set.push(("color_spin", json!(if v.abs() < (hi - lo) * 0.02 { 0.0 } else { v })));
                                 }
                             }
@@ -1065,7 +1077,7 @@ impl App {
                 });
             }
             if has("pan") && has("tilt") {
-                card(ui, "Position", 240.0, &[Feature::Position], &mut |ui| {
+                card(ui, t("Position"), 240.0, &[Feature::Position], &mut |ui| {
                     let range = |k: &str| can[k]["degrees"][1].as_f64().unwrap_or(0.0);
                     let (pr, tr) = (range("pan"), range("tilt"));
                     let (pan, tilt) = (num(Prop::Pan).unwrap_or(0.0), num(Prop::Tilt).unwrap_or(0.0));
@@ -1083,11 +1095,11 @@ impl App {
                         set.push(("tilt", json!(-to.y as f64 * tr)));
                     }
                     let line = Rect::from_min_max(pad.left_bottom(), pos2(pad.right(), pad.bottom() + 24.0));
-                    label_in(ui, line, &format!("Pan {pan:.0}°, tilt {tilt:.0}°"), DIM, Align2::LEFT_CENTER);
+                    label_in(ui, line, &tf!("Pan {pan:.0}°, tilt {tilt:.0}°"), DIM, Align2::LEFT_CENTER);
                     if has("move_speed") {
                         let mut v = view::move_speed(&now);
                         let row = Rect::from_min_max(pos2(pad.left(), pad.bottom() + 26.0), pos2(pad.right(), pad.bottom() + 66.0));
-                        if slide(&mut ui.new_child(UiBuilder::new().max_rect(row)), "Moving speed", &mut v, (0.0, 1.0), "", 2).changed() {
+                        if slide(&mut ui.new_child(UiBuilder::new().max_rect(row)), t("Moving speed"), &mut v, (0.0, 1.0), "", 2).changed() {
                             set.push(("move_speed", json!(v)));
                         }
                     }
@@ -1104,15 +1116,15 @@ impl App {
                 let speed = if pulses(way) { other("shutterPulseSpeed") } else { num(Prop::StrobeSpeed).unwrap_or(1.0) };
                 // Key, name, value, range, unit, digits after the point.
                 let mut rows = vec![
-                    ("zoom", "Zoom", num(Prop::Zoom).unwrap_or(deg(0)), (deg(0), deg(1)), "°", 0),
-                    ("focus", "Focus", num(Prop::Focus).unwrap_or(0.5), (0.0, 1.0), "", 2),
-                    ("iris", "Iris", num(Prop::Iris).unwrap_or(1.0), (0.0, 1.0), "", 2),
-                    ("frost", "Frost", num(Prop::Frost).unwrap_or(0.0), (0.0, 1.0), "", 2),
-                    ("frost_pulse_hz", "Frost pulse speed", other("frostPulseSpeed"), hertz("frost_pulse_hz"), " Hz", 1),
-                    ("fog", "Fog", num(Prop::Fog).unwrap_or(0.0), (0.0, 1.0), "", 2),
-                    ("strobe_hz", "Strobe", strobe, (0.0, 25.0), " Hz", 0),
-                    ("random_speed", "Speed", speed, (0.0, 1.0), "", 2),
-                    ("pulse_hz", "Pulse speed", speed, hertz("pulse_hz"), " Hz", 1),
+                    ("zoom", k("Zoom"), num(Prop::Zoom).unwrap_or(deg(0)), (deg(0), deg(1)), "°", 0),
+                    ("focus", k("Focus"), num(Prop::Focus).unwrap_or(0.5), (0.0, 1.0), "", 2),
+                    ("iris", k("Iris"), num(Prop::Iris).unwrap_or(1.0), (0.0, 1.0), "", 2),
+                    ("frost", k("Frost"), num(Prop::Frost).unwrap_or(0.0), (0.0, 1.0), "", 2),
+                    ("frost_pulse_hz", k("Frost pulse speed"), other("frostPulseSpeed"), hertz("frost_pulse_hz"), " Hz", 1),
+                    ("fog", k("Fog"), num(Prop::Fog).unwrap_or(0.0), (0.0, 1.0), "", 2),
+                    ("strobe_hz", k("Strobe"), strobe, (0.0, 25.0), " Hz", 0),
+                    ("random_speed", k("Speed"), speed, (0.0, 1.0), "", 2),
+                    ("pulse_hz", k("Pulse speed"), speed, hertz("pulse_hz"), " Hz", 1),
                 ];
                 rows.retain(|r| has(r.0) && match r.0 {
                     "frost_pulse_hz" => frost != "linear",
@@ -1122,17 +1134,17 @@ impl App {
                 });
                 // Pulses and the like have a list; open, closed and strobe do without.
                 let ways = Some(list("shutter")).filter(|l| l.iter().any(|w| !matches!(*w, "open" | "closed" | "strobe")));
-                let lists = [("frost_pulse", "Frost pulse", frost, Some(list("frost_pulse")).filter(|_| has("frost_pulse"))), ("shutter", "Shutter", way, ways)];
+                let lists = [("frost_pulse", k("Frost pulse"), frost, Some(list("frost_pulse")).filter(|_| has("frost_pulse"))), ("shutter", k("Shutter"), way, ways)];
                 let cells = rows.len() + lists.iter().filter(|l| l.3.is_some()).count();
                 let cols = if cells > 4 { 2 } else { 1 };
-                card(ui, "Beam", if cols == 2 { 340.0 } else { 180.0 }, &[Feature::Zoom, Feature::Focus, Feature::Iris, Feature::Frost, Feature::Fog, Feature::Shutter], &mut |ui| {
+                card(ui, t("Beam"), if cols == 2 { 340.0 } else { 180.0 }, &[Feature::Zoom, Feature::Focus, Feature::Iris, Feature::Frost, Feature::Fog, Feature::Shutter], &mut |ui| {
                     ui.spacing_mut().item_spacing = vec2(20.0, 8.0);
                     ui.columns(cols, |ui| {
                         let mut n = 0;
                         let mut next = || { n += 1; ((n - 1) * cols / cells).min(cols - 1) };
                         for (key, label, v, (lo, hi), unit, digits) in &rows {
                             let mut v = v.clamp(*lo, *hi);
-                            if slide(&mut ui[next()], label, &mut v, (*lo, *hi), unit, *digits).changed() {
+                            if slide(&mut ui[next()], t(label), &mut v, (*lo, *hi), unit, *digits).changed() {
                                 set.push((key, json!(v)));
                             }
                         }
@@ -1141,10 +1153,10 @@ impl App {
                             let ui = &mut ui[next()];
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 3.0;
-                                ui.label(RichText::new(*label).size(12.0).color(DIM));
-                                ComboBox::from_id_salt(key).width(ui.available_width()).selected_text(view::shutter_name(on)).show_ui(ui, |ui| {
+                                ui.label(RichText::new(t(label)).size(12.0).color(DIM));
+                                ComboBox::from_id_salt(key).width(ui.available_width()).selected_text(shutter(on)).show_ui(ui, |ui| {
                                     for (i, w) in ways.iter().enumerate().filter(|(i, w)| !ways[..*i].contains(w) && !w.starts_with("mode")) {
-                                        if ui.push_id(i, |ui| ui.selectable_label(on == w, view::shutter_name(w))).inner.clicked() {
+                                        if ui.push_id(i, |ui| ui.selectable_label(on == w, shutter(w))).inner.clicked() {
                                             set.push((key, json!(w)));
                                         }
                                     }
@@ -1156,7 +1168,7 @@ impl App {
             }
             let extra: Vec<_> = view::EMITTERS.iter().filter(|e| has(e.0)).collect();
             if !extra.is_empty() || ["color_temperature", "green", "white_to_color"].iter().any(|k| has(k)) {
-                card(ui, "White and more", 190.0, &[Feature::Color], &mut |ui| {
+                card(ui, t("White and more"), 190.0, &[Feature::Color], &mut |ui| {
                     let mut slide = |ui: &mut Ui, key: &'static str, label: &str, v: f64, lo: f64, hi: f64, unit: &str| {
                         let mut v = v.clamp(lo, hi);
                         if slide(ui, label, &mut v, (lo, hi), unit, if hi > 1.0 { 0 } else { 2 }).changed() {
@@ -1166,16 +1178,16 @@ impl App {
                     if has("color_temperature") {
                         let end = |i: usize| can["color_temperature"]["kelvin"][i].as_f64().unwrap_or(5600.0);
                         let v = num(Prop::ColorTemperature).or(ui.data(|d| d.get_temp(Id::unique("kelvin")))).unwrap_or(5600.0);
-                        slide(ui, "color_temperature", "Warm to cold", v, end(0), end(1), " K");
+                        slide(ui, "color_temperature", t("Warm to cold"), v, end(0), end(1), " K");
                     }
                     for (key, prop, _, label) in &extra {
-                        slide(ui, key, label, num(prop.clone()).unwrap_or(0.0), 0.0, 1.0, "");
+                        slide(ui, key, t(label), num(prop.clone()).unwrap_or(0.0), 0.0, 1.0, "");
                     }
                     if has("green") {
-                        slide(ui, "green", "Green", num(Prop::GreenSaturation).unwrap_or(0.0), -1.0, 1.0, "");
+                        slide(ui, "green", t("Green"), num(Prop::GreenSaturation).unwrap_or(0.0), -1.0, 1.0, "");
                     }
                     if has("white_to_color") {
-                        slide(ui, "white_to_color", "White to colour", num(Prop::XfadeToColor).unwrap_or(1.0), 0.0, 1.0, "");
+                        slide(ui, "white_to_color", t("White to colour"), num(Prop::XfadeToColor).unwrap_or(1.0), 0.0, 1.0, "");
                     }
                 });
                 // Where white is mixed from colours, nothing else knows the number.
@@ -1184,17 +1196,17 @@ impl App {
                 }
             }
             for w in view::WHEELS.iter().filter(|w| has(w.keys[0])) {
-                card(ui, w.label, (if w.gobo { 236.0 } else { 130.0 }) + if turns(&can, w).iter().any(|t| t.is_some()) { 190.0 } else { 0.0 }, if w.gobo { &[Feature::Gobo] } else { &[Feature::Prism] }, &mut |ui| wheel_card(ui, w, &all, &w.now(&now), &can, &mut set));
+                card(ui, t(w.label), (if w.gobo { 236.0 } else { 130.0 }) + if turns(&can, w).iter().any(|t| t.is_some()) { 190.0 } else { 0.0 }, if w.gobo { &[Feature::Gobo] } else { &[Feature::Prism] }, &mut |ui| wheel_card(ui, w, &all, &w.now(&now), &can, &mut set));
             }
             if has("own") {
-                card(ui, "Programs and settings", 230.0, &[Feature::Own], &mut |ui| extra::settings_card(ui, &show, shown, &now, &mut set));
+                card(ui, t("Programs and settings"), 230.0, &[Feature::Own], &mut |ui| extra::settings_card(ui, &show, shown, &now, &mut set));
             }
             if lights.iter().any(|f| !show.commands(f).is_empty()) {
                 panel(FRAME).show(ui, |ui| {
                     ui.set_width(180.0);
                     ui.set_height(h - 20.0);
                     ui.vertical(|ui| {
-                        ui.label(title("Commands"));
+                        ui.label(title(t("Commands")));
                         self.command_card(ui, &lights);
                     });
                 });
@@ -1240,11 +1252,11 @@ impl App {
             Fallback::Set => {
                 let hand: Look = self.live.read(|e| e.overrides.iter().filter(|(l, _)| ids.contains(l)).map(|(l, v)| (*l, v.clone())).collect());
                 let r = self.live.edit("Set default values", |s| s.set_defaults(&hand, about));
-                self.edited(r, "These lights do this from now on when nothing else tells them what to do");
+                self.edited(r, t("These lights do this from now on when nothing else tells them what to do"));
             }
             Fallback::Reset => {
                 let r = self.live.edit("Forget default values", |s| s.reset_defaults(&ids, about));
-                self.edited(r, "Back to what these lights do out of the box");
+                self.edited(r, t("Back to what these lights do out of the box"));
             }
             Fallback::Load => {
                 let show = self.show.clone();
@@ -1259,29 +1271,29 @@ impl App {
 
     fn edit_bar(&mut self, ui: &mut Ui) {
         if !self.editor.on {
-            if ui.add_enabled(!self.is_locked(), egui::Button::new("Edit page")).on_hover_text("Arrange buttons and change cues").clicked() {
+            if ui.add_enabled(!self.is_locked(), egui::Button::new(t("Edit page"))).on_hover_text(t("Arrange buttons and change cues")).clicked() {
                 self.set_editing(true);
             }
             return;
         }
-        if ui.add(egui::Button::new("Done").fill(ui.visuals().selection.bg_fill)).clicked() {
+        if ui.add(egui::Button::new(t("Done")).fill(ui.visuals().selection.bg_fill)).clicked() {
             self.set_editing(false);
         }
         let ctx = ui.ctx().clone();
-        if ui.button("New page").clicked() {
+        if ui.button(t("New page")).clicked() {
             self.act(&ctx, Action::NewPage);
         }
         if self.show.pages.is_empty() {
             return;
         }
-        if ui.button("New list cue").on_hover_text("Cues in the list run one after the other").clicked() {
+        if ui.button(t("New list cue")).on_hover_text(t("Cues in the list run one after the other")).clicked() {
             let after = self.editor.cues.first().copied();
             self.new_cue("", None, lichtwerk_live::Place::List(after));
         }
-        if ui.button("New frame").clicked() {
+        if ui.button(t("New frame")).clicked() {
             self.new_frame();
         }
-        if ui.button("New button").on_hover_text("Takes over palette presets that are on and values set by hand").clicked() {
+        if ui.button(t("New button")).on_hover_text(t("Takes over palette presets that are on and values set by hand")).clicked() {
             self.act(&ctx, Action::NewCue);
         }
     }
@@ -1297,10 +1309,10 @@ impl App {
         if !show.fixtures.is_empty() {
             ui.horizontal(|ui| {
                 let half = vec2((ui.available_width() - ui.spacing().item_spacing.x) / 2.0, 28.0);
-                if ui.add(egui::Button::new("New effect").min_size(half)).on_hover_text("Rainbows, chases, movements and more").clicked() {
+                if ui.add(egui::Button::new(t("New effect")).min_size(half)).on_hover_text(t("Rainbows, chases, movements and more")).clicked() {
                     self.choose_effect(None);
                 }
-                if ui.add(egui::Button::new("New sequence").min_size(half)).on_hover_text("Presets one after the other").clicked() {
+                if ui.add(egui::Button::new(t("New sequence")).min_size(half)).on_hover_text(t("Presets one after the other")).clicked() {
                     self.new_sequence(vec![]);
                 }
             });
@@ -1308,10 +1320,10 @@ impl App {
         let seen = self.seek_bar(ui, &show);
         ScrollArea::vertical().id_salt("palette").auto_shrink(false).show(ui, |ui| {
             if show.palette.is_empty() {
-                ui.label(RichText::new("Presets of the show appear here.").color(DIM));
+                ui.label(RichText::new(t("Presets of the show appear here.")).color(DIM));
             }
             if seen.as_ref().is_some_and(|s| s.is_empty()) {
-                ui.label(RichText::new(if self.seek.unused { "Every preset is used in a cue or sequence." } else { "No preset is called that." }).color(DIM));
+                ui.label(RichText::new(if self.seek.unused { t("Every preset is used in a cue or sequence.") } else { t("No preset is called that.") }).color(DIM));
             }
             self.nodes(ui, &show, &show.palette, &on, &seen, 0, &mut hit, &mut update, &mut button, &mut learn, &mut act);
         });
@@ -1327,7 +1339,7 @@ impl App {
         }
         if let Some(p) = update {
             let r = self.live.update_preset(p);
-            self.edited(r, "Preset updated");
+            self.edited(r, t("Preset updated"));
         }
         if let Some(preset) = learn {
             self.midi.learn(true);
@@ -1412,14 +1424,14 @@ impl App {
                         *hit = Some(*id);
                     }
                     k.context_menu(|ui| {
-                        for (label, what) in [("Edit preset", Do::Edit), ("New sequence with this preset", Do::Sequence), ("Duplicate", Do::Copy), ("Delete", Do::Delete)] {
+                        for (label, what) in [(lang::k("Edit preset"), Do::Edit), (lang::k("New sequence with this preset"), Do::Sequence), (lang::k("Duplicate"), Do::Copy), (lang::k("Delete"), Do::Delete)] {
                             // Sequences cannot be steps.
-                            if (what != Do::Sequence || matches!(p.body, PresetBody::Look { .. })) && ui.button(label).clicked() {
+                            if (what != Do::Sequence || matches!(p.body, PresetBody::Look { .. })) && ui.button(t(label)).clicked() {
                                 *act = Some((*id, what));
                             }
                         }
                         let (cues, sequences) = (show.cues_with(*id), show.sequences_with(*id));
-                        ui.add_enabled_ui(!cues.is_empty() || !sequences.is_empty(), |ui| ui.menu_button("Where it is used", |ui| {
+                        ui.add_enabled_ui(!cues.is_empty() || !sequences.is_empty(), |ui| ui.menu_button(t("Where it is used"), |ui| {
                             ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                                 for (page, cue) in cues {
                                     let label = if show.pages.len() > 1 { format!("{}: {}", show.pages[page].name, show.cues[&cue].name) } else { show.cues[&cue].name.clone() };
@@ -1428,23 +1440,23 @@ impl App {
                                     }
                                 }
                                 for s in sequences {
-                                    if ui.button(format!("Sequence {}", show.presets[&s].name)).clicked() {
+                                    if ui.button(tf!("Sequence {}", show.presets[&s].name)).clicked() {
                                         *act = Some((s, Do::Edit));
                                     }
                                 }
                             });
                         }));
                         ui.separator();
-                        if ui.button("New button with this preset").clicked() {
+                        if ui.button(t("New button with this preset")).clicked() {
                             *button = Some(*id);
                         }
-                        if ui.button("Update with values set by hand").clicked() {
+                        if ui.button(t("Update with values set by hand")).clicked() {
                             *update = Some(*id);
                         }
-                        if ui.button("Assign MIDI control").clicked() {
+                        if ui.button(t("Assign MIDI control")).clicked() {
                             *learn = Some(*id);
                         }
-                        if ui.button("Send MIDI with this").clicked() {
+                        if ui.button(t("Send MIDI with this")).clicked() {
                             *act = Some((*id, Do::Send));
                         }
                     });
@@ -1457,13 +1469,13 @@ impl App {
     fn wire(&self) -> Result<Wire, String> {
         let text = self.address.trim();
         let ip = text.parse::<std::net::Ipv4Addr>().ok();
-        let maybe = |empty: &str| if ip.is_some() || text.is_empty() { Ok(ip) } else { Err(format!("enter an address like 192.168.1.50, or leave it empty for {empty}")) };
+        let maybe = |empty: &str| if ip.is_some() || text.is_empty() { Ok(ip) } else { Err(tf!("enter an address like 192.168.1.50, or leave it empty for {empty}")) };
         Ok(match self.protocol {
             Protocol::Usb => Wire::Usb { port: self.port.clone(), device: self.device, universe: self.usb_universe() },
-            Protocol::ArtNet => Wire::ArtNet { address: ip.ok_or("enter the address of the Art-Net device, like 192.168.1.50")? },
-            Protocol::Sacn => Wire::Sacn { address: maybe("multicast")?, priority: self.show.universes.first().map_or(100, |u| u.priority) },
-            Protocol::EspNet => Wire::EspNet { address: maybe("everyone in the network")? },
-            Protocol::Ola => Wire::Ola { address: maybe("this computer")? },
+            Protocol::ArtNet => Wire::ArtNet { address: ip.ok_or(t("enter the address of the Art-Net device, like 192.168.1.50"))? },
+            Protocol::Sacn => Wire::Sacn { address: maybe(t("multicast"))?, priority: self.show.universes.first().map_or(100, |u| u.priority) },
+            Protocol::EspNet => Wire::EspNet { address: maybe(tx("everyone in the network", "send to"))? },
+            Protocol::Ola => Wire::Ola { address: maybe(tx("this computer", "send to"))? },
         })
     }
 
@@ -1475,43 +1487,43 @@ impl App {
 
     fn connect(&mut self) {
         match self.wire() {
-            Ok(w) if self.wires.contains(&w) => self.tell("This connection is there already".into(), false),
+            Ok(w) if self.wires.contains(&w) => self.tell(t("This connection is there already").into(), false),
             Ok(w) => {
                 self.attach(w);
                 self.keep_wires();
             }
-            Err(e) => self.tell(format!("Not connected: {e}"), true),
+            Err(e) => self.tell(tf!("Not connected: {e}"), true),
         }
     }
 
     fn dmx_inputs(&mut self, ui: &mut Ui) {
-        ui.label(crate::theme::title("DMX input"));
-        ui.label(RichText::new("Buttons and faders of a lighting desk can control cues, like those of a MIDI controller.").color(DIM));
+        ui.label(crate::theme::title(t("DMX input")));
+        ui.label(RichText::new(t("Buttons and faders of a lighting desk can control cues, like those of a MIDI controller.")).color(DIM));
         let mut all = self.dmx_in.sources();
         let before = all.len();
         for (s, heard) in self.dmx_in.status() {
             ui.horizontal(|ui| {
                 let x = crate::icons::cross(ui);
-                x.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Remove {}", s.name())));
+                x.widget_info(|| WidgetInfo::labeled(Role::Button, true, tf!("Remove {}", say(&s.name()))));
                 if x.clicked() {
                     all.retain(|a| *a != s);
                 }
-                ui.label(s.name());
+                ui.label(say(&s.name()));
                 match heard.last {
                     _ if heard.problem.is_some() => {}
-                    Some(t) if t.elapsed() < Duration::from_secs(3) => drop(ui.label(RichText::new("receiving").color(DIM))),
-                    Some(_) => drop(ui.label(RichText::new("nothing just now").color(DIM))),
-                    None => drop(ui.label(RichText::new("nothing received yet").color(DIM))),
+                    Some(t) if t.elapsed() < Duration::from_secs(3) => drop(ui.label(RichText::new(lang::t("receiving")).color(DIM))),
+                    Some(_) => drop(ui.label(RichText::new(t("nothing just now")).color(DIM))),
+                    None => drop(ui.label(RichText::new(t("nothing received yet")).color(DIM))),
                 }
             });
             if let Some(p) = heard.problem {
-                ui.label(RichText::new(p).color(ALERT));
+                ui.label(RichText::new(say(&p)).color(ALERT));
             } else if heard.shared && heard.last.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) {
-                ui.label(RichText::new("Another program listens to desks too, such as Lightkey or OLA. If nothing arrives here, quit it.").color(ALERT));
+                ui.label(RichText::new(t("Another program listens to desks too, such as Lightkey or OLA. If nothing arrives here, quit it.")).color(ALERT));
             }
         }
         if before > 0 {
-            ui.label(RichText::new("Right-click a cue, choose Assign MIDI or key, then move something on the desk.").color(DIM));
+            ui.label(RichText::new(t("Right-click a cue, choose Assign MIDI or key, then move something on the desk.")).color(DIM));
         }
         ui.horizontal(|ui| {
             let mut universe = self.source.universe();
@@ -1524,8 +1536,8 @@ impl App {
                     ui.selectable_value(&mut self.source, s, name);
                 }
             });
-            r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "Where DMX comes from"));
-            ui.label("Universe");
+            r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, t("Where DMX comes from")));
+            ui.label(t("Universe"));
             let range = match self.source {
                 Source::ArtNet { .. } => 0..=32767,
                 Source::EspNet { .. } => 0..=255,
@@ -1535,7 +1547,7 @@ impl App {
             match &mut self.source {
                 Source::ArtNet { universe: u } | Source::Sacn { universe: u } | Source::EspNet { universe: u } | Source::Usb { universe: u, .. } => *u = universe,
             }
-            if ui.add_enabled(!all.contains(&self.source), egui::Button::new("Listen")).clicked() {
+            if ui.add_enabled(!all.contains(&self.source), egui::Button::new(t("Listen"))).clicked() {
                 all.push(self.source.clone());
             }
         });
@@ -1553,80 +1565,80 @@ impl App {
     fn output_choice(&mut self, ui: &mut Ui) {
         if self.protocol == Protocol::Usb {
             if self.ports.is_empty() {
-                ui.label(RichText::new("No USB interface found. Plug it in and reopen this window.").color(DIM));
+                ui.label(RichText::new(t("No USB interface found. Plug it in and reopen this window.")).color(DIM));
                 return;
             }
-            let shown = self.ports.iter().find(|p| p.0 == self.port).map_or("Choose an interface", |p| &p.1);
+            let shown = self.ports.iter().find(|p| p.0 == self.port).map_or(t("Choose an interface"), |p| p.1.as_str());
             let before = self.port.clone();
             let r = ComboBox::from_id_salt("port").selected_text(shown).width(300.0).truncate().show_ui(ui, |ui| {
                 for (port, about) in &self.ports {
                     ui.selectable_value(&mut self.port, port.clone(), format!("{about}, {port}"));
                 }
             });
-            r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "USB interface"));
+            r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, t("USB interface")));
             if self.port != before {
                 self.device = self.ports.iter().find(|p| p.0 == self.port).map_or(Device::Pro, |p| lichtwerk_output::likely(&p.1));
             }
             ui.horizontal(|ui| {
-                let r = ComboBox::from_id_salt("device").selected_text(self.device.name()).width(210.0).show_ui(ui, |ui| {
+                let r = ComboBox::from_id_salt("device").selected_text(t(self.device.name())).width(210.0).show_ui(ui, |ui| {
                     for (d, name) in Device::ALL {
-                        ui.selectable_value(&mut self.device, d, name);
+                        ui.selectable_value(&mut self.device, d, t(name));
                     }
                 });
-                r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "Kind of interface"));
+                r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, t("Kind of interface")));
                 let mut now = self.usb_universe();
-                let r = ComboBox::from_id_salt("usb universe").selected_text(format!("Universe {now}")).width(100.0).show_ui(ui, |ui| {
+                let r = ComboBox::from_id_salt("usb universe").selected_text(tf!("Universe {now}")).width(100.0).show_ui(ui, |ui| {
                     for u in &self.show.universes {
-                        ui.selectable_value(&mut now, u.number, format!("Universe {}", u.number));
+                        ui.selectable_value(&mut now, u.number, tf!("Universe {}", u.number));
                     }
                 });
-                r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "Universe for USB"));
+                r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, t("Universe for USB")));
                 self.usb_universe = now;
             });
             ui.label(RichText::new(match self.device {
-                Device::Pro => "Enttec DMX USB Pro, DMXking ultraDMX and others with a processor of their own.",
-                Device::ProTwo => "The second output gets the next universe.",
-                Device::Open => "Enttec Open DMX USB and cheap cables. They depend on this computer, so lights can flicker when it is very busy. A black Eurolite box can look the same from here: choose Eurolite for it.",
-                Device::Eurolite => "The first one, the MK2 and the PRO cable.",
+                Device::Pro => t("Enttec DMX USB Pro, DMXking ultraDMX and others with a processor of their own."),
+                Device::ProTwo => t("The second output gets the next universe."),
+                Device::Open => t("Enttec Open DMX USB and cheap cables. They depend on this computer, so lights can flicker when it is very busy. A black Eurolite box can look the same from here: choose Eurolite for it."),
+                Device::Eurolite => t("The first one, the MK2 and the PRO cable."),
             }).color(DIM));
         } else {
             let hint = match self.protocol {
-                Protocol::Sacn => "IP address, empty for multicast",
-                Protocol::EspNet => "IP address, empty for everyone",
-                Protocol::Ola => "IP address, empty for this computer",
-                _ => "IP address",
+                Protocol::Sacn => t("IP address, empty for multicast"),
+                Protocol::EspNet => t("IP address, empty for everyone"),
+                Protocol::Ola => t("IP address, empty for this computer"),
+                _ => t("IP address"),
             };
             ui.add(TextEdit::singleline(&mut self.address).hint_text(hint).desired_width(240.0));
             if self.protocol == Protocol::Ola {
-                ui.label(RichText::new("For interfaces that only the Open Lighting Architecture knows. It must be running, with the same universe numbers set up in it.").color(DIM));
+                ui.label(RichText::new(t("For interfaces that only the Open Lighting Architecture knows. It must be running, with the same universe numbers set up in it.")).color(DIM));
             }
         }
-        if ui.add_enabled(self.protocol != Protocol::Usb || self.ports.iter().any(|p| p.0 == self.port), egui::Button::new("Connect")).clicked() {
+        if ui.add_enabled(self.protocol != Protocol::Usb || self.ports.iter().any(|p| p.0 == self.port), egui::Button::new(t("Connect"))).clicked() {
             self.connect();
         }
     }
 
     fn connections(&mut self, ctx: &Context) {
         let mut open = self.settings_open;
-        egui::Window::new("Connections").open(&mut open).collapsible(false).resizable(false).default_width(380.0).show(ctx, |ui| {
-            ui.label(crate::theme::title("DMX output"));
+        egui::Window::new(t("Connections")).id(Id::unique("Connections")).open(&mut open).collapsible(false).resizable(false).default_width(380.0).show(ctx, |ui| {
+            ui.label(crate::theme::title(t("DMX output")));
             let outputs = self.live.outputs();
             if outputs.is_empty() {
-                ui.label(RichText::new("Nothing is sent to your lights yet.").color(DIM));
+                ui.label(RichText::new(t("Nothing is sent to your lights yet.")).color(DIM));
             }
             for (i, (name, problem)) in outputs.iter().enumerate() {
                 ui.horizontal(|ui| {
-                    if ui.button("Disconnect").clicked() {
+                    if ui.button(t("Disconnect")).clicked() {
                         self.live.remove_output(i);
                         if i < self.wires.len() {
                             self.wires.remove(i);
                         }
                         self.keep_wires();
                     }
-                    ui.label(name);
+                    ui.label(say(name));
                 });
                 if let Some(p) = problem {
-                    ui.label(RichText::new(p).color(ALERT));
+                    ui.label(RichText::new(say(p)).color(ALERT));
                 }
             }
             ui.horizontal(|ui| {
@@ -1638,17 +1650,17 @@ impl App {
             self.lamp_settings(ui);
             ui.separator();
             ui.horizontal(|ui| {
-                ui.label(crate::theme::title("Philips Hue"));
+                ui.label(crate::theme::title(t("Philips Hue")));
                 let bridges = self.live.bridges();
                 let bad = bridges.iter().filter(|b| b.1.problem.is_some()).count();
                 let (said, color) = match bridges.len() {
-                    0 => ("no bridge linked".into(), DIM),
+                    0 => (t("no bridge linked").into(), DIM),
                     1 if bad == 0 => (bridges[0].0.name.clone(), DIM),
-                    n if bad == 0 => (format!("{n} bridges"), DIM),
-                    _ => ("there is a problem".into(), ALERT),
+                    n if bad == 0 => (tf!("{n} bridges"), DIM),
+                    _ => (t("there is a problem").into(), ALERT),
                 };
                 ui.label(RichText::new(said).color(color));
-                if ui.button("Hue lights").clicked() {
+                if ui.button(t("Hue lights")).clicked() {
                     self.open_hue();
                 }
             });
@@ -1656,49 +1668,49 @@ impl App {
             self.dmx_inputs(ui);
             ui.separator();
             ui.horizontal(|ui| {
-                ui.label(crate::theme::title("MIDI"));
+                ui.label(crate::theme::title(t("MIDI")));
                 let n = self.midi.status().inputs.len();
-                ui.label(RichText::new(if n == 1 { "1 input".into() } else { format!("{n} inputs") }).color(DIM));
-                if ui.button("Show controls").clicked() {
+                ui.label(RichText::new(if n == 1 { t("1 input").into() } else { tf!("{n} inputs") }).color(DIM));
+                if ui.button(t("Show controls")).clicked() {
                     self.midi_open = true;
                 }
             });
             ui.separator();
-            ui.label(crate::theme::title("Tempo"));
+            ui.label(crate::theme::title(t("Tempo")));
             let mut on = self.show.link;
-            if ui.checkbox(&mut on, "Follow Ableton Link").changed() {
+            if ui.checkbox(&mut on, t("Follow Ableton Link")).changed() {
                 let r = self.live.set_link(on);
                 self.edited(r, "");
             }
             ui.label(RichText::new(match self.live.link_peers() {
-                None => "Tempo and beat from Ableton Live, DJ and other music programs in your network.".into(),
-                Some(0) => "No music program found yet. In Ableton Live, click Link at the top left. Until then Lichtwerk sets the tempo, and a program that joins takes it over.".into(),
-                Some(1) => format!("Connected to 1 program at {:.0} bpm.", self.live.read(|e| e.bpm)),
-                Some(n) => format!("Connected to {n} programs at {:.0} bpm.", self.live.read(|e| e.bpm)),
+                None => t("Tempo and beat from Ableton Live, DJ and other music programs in your network.").into(),
+                Some(0) => t("No music program found yet. In Ableton Live, click Link at the top left. Until then Lichtwerk sets the tempo, and a program that joins takes it over.").into(),
+                Some(1) => tf!("Connected to 1 program at {:.0} bpm.", self.live.read(|e| e.bpm)),
+                Some(n) => tf!("Connected to {n} programs at {:.0} bpm.", self.live.read(|e| e.bpm)),
             }).color(DIM));
             self.music(ui);
             ui.separator();
-            ui.label(crate::theme::title("Remote control"));
-            ui.label(RichText::new("Only programs on this computer can connect.").color(DIM));
+            ui.label(crate::theme::title(t("Remote control")));
+            ui.label(RichText::new(t("Only programs on this computer can connect.")).color(DIM));
             for (name, state) in &self.remote {
                 ui.horizontal(|ui| {
-                    ui.label(*name);
+                    ui.label(say(name));
                     match state {
                         Ok(at) => ui.add(Label::new(RichText::new(at).color(DIM)).selectable(true)),
-                        Err(e) => ui.label(RichText::new(e).color(ALERT)),
+                        Err(e) => ui.label(RichText::new(say(e)).color(ALERT)),
                     };
                 });
             }
             let mut on = self.ai_allowed.load(Ordering::Relaxed);
-            if ui.checkbox(&mut on, "AI may change the lights").changed() {
+            if ui.checkbox(&mut on, t("AI may change the lights")).changed() {
                 self.ai_allowed.store(on, Ordering::Relaxed);
             }
         });
         self.settings_open = open;
         let mut open = self.notes_open;
-        egui::Window::new("Import notes").open(&mut open).default_width(460.0).show(ctx, |ui| {
-            ui.label(RichText::new("These parts of the project work differently here, or not yet.").color(DIM));
-            ScrollArea::vertical().max_height(320.0).show(ui, |ui| self.warnings.iter().for_each(|w| drop(ui.label(w))));
+        egui::Window::new(t("Import notes")).id(Id::unique("Import notes")).open(&mut open).default_width(460.0).show(ctx, |ui| {
+            ui.label(RichText::new(t("These parts of the project work differently here, or not yet.")).color(DIM));
+            ScrollArea::vertical().max_height(320.0).show(ui, |ui| self.warnings.iter().for_each(|w| drop(ui.label(say(w)))));
         });
         self.notes_open = open;
     }
@@ -1870,17 +1882,17 @@ impl App {
                 ui.horizontal(|ui| {
                     crate::icons::pill(ui, |ui| {
                         if !self.live_only() {
-                            ui.selectable_value(&mut self.tab, Tab::Design, "Design");
+                            ui.selectable_value(&mut self.tab, Tab::Design, t("Design"));
                         }
-                        ui.selectable_value(&mut self.tab, Tab::Live, "Live");
-                        if !self.is_locked() && ui.selectable_label(self.tab == Tab::Patch, "Patch").on_hover_text("Add lights, set addresses, place them").clicked() {
+                        ui.selectable_value(&mut self.tab, Tab::Live, t("Live"));
+                        if !self.is_locked() && ui.selectable_label(self.tab == Tab::Patch, t("Patch")).on_hover_text(t("Add lights, set addresses, place them")).clicked() {
                             self.act(&ctx, Action::Patch);
                         }
                         if let Some(t) = self.studio_title() {
                             ui.selectable_value(&mut self.tab, Tab::Preset, t);
                         }
                     });
-                    if self.tab == Tab::Preset && ui.button("Done").clicked() {
+                    if self.tab == Tab::Preset && ui.button(t("Done")).clicked() {
                         self.close_studio();
                     }
                     ui.add_space(6.0);
@@ -1928,12 +1940,12 @@ impl App {
         if self.live.is_blind() {
             Panel::top("blind").exact_size(34.0).show_separator_line(false).frame(egui::Frame::NONE.fill(ALERT.gamma_multiply(0.25)).inner_margin(Margin::symmetric(12, 0))).show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    ui.label("Trying out: the lights stay as they are. Only this preview changes.");
+                    ui.label(t("Trying out: the lights stay as they are. Only this preview changes."));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("Drop changes").on_hover_text("Go back to what the lights show").clicked() {
+                        if ui.button(t("Drop changes")).on_hover_text(t("Go back to what the lights show")).clicked() {
                             self.act(&ctx, Action::DropBlind);
                         }
-                        if ui.button("Show on lights").clicked() {
+                        if ui.button(t("Show on lights")).clicked() {
                             self.act(&ctx, Action::Blind);
                         }
                     });
@@ -2067,16 +2079,16 @@ fn wheel_card(ui: &mut Ui, w: &view::Wheel, all: &[serde_json::Value], now: &vie
         ui.horizontal_wrapped(|ui| {
             for s in choices {
                 let on = now.what == s;
-                let name = view::wheel_name(s);
+                let name = if s == "open" { tx("Open", "gobo").into() } else { say(&view::wheel_name(s)) };
                 let clicked = if w.gobo {
                     let (r, k) = ui.allocate_exact_size(Vec2::splat(42.0), Sense::click());
                     ui.painter().rect_filled(r, 5, if on { ACCENT } else { KEY });
                     crate::gobo::draw(ui.painter(), r.center(), 17.0, s, if k.hovered() || on { Color32::WHITE } else { TEXT });
                     k.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &name));
-                    let k = k.on_hover_text(if s == "open" { "Open: no gobo in the beam".into() } else { format!("{name}. The picture is a sketch; the real pattern can look different.") });
+                    let k = k.on_hover_text(if s == "open" { t("Open: no gobo in the beam").into() } else { tf!("{name}. The picture is a sketch; the real pattern can look different.") });
                     k.clicked()
                 } else {
-                    ui.selectable_label(on, if s == "open" { "No prism" } else { &name }).clicked()
+                    ui.selectable_label(on, if s == "open" { t("No prism") } else { &name }).clicked()
                 };
                 if clicked {
                     set.push((w.keys[0], json!(s)));
@@ -2088,7 +2100,7 @@ fn wheel_card(ui: &mut Ui, w: &view::Wheel, all: &[serde_json::Value], now: &vie
     let ui = &mut ui.new_child(UiBuilder::new().id_salt("moves").max_rect(right));
     let mut slide = |ui: &mut Ui, on: bool, key: &'static str, label: &str, mut v: f64, (lo, hi): (f64, f64), unit: &str, digits: usize| {
         let r = ui.add_enabled_ui(on, |ui| crate::theme::slide(ui, label, &mut v, (lo, hi), unit, digits)).inner
-            .on_disabled_hover_text(format!("Pick a {} first", if w.gobo { "gobo" } else { "prism" }));
+            .on_disabled_hover_text(if w.gobo { t("Pick a gobo first") } else { t("Pick a prism first") });
         if r.changed() {
             // Easy to stop: close to the middle is still.
             let v = if digits > 0 && v.abs() < (hi - lo) * 0.02 { 0.0 } else { v };
@@ -2096,19 +2108,27 @@ fn wheel_card(ui: &mut Ui, w: &view::Wheel, all: &[serde_json::Value], now: &vie
         }
     };
     if let Some(r) = spin {
-        slide(ui, !open, w.keys[1], "Turns per second", now.spin.clamp(r.0, r.1), r, "", 2);
+        slide(ui, !open, w.keys[1], t("Turns per second"), now.spin.clamp(r.0, r.1), r, "", 2);
     }
     if let Some(r) = bounce {
-        slide(ui, !open, w.keys[5], "Swing to and fro", now.bounce.clamp(r.0, r.1), r, "", 2);
+        slide(ui, !open, w.keys[5], t("Swing to and fro"), now.bounce.clamp(r.0, r.1), r, "", 2);
     }
     if let Some(r) = angle {
-        slide(ui, !open, w.keys[2], "Angle", now.angle.unwrap_or(r.0), r, "°", 0);
+        slide(ui, !open, w.keys[2], t("Angle"), now.angle.unwrap_or(r.0), r, "°", 0);
     }
     if let Some(r) = shake {
-        slide(ui, !open, w.keys[3], "Shakes per second", now.shake.clamp(r.0, r.1), r, "", 1);
+        slide(ui, !open, w.keys[3], t("Shakes per second"), now.shake.clamp(r.0, r.1), r, "", 1);
     }
     if let Some(r) = wheel {
-        slide(ui, true, w.keys[4], "Whole wheel spin", now.wheel.clamp(r.0, r.1), r, "", 2);
+        slide(ui, true, w.keys[4], t("Whole wheel spin"), now.wheel.clamp(r.0, r.1), r, "", 2);
+    }
+}
+
+/// A way of the shutter or frost in words. Open and closed are not said like elsewhere.
+fn shutter(state: &str) -> String {
+    match state {
+        "open" => tx("Open", "shutter").into(),
+        _ => say(view::shutter_name(state)),
     }
 }
 

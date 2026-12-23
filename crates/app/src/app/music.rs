@@ -16,6 +16,18 @@ fn kind(m: &Option<Message>) -> &'static str {
     }
 }
 
+/// The words of [`KINDS`] as they are shown.
+fn shown(kind: &'static str) -> &'static str {
+    match kind {
+        "Nothing" => tx("Nothing", "MIDI"),
+        "Note" => tx("Note", "MIDI"),
+        "Control" => tx("Control", "MIDI"),
+        "Program" => tx("Program", "MIDI"),
+        "System" => tx("System", "MIDI"),
+        other => other,
+    }
+}
+
 fn numbers(m: &Option<Message>) -> (u8, u8, u8) {
     match m {
         Some(Message::Note { channel, note, velocity }) => (*channel, *note, *velocity),
@@ -45,7 +57,7 @@ fn hex_bytes(s: &str) -> Option<Vec<u8>> {
 pub fn message(ui: &mut Ui, id: (usize, &'static str), label: &str, m: &mut Option<Message>) {
     ui.label(label);
     let now = kind(m);
-    let r = ComboBox::from_id_salt(id).selected_text(now).width(80.0).show_ui(ui, |ui| KINDS.into_iter().find(|k| ui.selectable_label(*k == now, *k).clicked())).inner.flatten();
+    let r = ComboBox::from_id_salt(id).selected_text(shown(now)).width(80.0).show_ui(ui, |ui| KINDS.into_iter().find(|k| ui.selectable_label(*k == now, shown(k)).clicked())).inner.flatten();
     let (channel, a, b) = numbers(m);
     if let Some(k) = r.filter(|k| *k != now) {
         *m = match k {
@@ -57,31 +69,31 @@ pub fn message(ui: &mut Ui, id: (usize, &'static str), label: &str, m: &mut Opti
             _ => None,
         };
     }
-    let n = |ui: &mut Ui, what: &str, about: &str, v: &mut u8, range: std::ops::RangeInclusive<u8>| {
-        let d = ui.add(DragValue::new(v).range(range).prefix(format!("{what} ")).speed(0.2)).on_hover_text(about);
-        d.widget_info(|| WidgetInfo::labeled(Role::SpinButton, true, format!("{label} {about}")));
+    let n = |ui: &mut Ui, what: &'static str, about: &'static str, v: &mut u8, range: std::ops::RangeInclusive<u8>| {
+        let d = ui.add(DragValue::new(v).range(range).prefix(format!("{} ", t(what))).speed(0.2)).on_hover_text(t(about));
+        d.widget_info(|| WidgetInfo::labeled(Role::SpinButton, true, format!("{label} {}", t(about))));
     };
     ui.horizontal(|ui| match m {
         Some(Message::Note { channel, note, velocity }) => {
-            n(ui, "", "note", note, 0..=127);
-            n(ui, "vel", "velocity, 0 lets go of the note", velocity, 0..=127);
-            n(ui, "ch", "channel", channel, 1..=16);
+            n(ui, "", k("note"), note, 0..=127);
+            n(ui, k("vel"), k("velocity, 0 lets go of the note"), velocity, 0..=127);
+            n(ui, k("ch"), k("channel"), channel, 1..=16);
         }
         Some(Message::Cc { channel, cc, value }) => {
-            n(ui, "", "control", cc, 0..=127);
-            n(ui, "val", "value", value, 0..=127);
-            n(ui, "ch", "channel", channel, 1..=16);
+            n(ui, "", k("control"), cc, 0..=127);
+            n(ui, k("val"), k("value"), value, 0..=127);
+            n(ui, k("ch"), k("channel"), channel, 1..=16);
         }
         Some(Message::Program { channel, program }) => {
-            n(ui, "", "program", program, 0..=127);
-            n(ui, "ch", "channel", channel, 1..=16);
+            n(ui, "", k("program"), program, 0..=127);
+            n(ui, k("ch"), k("channel"), channel, 1..=16);
         }
         Some(Message::Sysex(bytes)) => {
             let key = ui.make_persistent_id((id, "hex"));
             let mut text = ui.data(|d| d.get_temp::<String>(key)).unwrap_or_else(|| hex_text(bytes));
             let good = hex_bytes(&text);
             let r = ui.add(TextEdit::singleline(&mut text).desired_width(170.0).text_color_opt(good.is_none().then_some(ALERT)))
-                .on_hover_text("Pairs of hexadecimal digits, as in the manual of the device");
+                .on_hover_text(t("Pairs of hexadecimal digits, as in the manual of the device"));
             if r.has_focus() {
                 ui.data_mut(|d| d.insert_temp(key, text));
             } else if r.lost_focus() {
@@ -117,10 +129,10 @@ impl App {
 
     /// The list of what is sent, in the MIDI window.
     pub fn sendings(&mut self, ui: &mut Ui) {
-        ui.label(crate::theme::title("Send to other programs and devices"));
+        ui.label(crate::theme::title(t("Send to other programs and devices")));
         let show = self.show.clone();
         if show.midi_out.is_empty() {
-            ui.label(RichText::new("Right-click a cue, preset or page and choose \"Send MIDI with this\". Other programs then hear when it goes on and off.").color(DIM));
+            ui.label(RichText::new(t("Right-click a cue, preset or page and choose \"Send MIDI with this\". Other programs then hear when it goes on and off.")).color(DIM));
             return;
         }
         let outputs = self.midi.status().outputs;
@@ -133,8 +145,8 @@ impl App {
                     ui.horizontal(|ui| {
                         let name = self.job_name(&o.action);
                         ui.add_sized([150.0, 18.0], Label::new(RichText::new(&name).strong()).truncate());
-                        ui.label("to");
-                        let own = if cfg!(windows) { "Choose an output" } else { OWN_OUTPUT };
+                        ui.label(tx("to", "send"));
+                        let own = if cfg!(windows) { t("Choose an output") } else { OWN_OUTPUT };
                         ComboBox::from_id_salt(("to", i)).width(170.0).selected_text(o.to.as_deref().unwrap_or(own)).show_ui(ui, |ui| {
                             if !cfg!(windows) {
                                 ui.selectable_value(&mut new.to, None, OWN_OUTPUT);
@@ -142,21 +154,21 @@ impl App {
                             for p in &outputs {
                                 ui.selectable_value(&mut new.to, Some(p.clone()), p);
                             }
-                        }).response.on_hover_text(format!("Programs find \"{OWN_OUTPUT}\" among their MIDI inputs"));
+                        }).response.on_hover_text(tf!("Programs find \"{OWN_OUTPUT}\" among their MIDI inputs"));
                         if o.to.as_ref().is_some_and(|t| !outputs.contains(t)) {
-                            ui.label(RichText::new("not connected").color(ALERT));
+                            ui.label(RichText::new(t("not connected")).color(ALERT));
                         }
                         let x = crate::icons::cross(ui);
-                        x.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Stop sending with {name}")));
+                        x.widget_info(|| WidgetInfo::labeled(Role::Button, true, tf!("Stop sending with {name}")));
                         if x.clicked() {
                             remove = Some(i);
                         }
                     });
                     Grid::new(("messages", i)).num_columns(4).show(ui, |ui| {
-                        for (label, m) in [("When it goes on", &mut new.on), ("When it goes off", &mut new.off)] {
-                            message(ui, (i, if label.ends_with("on") { "on" } else { "off" }), label, m);
-                            let b = ui.add_enabled(m.is_some(), egui::Button::new("Try").small());
-                            b.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Try {}", label.to_lowercase())));
+                        for (label, try_it, m) in [(k("When it goes on"), k("Try when it goes on"), &mut new.on), (k("When it goes off"), k("Try when it goes off"), &mut new.off)] {
+                            message(ui, (i, if label.ends_with("on") { "on" } else { "off" }), t(label), m);
+                            let b = ui.add_enabled(m.is_some(), egui::Button::new(t("Try")).small());
+                            b.widget_info(|| WidgetInfo::labeled(Role::Button, true, t(try_it)));
                             if let Some(m) = m.as_ref().filter(|_| b.clicked()) {
                                 if let Err(e) = self.midi.send(new.to.as_deref(), m) {
                                     self.tell(e, true);
@@ -195,8 +207,8 @@ impl App {
     /// Below the tempo in the connections window.
     fn when_music_starts(&mut self, ui: &mut Ui) {
         let mut on = self.show.link_start;
-        let r = ui.add_enabled(self.show.link, Checkbox::new(&mut on, "Start and stop the cuelist with the music"))
-            .on_hover_text("In Ableton Live, also switch on \"Start Stop Sync\" under Settings, Link");
+        let r = ui.add_enabled(self.show.link, Checkbox::new(&mut on, t("Start and stop the cuelist with the music")))
+            .on_hover_text(t("In Ableton Live, also switch on \"Start Stop Sync\" under Settings, Link"));
         if r.changed() {
             let r = self.live.edit("Change Ableton Link", |s| {
                 s.link_start = on;
@@ -212,9 +224,9 @@ impl App {
         ui.label(crate::theme::title("VirtualDJ"));
         let from = self.show.os2l;
         let (mut on, mut network) = (from != Os2lFrom::Nobody, from == Os2lFrom::Network);
-        ui.checkbox(&mut on, "Let VirtualDJ set the beat and switch cues");
+        ui.checkbox(&mut on, t("Let VirtualDJ set the beat and switch cues"));
         if on {
-            ui.checkbox(&mut network, "Also from other computers in the network").on_hover_text("Anyone in the same network can then switch cues, so only use it in a network of your own");
+            ui.checkbox(&mut network, t("Also from other computers in the network")).on_hover_text(t("Anyone in the same network can then switch cues, so only use it in a network of your own"));
         }
         let want = match (on, network) {
             (false, _) => Os2lFrom::Nobody,
@@ -233,20 +245,27 @@ impl App {
         }
         let s = self.os2l.status();
         let text = match (&s.problem, s.clients, s.bpm) {
-            (Some(p), ..) => format!("This does not work right now: {p}"),
-            (_, 0, _) => {
-                let address = if s.announced { "leave os2lDirectIP empty".into() } else { format!("enter the address of this computer with :{} as os2lDirectIP", s.port.unwrap_or(os2l::PORT)) };
-                format!("Not connected yet. In the settings of VirtualDJ, search for os2l, choose Yes and {address}.")
+            (Some(p), ..) => {
+                let p = say(p);
+                tf!("This does not work right now: {p}")
             }
-            (_, _, Some(_)) if self.show.link || self.show.midi_clock => "Connected. The beat comes from Ableton Link or MIDI clock.".into(),
-            (_, _, Some(bpm)) => format!("Connected at {bpm:.0} bpm."),
-            _ => "Connected. The beat comes as soon as music plays.".into(),
+            (_, 0, _) if s.announced => t("Not connected yet. In the settings of VirtualDJ, search for os2l, choose Yes and leave os2lDirectIP empty.").into(),
+            (_, 0, _) => tf!("Not connected yet. In the settings of VirtualDJ, search for os2l, choose Yes and enter the address of this computer with :{} as os2lDirectIP.", s.port.unwrap_or(os2l::PORT)),
+            (_, _, Some(_)) if self.show.link || self.show.midi_clock => t("Connected. The beat comes from Ableton Link or MIDI clock.").into(),
+            (_, _, Some(bpm)) => tf!("Connected at {bpm:.0} bpm."),
+            _ => t("Connected. The beat comes as soon as music plays.").into(),
         };
         ui.label(RichText::new(text).color(if s.problem.is_some() { ALERT } else { DIM }));
-        ui.label(RichText::new("For a pad that switches a cue, use this action: os2l_button 'name of the cue'").color(DIM));
+        ui.label(RichText::new(t("For a pad that switches a cue, use this action: os2l_button 'name of the cue'")).color(DIM));
         match &s.last {
-            Some(Ok(t)) => drop(ui.label(RichText::new(format!("Last button: {t}")).color(DIM))),
-            Some(Err(e)) => drop(ui.label(RichText::new(format!("Last button: {e}")).color(ALERT))),
+            Some(Ok(done)) => {
+                let done = look::outcome(done);
+                ui.label(RichText::new(tf!("Last button: {done}")).color(DIM));
+            }
+            Some(Err(e)) => {
+                let e = say(e);
+                ui.label(RichText::new(tf!("Last button: {e}")).color(ALERT));
+            }
             None => {}
         }
     }

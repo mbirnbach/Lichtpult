@@ -15,7 +15,8 @@ async function build() {
   // A new address each time, or Node would hand back the old module while serving.
   const load = async (f) => (await import(`${pathToFileURL(join(root, f)).href}?${statSync(join(root, f)).mtimeMs}`));
   const { default: config } = await load('config.mjs');
-  const { page, missing, imprint } = await load('src/page.mjs');
+  const { page, manual, missing, imprint } = await load('src/page.mjs');
+  const markdown = await load('src/markdown.mjs');
   const texts = [(await load('src/text/en.mjs')).default, (await load('src/text/de.mjs')).default];
 
   rmSync(dist, { recursive: true, force: true });
@@ -35,10 +36,17 @@ async function build() {
     return [n, { lights: lights.length, channels: lights.reduce((s, l) => s + SIZE[l[0]], 0) }];
   }));
   const urls = [];
+  const books = join(root, '../docs/manual');
   for (const t of texts) {
     const all = { t, config, stamp, cues: rig.cues, rigs };
     writeFileSync(join(dist, t.path, 'index.html'), page(all));
     urls.push(t.path);
+    // The manual is written in docs/manual, so that it can be read there too.
+    const at = join(dist, t.manual.path);
+    mkdirSync(at, { recursive: true });
+    const book = markdown.manual(readFileSync(join(books, `${t.lang}.md`), 'utf8'), books, `${t.manual.path}pictures/`);
+    cpSync(join(books, 'pictures', t.lang), join(at, 'pictures'), { recursive: true });
+    writeFileSync(join(at, 'index.html'), manual({ ...all, book, other: texts.find((o) => o !== t).manual.path }));
     if (config.imprint) {
       const name = t.lang === 'de' ? 'impressum' : 'imprint';
       writeFileSync(join(dist, t.path, `${name}.html`), imprint(all));
@@ -49,6 +57,7 @@ async function build() {
   writeFileSync(join(dist, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
 ${urls.map((u) => `<url><loc>${config.url}${u}</loc>${alternates}</url>`).join('\n')}
+${texts.map((t) => `<url><loc>${config.url}${t.manual.path}</loc>${texts.map((o) => `<xhtml:link rel="alternate" hreflang="${o.lang}" href="${config.url}${o.manual.path}"/>`).join('')}</url>`).join('\n')}
 </urlset>
 `);
   writeFileSync(join(dist, 'robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${config.url}/sitemap.xml\n`);
@@ -61,7 +70,7 @@ ${urls.map((u) => `<url><loc>${config.url}${u}</loc>${alternates}</url>`).join('
   if (!config.released) console.warn('Note: downloads are shown as not out yet (config.mjs).');
 }
 
-const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.png': 'image/png', '.woff2': 'font/woff2', '.xml': 'application/xml' };
+const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.png': 'image/png', '.woff2': 'font/woff2', '.xml': 'application/xml', '.pdf': 'application/pdf' };
 
 await build();
 if (process.argv[2] === 'serve') {

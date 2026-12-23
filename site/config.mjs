@@ -11,11 +11,11 @@ export default {
   repoPublic: false,
   repo: 'https://github.com/mbirnbach/Lichtwerk',
 
-  // File names in the GitHub release.
+  // File names in the GitHub release. {v} is the version.
   files: {
-    mac: ['Lichtwerk-macos.dmg'],
-    windows: ['Lichtwerk-windows.zip'],
-    linux: ['Lichtwerk-linux.tar.gz'],
+    mac: { app: 'Lichtwerk-{v}-macos-universal.dmg' },
+    windows: { app: 'Lichtwerk-{v}-windows-x64-setup.exe', portable: 'Lichtwerk-{v}-windows-x64-portable.zip' },
+    linux: { deb: 'lichtwerk_{v}_amd64.deb', appimage: 'Lichtwerk-{v}-linux-x86_64.AppImage', flatpak: 'Lichtwerk-{v}-linux-x86_64.flatpak' },
   },
 
   // German sites usually need an imprint. Lines of name, address and e-mail; null leaves the page out.

@@ -164,7 +164,7 @@ impl App {
     pub fn toggle_always(&mut self) {
         let Some(on) = self.last.book.as_ref().map(|b| !read(b).always) else { return };
         self.set_always(on);
-        self.tell(if on { "From now on, a show opens with what was on last time" } else { "From now on, you are asked before anything comes back" }.into(), false);
+        self.tell(if on { t("From now on, a show opens with what was on last time") } else { t("From now on, you are asked before anything comes back") }.into(), false);
     }
 
     /// Asks whether to go on where the show was left.
@@ -173,19 +173,19 @@ impl App {
         let s = &offer.state;
         let n = s.cues.len() + s.waiting.len() + s.presets.len();
         let what = match n {
-            _ if s.blackout => "When this show was last open, it was in blackout.".into(),
-            0 => "When this show was last open, some values were different.".into(),
-            1 => "When this show was last open, 1 cue was on.".into(),
-            n => format!("When this show was last open, {n} cues were on."),
+            _ if s.blackout => t("When this show was last open, it was in blackout.").into(),
+            0 => t("When this show was last open, some values were different.").into(),
+            1 => t("When this show was last open, 1 cue was on.").into(),
+            n => tf!("When this show was last open, {n} cues were on."),
         };
         let (mut back, mut always, mut no) = (false, false, false);
         Panel::top("last").exact_size(34.0).show_separator_line(false).frame(egui::Frame::NONE.fill(FRAME).inner_margin(Margin::symmetric(12, 0))).show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.label(what);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    no = ui.button("Not now").clicked();
-                    always = ui.button("Always").on_hover_text("Bring back what was on every time a show opens. The View menu changes this.").clicked();
-                    back = ui.button("Bring it back").clicked();
+                    no = ui.button(t("Not now")).clicked();
+                    always = ui.button(t("Always")).on_hover_text(t("Bring back what was on every time a show opens. The View menu changes this.")).clicked();
+                    back = ui.button(t("Bring it back")).clicked();
                 });
             });
         });

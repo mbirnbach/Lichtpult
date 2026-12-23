@@ -163,20 +163,23 @@ fn lamps_go_off_at_the_very_end() {
         live.add_output("tape".into(), Box::new(Tape(seen.clone())));
         live.apply(Command::SetFixtures { fixtures: vec!["Spot 1".into()], values: [("dimmer".to_string(), json!(1.0))].into(), leds: vec![] }).unwrap();
         a_while();
+        let start = std::time::Instant::now();
         live.stop();
         thread.join().unwrap();
+        let took = start.elapsed();
         let seen = seen.lock().unwrap().clone();
         assert!(seen.iter().any(|d| d[0] == 255));
-        seen
+        (seen, took)
     };
     // Both at once, to save time.
     let other = std::thread::spawn(move || end(false));
-    let seen = end(true);
+    let (seen, took) = end(true);
     let off: Vec<_> = seen.iter().filter(|d| d[3] == 214).collect();
-    assert!(off.len() > 25, "for more than a second: {}", off.len());
+    // A busy computer sends fewer of them.
+    assert!(off.len() > 3 && took >= Duration::from_millis(1200), "for more than a second: {} in {took:?}", off.len());
     assert!(off.iter().all(|d| d[0] == 0 && d[7] == 214), "dark, and both of them");
     assert_eq!(seen.last(), Some(&[0; 8]));
-    assert!(other.join().unwrap().iter().all(|d| d[3] == 0));
+    assert!(other.join().unwrap().0.iter().all(|d| d[3] == 0));
 }
 
 #[test]

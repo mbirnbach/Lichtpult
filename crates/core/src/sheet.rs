@@ -57,6 +57,11 @@ fn write(out: &mut String, s: &str, (x, y): (f64, f64), width: f64, size: f64, b
 
 impl Show {
     pub fn patch_sheet(&self) -> Vec<u8> {
+        self.patch_sheet_in(&|s| s.into())
+    }
+
+    /// `say` puts its words into another language.
+    pub fn patch_sheet_in(&self, say: &dyn Fn(&str) -> String) -> Vec<u8> {
         let mut lights: Vec<&Fixture> = self.fixtures.iter().collect();
         lights.sort_by_key(|f| (f.universe, f.address));
         let many = |n: usize, one: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") };
@@ -65,10 +70,10 @@ impl Show {
 
         let mut pages = vec![String::new()];
         let mut y = PAGE.1 - EDGE - 16.0;
-        let name = if self.name.is_empty() { "Lights" } else { &self.name };
-        write(&mut pages[0], name, (EDGE, y), PAGE.0 - 2.0 * EDGE, 18.0, true);
+        let name = if self.name.is_empty() { say("Lights") } else { self.name.clone() };
+        write(&mut pages[0], &name, (EDGE, y), PAGE.0 - 2.0 * EDGE, 18.0, true);
         y -= 18.0;
-        write(&mut pages[0], &format!("{} in {}", many(lights.len(), "light"), many(universes.len(), "universe")), (EDGE, y), 400.0, 10.0, false);
+        write(&mut pages[0], &format!("{} in {}", say(&many(lights.len(), "light")), say(&many(universes.len(), "universe"))), (EDGE, y), 400.0, 10.0, false);
         let mut current = None;
         for f in lights {
             let universe = if inside(f.universe) { u16::MAX } else { f.universe };
@@ -83,11 +88,11 @@ impl Show {
             if new || current.is_none() {
                 y -= 1.8 * ROW;
                 let label = self.universes.iter().find(|u| u.number == f.universe).map_or("", |u| u.label.trim());
-                let heading = if inside(f.universe) { "Philips Hue".into() } else if label.is_empty() { format!("Universe {}", f.universe) } else { format!("Universe {}, {label}", f.universe) };
+                let heading = if inside(f.universe) { "Philips Hue".into() } else if label.is_empty() { say(&format!("Universe {}", f.universe)) } else { format!("{}, {label}", say(&format!("Universe {}", f.universe))) };
                 write(out, &heading, (EDGE, y), 400.0, 12.0, true);
                 y -= ROW;
                 for (s, x, w) in COLUMNS {
-                    write(out, s, (EDGE + x, y), w, 9.0, true);
+                    write(out, &say(s), (EDGE + x, y), w, 9.0, true);
                 }
                 current = Some(universe);
             }
@@ -96,20 +101,20 @@ impl Show {
             let n = self.footprint(f).max(1);
             let channels = if f.hue.is_some() { String::new() } else if n == 1 { format!("{}", f.address + 1) } else { format!("{}–{}", f.address + 1, f.address + n) };
             let (light, mode) = self.profiles.get(&f.profile).map_or(("?".into(), String::new()), |p| {
-                (format!("{} {}", p.manufacturer, p.name).trim().to_string(), {
+                (if p.manufacturer == "Generic" { format!("{} {}", say("Generic"), say(&p.name)) } else { format!("{} {}", p.manufacturer, p.name) }.trim().to_string(), {
                     // How many channels it has stands in the first column.
                     let label = p.mode_label(f.mode);
                     label.rsplit_once(" (").filter(|l| l.1.contains("channel")).map_or(label.clone(), |l| l.0.into())
-                })
+                }.split(", ").map(say).collect::<Vec<_>>().join(", "))
             });
-            let cells = [channels, f.name.clone(), light, mode, if f.disabled { "not used".into() } else { String::new() }];
+            let cells = [channels, f.name.clone(), light, mode, if f.disabled { say("not used") } else { String::new() }];
             for ((_, x, w), s) in COLUMNS.iter().zip(&cells) {
                 write(out, s, (EDGE + x, y), *w, 9.5, false);
             }
         }
         let n = pages.len();
         for (i, p) in pages.iter_mut().enumerate() {
-            write(p, &format!("Page {} of {n}", i + 1), (EDGE, EDGE - 10.0), 100.0, 8.0, false);
+            write(p, &say(&format!("Page {} of {n}", i + 1)), (EDGE, EDGE - 10.0), 100.0, 8.0, false);
         }
 
         let mut objects = vec![

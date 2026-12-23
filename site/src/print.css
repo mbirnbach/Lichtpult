@@ -1,0 +1,47 @@
+/* The manual on paper: A4, black on white, room for holes on the left. */
+@font-face { font-family: Manrope; src: url(manrope.woff2) format('woff2'); font-weight: 200 800; }
+@page { size: A4; margin: 17mm 18mm 18mm 25mm; @bottom-right { content: counter(page); font: 600 9pt Manrope; } @bottom-left { content: "Lichtwerk"; font: 500 9pt Manrope; color: #555; } }
+@page :first { @bottom-right { content: none; } @bottom-left { content: none; } }
+* { box-sizing: border-box; margin: 0; }
+html { print-color-adjust: exact; }
+body { font: 500 9.8pt/1.47 Manrope; color: #000; }
+a { color: inherit; text-decoration: none; }
+h1, h2, h3 { letter-spacing: -.03em; line-height: 1.1; font-weight: 700; break-after: avoid; }
+h2 { font-size: 24pt; margin-bottom: 5mm; }
+h3 { font-size: 13pt; margin: 5.6mm 0 0; letter-spacing: -.02em; }
+.chapter, .contents { break-before: page; }
+/* Installing, controllers and coming from Lightkey follow chapters that end near the top of a page. */
+.chapter:is(:nth-of-type(5), :nth-of-type(11), :nth-of-type(12)) { break-before: auto; margin-top: 13mm; }
+.chapter > :is(p, ul, ol, pre) { margin-top: 2.2mm; }
+p, li { orphans: 3; widows: 3; }
+ul, ol { padding-left: 5.5mm; }
+li + li { margin-top: .9mm; }
+li::marker { font-weight: 700; }
+li:first-child { break-after: avoid; }
+li, tr, aside, figure, pre { break-inside: avoid; }
+code { font: 600 9.6pt Manrope; background: #ececf1; padding: 0 .7mm; border-radius: 1mm; }
+pre { background: #ececf1; padding: 3mm 4mm; border-radius: 1.5mm; white-space: pre-wrap; overflow-wrap: anywhere; }
+pre code { font: 8.6pt/1.45 Menlo, monospace; padding: 0; background: none; }
+aside { background: #e6e6f3; padding: 3mm 4mm; margin-top: 4mm; border-radius: 1.5mm; }
+figure { margin: 4mm 0; }
+p:has(+ :is(ul, ol, pre, table, figure)) { break-after: avoid; }
+figure img { display: block; max-width: 100%; height: auto; max-height: 112mm; width: auto; border-radius: 1.5mm; }
+figure.small img { max-width: 100mm; max-height: 78mm; }
+table { border-collapse: collapse; width: 100%; margin-top: 4mm; font-size: 9.4pt; line-height: 1.4; }
+thead { display: table-header-group; }
+th { text-align: left; padding: 0 4mm 1.2mm 0; }
+td { vertical-align: top; padding: 1.7mm 4mm 1.7mm 0; border-top: .25mm solid #b5b5bf; }
+
+.front { height: 261mm; display: flex; flex-direction: column; }
+.front .icon { width: 26mm; }
+.front h1 { font-size: 58pt; letter-spacing: -.05em; margin-top: 9mm; }
+.what { font-size: 25pt; font-weight: 600; letter-spacing: -.03em; line-height: 1.2; }
+.stage { width: 100%; height: 118mm; object-fit: cover; border-radius: 3mm; margin-top: auto; }
+.version { margin-top: 9mm; }
+.contents p a { display: flex; align-items: baseline; gap: 2mm; line-height: 1.32; }
+.contents i { flex: 1; border-bottom: .25mm dotted #888; }
+.contents b { font-weight: 600; min-width: 5mm; text-align: right; }
+.contents .l2 { font-weight: 700; margin-top: 2.4mm; }
+.contents .l3 { padding-left: 5mm; font-size: 9pt; }
+.legal { margin-top: 14mm; font-size: 8.6pt; break-inside: avoid; }
+.legal p + p { margin-top: 1.5mm; }

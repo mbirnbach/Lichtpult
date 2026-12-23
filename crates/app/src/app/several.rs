@@ -50,9 +50,15 @@ impl App {
     pub fn group_selected(&mut self) {
         self.flush();
         let ids: Vec<Uuid> = self.selected.iter().copied().collect();
-        let r = self.live.edit("Group lights", |s| s.group_lights(&ids, "").map(|i| s.groups[i].name.clone()));
+        let r = self.live.edit("Group lights", |s| s.group_lights(&ids, "").map(|i| {
+            // Lights whose names have nothing in common.
+            if s.groups[i].name == "Group" {
+                let _ = s.rename_group(i, t("Group"));
+            }
+            s.groups[i].name.clone()
+        }));
         if let Some(name) = self.edited(r, "") {
-            self.tell(format!("Group \"{name}\": one click now selects all of it, a double click a single light"), false);
+            self.tell(tf!("Group \"{name}\": one click now selects all of it, a double click a single light"), false);
         }
     }
 
@@ -60,7 +66,7 @@ impl App {
         self.flush();
         let ids: Vec<Uuid> = self.selected.iter().copied().filter(|l| self.show.group_of(*l).is_some()).collect();
         if ids.is_empty() {
-            return self.tell("These lights are in no group".into(), false);
+            return self.tell(t("These lights are in no group").into(), false);
         }
         let r = self.live.edit("Ungroup lights", |s| {
             s.ungroup(&ids);
@@ -72,7 +78,7 @@ impl App {
     pub fn select_same_type(&mut self) {
         let types: BTreeSet<Uuid> = self.show.fixtures.iter().filter(|f| self.selected.contains(&f.id)).map(|f| f.profile).collect();
         if types.is_empty() {
-            return self.tell("Select a light first".into(), false);
+            return self.tell(t("Select a light first").into(), false);
         }
         self.selected = self.show.fixtures.iter().filter(|f| types.contains(&f.profile)).map(|f| f.id).collect();
         self.live.select(self.selected.iter().copied().collect());
@@ -81,7 +87,7 @@ impl App {
     pub fn copy_values(&mut self) {
         let show = self.show.clone();
         let Some(f) = show.fixtures.iter().find(|f| self.selected.contains(&f.id)) else {
-            return self.tell("Select the light to copy from first".into(), false);
+            return self.tell(t("Select the light to copy from first").into(), false);
         };
         if let Some((mut look, beams)) = self.live.copy_light(f.id) {
             let effects = self.live.copy_effects(f.id);
@@ -90,17 +96,17 @@ impl App {
                 look.all.remove(&p);
                 look.beams.values_mut().for_each(|b| drop(b.remove(&p)));
             }
-            self.tell(format!("Copied what {} does{}. Select other lights and paste.", f.name, if effects.effects.is_empty() { "" } else { ", with its effects" }), false);
+            self.tell(tf!("Copied what {} does{}. Select other lights and paste.", f.name, if effects.effects.is_empty() { "" } else { t(", with its effects") }), false);
             self.copied = Some((look, beams, effects));
         }
     }
 
     pub fn paste_values(&mut self) {
         let Some((look, beams, effects)) = self.copied.clone() else {
-            return self.tell("Copy the values of a light first".into(), false);
+            return self.tell(t("Copy the values of a light first").into(), false);
         };
         if self.selected.is_empty() {
-            return self.tell("Select the lights to paste to first".into(), false);
+            return self.tell(t("Select the lights to paste to first").into(), false);
         }
         let fixtures: Vec<Uuid> = self.selected.iter().copied().collect();
         if effects.effects.is_empty() {
@@ -119,24 +125,24 @@ impl App {
         self.run(Command::PresetOn { preset: id });
         self.seek.show(id);
         let name = self.show.presets.get(&id).map_or(String::new(), |p| p.name.clone());
-        self.tell(format!("These lights now run the new preset \"{name}\""), false);
+        self.tell(tf!("These lights now run the new preset \"{name}\""), false);
     }
 
     /// Next to the tabs: what is selected, and what can be done with it.
     pub fn selection_bar(&mut self, ui: &mut Ui) {
         let n = self.selected.len();
         let count = match n {
-            0 => "No lights selected".to_string(),
-            1 => "1 light selected".to_string(),
-            n => format!("{n} lights selected"),
+            0 => t("No lights selected").to_string(),
+            1 => t("1 light selected").to_string(),
+            n => tf!("{n} lights selected"),
         };
         match self.chosen_group() {
             // A group goes by its name, which can be changed right here.
             Some(g) => {
                 let id = Id::unique(("group name", g));
                 let mut name = ui.data(|d| d.get_temp::<String>(id)).unwrap_or(self.show.groups[g].name.clone());
-                let r = ui.add(TextEdit::singleline(&mut name).desired_width(110.0)).on_hover_text("Name of this group");
-                r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Name of the group"));
+                let r = ui.add(TextEdit::singleline(&mut name).desired_width(110.0)).on_hover_text(t("Name of this group"));
+                r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, t("Name of the group")));
                 if r.has_focus() {
                     ui.data_mut(|d| d.insert_temp(id, name));
                 } else if r.lost_focus() {
@@ -146,14 +152,14 @@ impl App {
                         self.edited(r, "");
                     }
                 }
-                ui.label(RichText::new(format!("{n} lights")).color(DIM));
+                ui.label(RichText::new(tf!("{n} lights")).color(DIM));
             }
             None => {
                 ui.label(RichText::new(count).color(DIM));
             }
         }
         let groups = self.show.clone();
-        ui.menu_button("Groups", |ui| {
+        ui.menu_button(t("Groups"), |ui| {
             for g in &groups.groups {
                 if ui.button(&g.name).clicked() {
                     self.selected = g.lights.iter().copied().collect();
@@ -163,24 +169,24 @@ impl App {
             if !groups.groups.is_empty() {
                 ui.separator();
             }
-            if ui.add_enabled(n > 1, egui::Button::new("Group selected lights")).clicked() {
+            if ui.add_enabled(n > 1, egui::Button::new(t("Group selected lights"))).clicked() {
                 self.group_selected();
             }
             let any = self.selected.iter().any(|l| groups.group_of(*l).is_some());
-            if ui.add_enabled(any, egui::Button::new("Ungroup")).clicked() {
+            if ui.add_enabled(any, egui::Button::new(t("Ungroup"))).clicked() {
                 self.ungroup_selected();
             }
         });
         if self.tab == Tab::Design && n > 0 {
-            if ui.button("Copy").on_hover_text("Take what this light does, to give it to others").clicked() {
+            if ui.button(t("Copy")).on_hover_text(t("Take what this light does, to give it to others")).clicked() {
                 self.copy_values();
             }
-            if ui.add_enabled(self.copied.is_some(), egui::Button::new("Paste")).clicked() {
+            if ui.add_enabled(self.copied.is_some(), egui::Button::new(t("Paste"))).clicked() {
                 self.paste_values();
             }
             self.led_bar(ui);
             let on = self.spread.is_some();
-            if ui.selectable_label(on, "Spread").on_hover_text("From one value at the first light to another at the last, such as a colour gradient or a fan of beams").clicked() {
+            if ui.selectable_label(on, t("Spread")).on_hover_text(t("From one value at the first light to another at the last, such as a colour gradient or a fan of beams")).clicked() {
                 self.leds = None;
                 self.spread = if on { None } else { Some(Spread { what: "", along: Along::default(), stops: vec![], lights: BTreeSet::new() }) };
             }
@@ -211,7 +217,7 @@ impl App {
         let choices: Vec<_> = view::SPREADS.iter().filter(|x| can.iter().any(|c| c.get(x.0).is_some())).collect();
         let leds = lights.iter().any(|f| show.beam_count(f) > 1);
         if !leds && lights.len() < 2 {
-            ui.centered_and_justified(|ui| ui.label(RichText::new("Select at least two lights to spread a value over them.").color(DIM)));
+            ui.centered_and_justified(|ui| ui.label(RichText::new(t("Select at least two lights to spread a value over them.")).color(DIM)));
             self.spread = Some(s);
             return;
         }
@@ -230,10 +236,10 @@ impl App {
                 ui.set_width(270.0);
                 ui.set_height(h);
                 ui.vertical(|ui| {
-                    ui.label(crate::theme::title("What to spread"));
+                    ui.label(crate::theme::title(t("What to spread")));
                     ui.horizontal_wrapped(|ui| {
                         for (key, label, _) in &choices {
-                            if ui.selectable_label(s.what == *key, *label).clicked() && s.what != *key {
+                            if ui.selectable_label(s.what == *key, t(label)).clicked() && s.what != *key {
                                 s.what = key;
                                 fresh = true;
                             }
@@ -246,18 +252,18 @@ impl App {
                 ui.set_width(230.0);
                 ui.set_height(h);
                 ui.vertical(|ui| {
-                    ui.label(crate::theme::title("From which light to which"));
-                    for (o, label) in [(Order::LeftToRight, "Left to right"), (Order::TopToBottom, "Top to bottom"), (Order::Name, "By name"), (Order::Address, "By address")] {
-                        ui.radio_value(&mut s.along.order, o, label);
+                    ui.label(crate::theme::title(t("From which light to which")));
+                    for (o, label) in [(Order::LeftToRight, k("Left to right")), (Order::TopToBottom, k("Top to bottom")), (Order::Name, k("By name")), (Order::Address, k("By address"))] {
+                        ui.radio_value(&mut s.along.order, o, t(label));
                     }
                     ui.add_space(4.0);
-                    ui.checkbox(&mut s.along.mirror, "Outside to middle");
-                    ui.checkbox(&mut s.along.reverse, "The other way round");
+                    ui.checkbox(&mut s.along.mirror, t("Outside to middle"));
+                    ui.checkbox(&mut s.along.reverse, t("The other way round"));
                     ui.add_enabled_ui(matches!(s.along.order, Order::LeftToRight | Order::TopToBottom), |ui| {
-                        ui.checkbox(&mut s.along.by_distance, "Mind the gaps between lights").on_hover_text("Lights further apart differ more, instead of equal steps");
+                        ui.checkbox(&mut s.along.by_distance, t("Mind the gaps between lights")).on_hover_text(t("Lights further apart differ more, instead of equal steps"));
                     });
                     if leds {
-                        ui.checkbox(&mut s.along.each_led, "Every LED by itself");
+                        ui.checkbox(&mut s.along.each_led, t("Every LED by itself"));
                     }
                 });
             });
@@ -274,11 +280,11 @@ impl App {
                 ui.set_width(430.0);
                 ui.set_height(h);
                 ui.vertical(|ui| {
-                    ui.label(crate::theme::title("Values"));
+                    ui.label(crate::theme::title(t("Values")));
                     let last = s.stops.len().saturating_sub(1);
                     let mut gone = None;
                     for i in 0..s.stops.len() {
-                        let name = if i == 0 { "First".to_string() } else if i == last { "Last".into() } else if last == 2 { "Between".into() } else { format!("Between {i}") };
+                        let name = if i == 0 { t("First").to_string() } else if i == last { t("Last").into() } else if last == 2 { t("Between").into() } else { tf!("Between {i}") };
                         ui.horizontal(|ui| {
                             ui.scope(|ui| {
                                 ui.set_width(74.0);
@@ -290,7 +296,7 @@ impl App {
                                 let mut c = [c.r(), c.g(), c.b()];
                                 ui.spacing_mut().interact_size.x = 60.0;
                                 let r = ui.color_edit_button_srgb(&mut c);
-                                r.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{name} colour")));
+                                r.widget_info(|| WidgetInfo::labeled(Role::Button, true, tf!("{name} colour")));
                                 if r.changed() {
                                     *v = text(Color32::from_rgb(c[0], c[1], c[2]));
                                     changed = true;
@@ -299,7 +305,7 @@ impl App {
                                 let mut n = v.as_f64().unwrap_or(0.0);
                                 ui.spacing_mut().slider_width = 150.0;
                                 let r = ui.add(Slider::new(&mut n, ends.0..=ends.1).suffix(unit).max_decimals(if ends.1 > 1.0 { 0 } else { 2 }));
-                                r.widget_info(|| WidgetInfo::slider(true, n, format!("{name} value")));
+                                r.widget_info(|| WidgetInfo::slider(true, n, tf!("{name} value")));
                                 if r.changed() {
                                     *v = json!(n);
                                     changed = true;
@@ -308,7 +314,7 @@ impl App {
                             if i > 0 && i < last {
                                 let mut at = s.stops[i].0 * 100.0;
                                 let (lo, hi) = (s.stops[i - 1].0 * 100.0, s.stops[i + 1].0 * 100.0);
-                                if ui.add(DragValue::new(&mut at).range(lo..=hi).suffix(" %").max_decimals(0)).on_hover_text("How far along the lights").changed() {
+                                if ui.add(DragValue::new(&mut at).range(lo..=hi).suffix(" %").max_decimals(0)).on_hover_text(t("How far along the lights")).changed() {
                                     s.stops[i].0 = at / 100.0;
                                     changed = true;
                                 }
@@ -323,7 +329,7 @@ impl App {
                         changed = true;
                     }
                     ui.horizontal(|ui| {
-                        if s.stops.len() < 8 && ui.button("Add a value between").clicked() {
+                        if s.stops.len() < 8 && ui.button(t("Add a value between")).clicked() {
                             let (a, b) = (&s.stops[last - 1], &s.stops[last]);
                             // It starts where the light is already, so nothing jumps.
                             let v = match (a.1.as_f64(), b.1.as_f64()) {
@@ -332,14 +338,14 @@ impl App {
                             };
                             s.stops.insert(last, ((a.0 + b.0) / 2.0, v));
                         }
-                        if ui.button("Swap").on_hover_text("Turn the values round").clicked() {
+                        if ui.button(tx("Swap", "values")).on_hover_text(t("Turn the values round")).clicked() {
                             s.stops.reverse();
                             s.stops.iter_mut().for_each(|x| x.0 = 1.0 - x.0);
                             changed = true;
                         }
                     });
                     ui.add_space(6.0);
-                    ui.label(RichText::new("The lights follow as you change something. Save the result as a preset or cue.").color(DIM));
+                    ui.label(RichText::new(t("The lights follow as you change something. Save the result as a preset or cue.")).color(DIM));
                 });
             });
         }));
@@ -362,13 +368,13 @@ impl App {
             for (i, f) in show.favorites.iter().enumerate() {
                 let c = view::color_of(f).map_or(Color32::WHITE, |c| hex(&c));
                 let (r, k) = ui.allocate_exact_size(Vec2::splat(17.0), Sense::click());
-                k.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Favourite {}", i + 1)));
+                k.widget_info(|| WidgetInfo::labeled(Role::Button, true, tf!("Favourite {}", i + 1)));
                 ui.painter().rect(r, 5, c, Stroke::new(if k.hovered() { 2.0 } else { 1.0 }, if k.hovered() { Color32::WHITE } else { DIM }), StrokeKind::Inside);
                 if k.clicked() {
                     use_it = Some(f.clone());
                 }
                 k.context_menu(|ui| {
-                    if ui.button("Remove").clicked() {
+                    if ui.button(t("Remove")).clicked() {
                         gone = Some(i);
                     }
                 });
@@ -376,8 +382,8 @@ impl App {
             let (r, k) = ui.allocate_exact_size(Vec2::splat(17.0), Sense::click());
             ui.painter().rect_filled(r, 5, if k.hovered() { ACCENT } else { KEY });
             ui.painter().text(r.center(), Align2::CENTER_CENTER, "+", FontId::proportional(14.0), TEXT);
-            let k = k.on_hover_text("Keep this colour as a favourite");
-            k.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Add favourite"));
+            let k = k.on_hover_text(t("Keep this colour as a favourite"));
+            k.widget_info(|| WidgetInfo::labeled(Role::Button, true, t("Add favourite")));
             if k.clicked() {
                 // With everything that goes into it, also what is not used, so
                 // that it looks the same whatever was set before.
@@ -389,7 +395,7 @@ impl App {
                 new.insert(Prop::Color, Value::Rgb(c));
                 let r = self.live.edit("Add favourite colour", |s| {
                     if s.favorites.contains(&new) {
-                        return Err("this colour is a favourite already".into());
+                        return Err(t("this colour is a favourite already").into());
                     }
                     s.favorites.push(new);
                     Ok(())
@@ -449,7 +455,7 @@ impl App {
         }
         self.typed.1 = Some(Instant::now());
         if hits.is_empty() {
-            self.tell(format!("No light is called \"{}\"", self.typed.0), false);
+            self.tell(tf!("No light is called \"{}\"", self.typed.0), false);
             return true;
         }
         self.selected = hits.iter().copied().collect();

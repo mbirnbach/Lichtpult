@@ -48,9 +48,12 @@ impl App {
             return None;
         }
         ui.horizontal(|ui| {
-            let r = ui.add(TextEdit::singleline(&mut self.seek.text).hint_text("Find a preset").desired_width(ui.available_width() - 84.0));
-            r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Find a preset"));
-            ui.toggle_value(&mut self.seek.unused, "Unused").on_hover_text("Only presets that are in no cue and no sequence");
+            // As wide as the word beside it leaves room for, in any language.
+            let word = WidgetText::from(t("Unused")).into_galley(ui, Some(TextWrapMode::Extend), f32::INFINITY, TextStyle::Button).size().x;
+            let room = ui.available_width() - word - 2.0 * ui.spacing().button_padding.x - ui.spacing().item_spacing.x - 8.0;
+            let r = ui.add(TextEdit::singleline(&mut self.seek.text).hint_text(t("Find a preset")).desired_width(room));
+            r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, t("Find a preset")));
+            ui.toggle_value(&mut self.seek.unused, t("Unused")).on_hover_text(t("Only presets that are in no cue and no sequence"));
         });
         let text = self.seek.text.trim().to_lowercase();
         if text.is_empty() && !self.seek.unused {

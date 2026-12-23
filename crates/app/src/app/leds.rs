@@ -57,7 +57,7 @@ impl App {
             return;
         }
         let on = self.leds.is_some();
-        if ui.selectable_label(on, "Single LEDs").on_hover_text("Set the LEDs, rings or halves of these lights one by one").clicked() {
+        if ui.selectable_label(on, t("Single LEDs")).on_hover_text(t("Set the LEDs, rings or halves of these lights one by one")).clicked() {
             self.leds = if on { None } else { Some(Picked::new()) };
             self.spread = None;
         }
@@ -66,12 +66,12 @@ impl App {
         let every = |want: &dyn Fn(usize, usize) -> bool| -> Picked {
             can.iter().map(|(l, n)| (*l, (1..=*n).filter(|i| want(*i, *n)).collect())).collect()
         };
-        ui.menu_button("Pick", |ui| {
+        ui.menu_button(t("Pick"), |ui| {
             for (label, want) in [
-                ("All", (|_, _| true) as fn(usize, usize) -> bool), ("Every other, from the first", |i, _| i % 2 == 1), ("Every other, from the second", |i, _| i % 2 == 0),
-                ("First half", |i, n| i <= n.div_ceil(2)), ("Second half", |i, n| i > n / 2), ("None", |_, _| false),
+                (k("All"), (|_, _| true) as fn(usize, usize) -> bool), (k("Every other, from the first"), |i, _| i % 2 == 1), (k("Every other, from the second"), |i, _| i % 2 == 0),
+                (k("First half"), |i, n| i <= n.div_ceil(2)), (k("Second half"), |i, n| i > n / 2), (k("None"), |_, _| false),
             ] {
-                if ui.button(label).clicked() {
+                if ui.button(t(label)).clicked() {
                     new = Some(every(&want));
                 }
             }
@@ -81,9 +81,9 @@ impl App {
         let same = first.filter(|f| picked.len() == can.len() && picked.values().all(|n| n == *f)).map(|n| ranges(&n.iter().copied().collect::<Vec<_>>()));
         let id = Id::unique("led numbers");
         let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or(same.clone().unwrap_or_default());
-        let hint = if picked.is_empty() || same.is_some() { "1-3, 8" } else { "Various" };
-        let r = ui.add(TextEdit::singleline(&mut text).hint_text(hint).desired_width(90.0)).on_hover_text("Numbers of the LEDs on every selected light, such as 1-3, 8");
-        r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Numbers of the LEDs"));
+        let hint = if picked.is_empty() || same.is_some() { "1-3, 8" } else { t("Various") };
+        let r = ui.add(TextEdit::singleline(&mut text).hint_text(hint).desired_width(90.0)).on_hover_text(t("Numbers of the LEDs on every selected light, such as 1-3, 8"));
+        r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, t("Numbers of the LEDs")));
         let mut wrong = None;
         if r.has_focus() {
             ui.data_mut(|d| d.insert_temp(id, text));
@@ -174,7 +174,7 @@ impl App {
             if had && add { of.remove(&n); } else { of.insert(n); }
         }
         picked.retain(|_, n| !n.is_empty());
-        let hint = if picked.is_empty() { "Click LEDs or drag over them, then set them below. Hold Shift for more." } else { "Values below are for these LEDs. Press Escape to go back to whole lights." };
+        let hint = if picked.is_empty() { t("Click LEDs or drag over them, then set them below. Hold Shift for more.") } else { t("Values below are for these LEDs. Press Escape to go back to whole lights.") };
         p.text(rect.center_bottom() - vec2(0.0, 18.0), Align2::CENTER_CENTER, hint, FontId::proportional(13.0), DIM);
         self.leds = Some(picked);
     }

@@ -75,7 +75,7 @@ mod mac {
             done();
         });
         // The system puts the name of the app in front.
-        let why = NSString::from_str("unlock the show");
+        let why = NSString::from_str(crate::lang::t("unlock the show"));
         let _: () = unsafe { msg_send![&*c.0, evaluatePolicy: FINGER_OR_WATCH, localizedReason: &*why, reply: &*reply] };
         Some(Ask::new(answer, c))
     }

@@ -15,10 +15,10 @@ pub struct HueWindow {
 
 fn can(kind: Kind) -> &'static str {
     match kind {
-        Kind::Color => "colour",
-        Kind::White { .. } => "warm to cool white",
-        Kind::Dimmer => "dimmable",
-        Kind::Plug => "on and off",
+        Kind::Color => t("colour"),
+        Kind::White { .. } => t("warm to cool white"),
+        Kind::Dimmer => t("dimmable"),
+        Kind::Plug => t("on and off"),
     }
 }
 
@@ -36,7 +36,7 @@ impl App {
 
     fn set_bridges(&mut self, links: Vec<Link>) {
         if let Some(Err(e)) = self.hue.file.as_ref().map(|f| lichtwerk_hue::write_links(f, &links)) {
-            self.tell(format!("The Hue Bridge works for now, but could not be remembered: {e}"), true);
+            self.tell(tf!("The Hue Bridge works for now, but could not be remembered: {e}"), true);
         }
         self.live.set_bridges(links);
     }
@@ -59,7 +59,7 @@ impl App {
             links.retain(|l| l.id != link.id);
             links.push(Link { area, ..link.clone() });
             self.set_bridges(links);
-            self.tell("Hue Bridge linked. Now add its lights".into(), false);
+            self.tell(t("Hue Bridge linked. Now add its lights").into(), false);
         }
         if !self.hue.open {
             return;
@@ -86,13 +86,13 @@ impl App {
         let mut remove = false;
         ui.horizontal(|ui| {
             ui.label(crate::theme::title(&link.name));
-            ui.label(RichText::new(if state.problem.is_some() { "" } else if state.fast { "connected, fast" } else { "connected" }).color(DIM));
+            ui.label(RichText::new(if state.problem.is_some() { "" } else if state.fast { t("connected, fast") } else { t("connected") }).color(DIM));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                remove = ui.button("Unlink").on_hover_text("Lichtwerk no longer controls its lights. They stay in the show.").clicked();
+                remove = ui.button(t("Unlink")).on_hover_text(t("Lichtwerk no longer controls its lights. They stay in the show.")).clicked();
             });
         });
         if let Some(p) = &state.problem {
-            ui.label(RichText::new(p).color(ALERT));
+            ui.label(RichText::new(say(p)).color(ALERT));
         }
         if remove {
             let links = self.live.bridges().into_iter().map(|b| b.0).filter(|l| l.id != link.id).collect();
@@ -101,7 +101,7 @@ impl App {
         let c = &state.contents;
         if c.lights.is_empty() {
             if state.problem.is_none() {
-                ui.label(RichText::new("No lights yet. Set them up in the Hue app first.").color(DIM));
+                ui.label(RichText::new(t("No lights yet. Set them up in the Hue app first.")).color(DIM));
             }
             return;
         }
@@ -117,36 +117,36 @@ impl App {
                     if l.there {
                         who.label(RichText::new(can(l.kind)).color(DIM));
                     } else {
-                        who.label(RichText::new("not reachable").color(ALERT)).on_hover_text("The bridge can't reach it. Is it switched on at the wall?");
+                        who.label(RichText::new(t("not reachable")).color(ALERT)).on_hover_text(t("The bridge can't reach it. Is it switched on at the wall?"));
                     }
                     if !c.rooms.is_empty() {
                         let mut room = c.rooms.iter().find(|r| r.lights.contains(&l.id)).map_or("", |r| &r.id);
                         let before = room;
-                        let shown = c.rooms.iter().find(|r| r.id == room).map_or("No room", |r| &r.name);
+                        let shown = c.rooms.iter().find(|r| r.id == room).map_or(t("No room"), |r| &r.name);
                         let r = ComboBox::from_id_salt(("room", &l.id)).width(130.0).truncate().selected_text(shown).show_ui(ui, |ui| {
                             for r in &c.rooms {
                                 ui.selectable_value(&mut room, &r.id, &r.name);
                             }
                         });
-                        r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, format!("Room of {}", l.name)));
-                        r.response.on_hover_text("Its room on the Hue Bridge. Choosing another changes it in the Hue app too.");
+                        r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, tf!("Room of {}", l.name)));
+                        r.response.on_hover_text(t("Its room on the Hue Bridge. Choosing another changes it in the Hue app too."));
                         if room != before {
                             self.live.move_hue(&n.hue, room);
                         }
                     }
-                    let r = ui.button("Blink");
-                    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Blink {}", l.name)));
-                    if r.on_hover_text("See which light it is").clicked() {
+                    let r = ui.button(t("Blink"));
+                    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, tf!("Blink {}", l.name)));
+                    if r.on_hover_text(t("See which light it is")).clicked() {
                         self.live.blink(&n.hue);
                     }
                     match show.hue_light(&n.hue) {
                         Some(f) => {
-                            let said = if f.name == l.name { "in the show".into() } else { format!("in the show as {}", f.name) };
+                            let said = if f.name == l.name { t("in the show").into() } else { tf!("in the show as {}", f.name) };
                             ui.add(Label::new(RichText::new(said).color(DIM)).truncate());
                         }
                         None => {
-                            let r = ui.button("Add");
-                            r.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Add {}", l.name)));
+                            let r = ui.button(t("Add"));
+                            r.widget_info(|| WidgetInfo::labeled(Role::Button, true, tf!("Add {}", l.name)));
                             if r.clicked() {
                                 add = vec![n.clone()];
                             }
@@ -156,37 +156,37 @@ impl App {
             }
         });
         ui.horizontal(|ui| {
-            if open.len() > 1 && ui.button(format!("Add all {}", open.len())).clicked() {
+            if open.len() > 1 && ui.button(tf!("Add all {}", open.len())).clicked() {
                 add = open;
             }
-            if ui.button("Look for new lights").clicked() {
+            if ui.button(t("Look for new lights")).clicked() {
                 self.live.look_for_hue_lights();
             }
         });
         if !add.is_empty() {
             self.flush();
             let r = self.live.edit("Add Hue lights", |s| s.add_hue(&add));
-            if let Some(ids) = self.edited(r, if add.len() == 1 { "Light added. Drag it to its place in the Patch tab" } else { "Lights added. Drag them to their places in the Patch tab" }) {
+            if let Some(ids) = self.edited(r, if add.len() == 1 { t("Light added. Drag it to its place in the Patch tab") } else { t("Lights added. Drag them to their places in the Patch tab") }) {
                 self.selected = ids.into_iter().collect();
             }
         }
         if c.areas.is_empty() {
-            ui.label(RichText::new("Hue lights are slow, so better no fast effects. They get faster in an entertainment area, which you make in the Hue app.").color(DIM));
+            ui.label(RichText::new(t("Hue lights are slow, so better no fast effects. They get faster in an entertainment area, which you make in the Hue app.")).color(DIM));
             return;
         }
         let mut area = link.area.clone();
         ui.horizontal(|ui| {
-            ui.label("Fast changes for");
-            let shown = c.areas.iter().find(|a| Some(&a.id) == area.as_ref()).map_or("no lights", |a| &a.name);
+            ui.label(t("Fast changes for"));
+            let shown = c.areas.iter().find(|a| Some(&a.id) == area.as_ref()).map_or(t("no lights"), |a| &a.name);
             let r = ComboBox::from_id_salt("area").width(180.0).selected_text(shown).show_ui(ui, |ui| {
-                ui.selectable_value(&mut area, None, "no lights");
+                ui.selectable_value(&mut area, None, t("no lights"));
                 for a in &c.areas {
                     ui.selectable_value(&mut area, Some(a.id.clone()), &a.name);
                 }
             });
-            r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "Fast changes for"));
+            r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, t("Fast changes for")));
         });
-        ui.label(RichText::new("An entertainment area from the Hue app. While Lichtwerk uses it, nothing else can, such as Hue Sync.").color(DIM));
+        ui.label(RichText::new(t("An entertainment area from the Hue app. While Lichtwerk uses it, nothing else can, such as Hue Sync.")).color(DIM));
         if area != link.area {
             let links = self.live.bridges().into_iter().map(|b| if b.0.id == link.id { Link { area: area.clone(), ..b.0 } } else { b.0 }).collect();
             self.set_bridges(links);
@@ -194,39 +194,39 @@ impl App {
     }
 
     fn link_bridge(&mut self, ui: &mut Ui, step: Option<Step>, linked: &[&Link]) {
-        ui.label(crate::theme::title(if linked.is_empty() { "Link your Hue Bridge" } else { "Another Hue Bridge" }));
+        ui.label(crate::theme::title(if linked.is_empty() { t("Link your Hue Bridge") } else { t("Another Hue Bridge") }));
         let mut link = None;
         match step {
             Some(Step::Looking) => {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label("Looking for it");
+                    ui.label(t("Looking for it"));
                 });
                 return;
             }
             Some(Step::Press(b)) => {
-                ui.label(RichText::new("Now press the round button on top of the Hue Bridge.").size(15.0));
+                ui.label(RichText::new(t("Now press the round button on top of the Hue Bridge.")).size(15.0));
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new(format!("Waiting for {}", b.name)).color(DIM));
-                    if ui.button("Cancel").clicked() {
+                    ui.label(RichText::new(tf!("Waiting for {}", b.name)).color(DIM));
+                    if ui.button(t("Cancel")).clicked() {
                         self.hue.job = None;
                     }
                 });
                 return;
             }
-            Some(Step::Failed(e)) => drop(ui.label(RichText::new(e).color(ALERT))),
+            Some(Step::Failed(e)) => drop(ui.label(RichText::new(say(&e)).color(ALERT))),
             Some(Step::Found(all)) => {
                 if all.is_empty() {
-                    ui.label(RichText::new("No Hue Bridge found. Is it on, and in the same network as this computer?").color(ALERT));
+                    ui.label(RichText::new(t("No Hue Bridge found. Is it on, and in the same network as this computer?")).color(ALERT));
                 }
                 for b in &all {
                     ui.horizontal(|ui| {
                         if linked.iter().any(|l| l.id == b.id && l.address == b.address) {
-                            ui.label(RichText::new("linked").color(DIM));
+                            ui.label(RichText::new(t("linked")).color(DIM));
                         } else {
-                            let r = ui.button("Link");
-                            r.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Link {}", b.name)));
+                            let r = ui.button(tx("Link", "hue"));
+                            r.widget_info(|| WidgetInfo::labeled(Role::Button, true, tf!("Link {}", b.name)));
                             if r.clicked() {
                                 link = Some(b.address.clone());
                             }
@@ -237,20 +237,20 @@ impl App {
                 }
             }
             Some(Step::Linked(_)) | None => {
-                ui.label(RichText::new("The square box your Hue lights belong to. It must be in the same network as this computer.").color(DIM));
+                ui.label(RichText::new(t("The square box your Hue lights belong to. It must be in the same network as this computer.")).color(DIM));
             }
         }
         ui.horizontal(|ui| {
-            if ui.button("Find it").clicked() {
+            if ui.button(t("Find it")).clicked() {
                 self.hue.job = Some(Job::find());
             }
-            ui.label(RichText::new("or").color(DIM));
-            let r = ui.add(TextEdit::singleline(&mut self.hue.address).hint_text("its address, like 192.168.1.20").desired_width(190.0));
-            r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Address of the Hue Bridge"));
+            ui.label(RichText::new(t("or")).color(DIM));
+            let r = ui.add(TextEdit::singleline(&mut self.hue.address).hint_text(t("its address, like 192.168.1.20")).desired_width(190.0));
+            r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, t("Address of the Hue Bridge")));
             let text = self.hue.address.trim();
             // Tests have a bridge of their own on this computer.
             let good = text.parse::<std::net::Ipv4Addr>().is_ok() || cfg!(test) && text.starts_with("http://127.0.0.1");
-            if ui.add_enabled(good, egui::Button::new("Link")).clicked() {
+            if ui.add_enabled(good, egui::Button::new(tx("Link", "hue"))).clicked() {
                 link = Some(text.into());
             }
         });
@@ -266,7 +266,7 @@ impl App {
         let here = bridges.iter().find(|b| b.0.id == hue.bridge);
         let light = here.and_then(|b| b.1.contents.lights.iter().find(|l| l.id == hue.light));
         let mut to = None;
-        let r = ComboBox::from_id_salt("hue light").width(240.0).truncate().selected_text(light.map_or("Choose a Hue light", |l| &l.name)).show_ui(ui, |ui| {
+        let r = ComboBox::from_id_salt("hue light").width(240.0).truncate().selected_text(light.map_or(t("Choose a Hue light"), |l| &l.name)).show_ui(ui, |ui| {
             for (link, state) in &bridges {
                 for l in &state.contents.lights {
                     let n = new(&link.id, l);
@@ -278,27 +278,27 @@ impl App {
                 }
             }
         });
-        r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "Hue light"));
-        r.response.on_hover_text("If the lamp was replaced, choose the new one here. Presets and effects stay.");
+        r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, t("Hue light")));
+        r.response.on_hover_text(t("If the lamp was replaced, choose the new one here. Presets and effects stay."));
         let problem = match (here, light) {
-            (None, _) => Some("Its Hue Bridge is not linked to this computer."),
-            (Some(b), None) if !b.1.contents.lights.is_empty() => Some("This light is no longer on the Hue Bridge."),
-            (_, Some(l)) if !l.there => Some("The Hue Bridge can't reach this light."),
+            (None, _) => Some(t("Its Hue Bridge is not linked to this computer.")),
+            (Some(b), None) if !b.1.contents.lights.is_empty() => Some(t("This light is no longer on the Hue Bridge.")),
+            (_, Some(l)) if !l.there => Some(t("The Hue Bridge can't reach this light.")),
             _ => None,
         };
         if let Some(p) = problem {
             ui.label(RichText::new(p).color(ALERT));
         }
         ui.horizontal(|ui| {
-            if ui.add_enabled(light.is_some(), egui::Button::new("Blink")).on_hover_text("See which light it is").clicked() {
+            if ui.add_enabled(light.is_some(), egui::Button::new(t("Blink"))).on_hover_text(t("See which light it is")).clicked() {
                 self.live.blink(hue);
             }
-            if ui.button("Hue lights").clicked() {
+            if ui.button(t("Hue lights")).clicked() {
                 self.open_hue();
             }
         });
         let Some(n) = to else { return false };
         let r = self.live.edit("Choose another Hue light", |s| s.set_hue(f.id, &n));
-        self.edited(r, "Changed").is_some()
+        self.edited(r, t("Changed")).is_some()
     }
 }

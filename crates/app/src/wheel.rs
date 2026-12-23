@@ -1,14 +1,14 @@
 //! Round controls: the colour disc, the wheel of a light with its slots, and
 //! the field that aims a head.
 
-use crate::theme::*;
+use crate::{lang::t, theme::*};
 use eframe::egui::{ecolor::Hsva, *};
 use std::f32::consts::TAU;
 
 /// All hues around, paler towards the middle. True when a colour was picked.
 pub fn disc(ui: &mut Ui, side: f32, color: &mut Hsva) -> bool {
     let (r, k) = ui.allocate_exact_size(Vec2::splat(side), Sense::click_and_drag());
-    k.widget_info(|| WidgetInfo::labeled(Role::Group, true, "Colour disc"));
+    k.widget_info(|| WidgetInfo::labeled(Role::Group, true, t("Colour disc")));
     let (at, radius) = (r.center(), side / 2.0 - 3.0);
     let before = *color;
     if let Some(to) = k.interact_pointer_pos().filter(|_| k.is_pointer_button_down_on()) {
@@ -107,7 +107,7 @@ pub fn slots(ui: &mut Ui, side: f32, all: &[String], now: Option<&str>) -> Optio
 /// selected heads. Gives where it was dragged to.
 pub fn aim(ui: &mut Ui, pad: Rect, at: Vec2, others: &[Vec2], light: Color32) -> Option<Vec2> {
     let r = ui.interact(pad, ui.scope_id().with("pad"), Sense::click_and_drag());
-    r.widget_info(|| WidgetInfo::labeled(Role::Group, true, "Position"));
+    r.widget_info(|| WidgetInfo::labeled(Role::Group, true, t("Position")));
     let p = ui.painter().with_clip_rect(pad);
     p.rect_filled(pad, 10, KEY);
     let line = |a: f32| Stroke::new(1.0, Color32::from_white_alpha((a * 255.0) as u8));

@@ -6,6 +6,7 @@ mod draw;
 mod finger;
 mod gobo;
 mod icons;
+mod lang;
 mod menu;
 mod stage;
 #[cfg(test)]
@@ -31,6 +32,8 @@ fn icon() -> egui::IconData {
 
 fn main() -> eframe::Result {
     let file = std::env::args_os().nth(1).map(std::path::PathBuf::from);
+    let dir = lichtwerk_live::library::folder().and_then(|d| Some(d.parent()?.to_path_buf()));
+    lang::speak(dir.as_ref().and_then(|d| lang::chosen(&d.join("settings.json"))).unwrap_or_else(lang::of_computer));
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_title("Lichtwerk").with_app_id(ID)
             .with_icon(icon())
@@ -41,7 +44,6 @@ fn main() -> eframe::Result {
     };
     eframe::run_native("Lichtwerk", options, Box::new(move |cc| {
         let mut app = App::new(&cc.egui_ctx, Default::default(), vec![], true);
-        let dir = lichtwerk_live::library::folder().and_then(|d| Some(d.parent()?.to_path_buf()));
         app.asks_finger(finger::asker());
         app.guarded_by(dir.as_ref().map(|d| d.join("lock.json")));
         app.remember(dir.as_ref().map(|d| d.join("last.json")));

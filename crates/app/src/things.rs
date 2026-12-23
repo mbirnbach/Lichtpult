@@ -1,6 +1,6 @@
 //! Drawings of what stands and hangs around the lights, seen from above.
 
-use crate::{app::STEP, theme::*};
+use crate::{app::STEP, lang::t, tf, theme::*};
 use eframe::egui::*;
 use lichtwerk_core::stage::{StageObject, Thing};
 use std::io::Cursor;
@@ -117,11 +117,11 @@ pub fn colors(ui: &mut Ui, o: &mut StageObject, filled: bool) {
             *c = Some(now);
         }
     };
-    swatch(ui, "Colour", &mut o.color, line);
+    swatch(ui, t("Colour"), &mut o.color, line);
     if filled {
-        swatch(ui, "Inside", &mut o.fill, fill);
+        swatch(ui, t("Inside"), &mut o.fill, fill);
     }
-    if (o.color.is_some() || o.fill.is_some()) && ui.button("Usual colours").clicked() {
+    if (o.color.is_some() || o.fill.is_some()) && ui.button(t("Usual colours")).clicked() {
         (o.color, o.fill) = (None, None);
     }
 }
@@ -319,7 +319,7 @@ fn texture(ui: &Ui, o: &StageObject) -> Option<TextureHandle> {
 
 /// Reads a picture, made small enough for a plan.
 fn decode(bytes: &[u8]) -> Result<image::DynamicImage, String> {
-    let bad = "this picture cannot be read. Use a PNG or JPEG file";
+    let bad = t("this picture cannot be read. Use a PNG or JPEG file");
     let mut r = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|_| bad)?;
     let mut limits = image::Limits::default();
     (limits.max_image_width, limits.max_image_height) = (Some(20_000), Some(20_000));
@@ -337,6 +337,6 @@ pub fn picture(bytes: Vec<u8>) -> Result<(Vec<u8>, f64, f64), String> {
     }
     let mut out = Cursor::new(vec![]);
     let r = if i.color().has_alpha() { i.write_to(&mut out, image::ImageFormat::Png) } else { i.to_rgb8().write_to(&mut out, image::ImageFormat::Jpeg) };
-    r.map_err(|e| format!("cannot prepare the picture: {e}"))?;
+    r.map_err(|e| tf!("cannot prepare the picture: {e}"))?;
     Ok((out.into_inner(), w, h))
 }

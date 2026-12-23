@@ -16,9 +16,9 @@ const head = ({ t, config, stamp, title = t.title, extra = '' }) => `<!doctype h
 <link rel="stylesheet" href="${stamp['style.css']}">
 ${extra}</head>`;
 
-const bar = (t, config, links) => `<header class="bar">
+const bar = (t, config, links, other = t.other.path) => `<header class="bar">
 <a class="mark" href="${t.path}" aria-label="Lichtwerk"><img src="/logo.svg" width="154" height="32" alt="Lichtwerk"></a>
-<nav aria-label="${esc(t.nav.menu)}">${links}<a class="tongue" href="${t.other.path}" hreflang="${t.other.lang}" lang="${t.other.lang}" data-lang="${t.other.lang}">${t.other.label}</a></nav>
+<nav aria-label="${esc(t.nav.menu)}">${links}<a class="tongue" href="${other}" hreflang="${t.other.lang}" lang="${t.other.lang}" data-lang="${t.other.lang}">${t.other.label}</a></nav>
 </header>`;
 
 const foot = (t, config) => `<footer>
@@ -34,7 +34,7 @@ const part = (c, i) => `<div class="part" id="app-${c.id}" role="tabpanel" aria-
 <div class="about"><div><h3>${esc(c.h2)}</h3><p>${esc(c.text)}</p></div>${rows(c.rows)}</div>
 </div>`;
 
-const files = (config, os) => config.files[os].map((f) => `${config.repo}/releases/download/v${config.version}/${f}`);
+const files = (config, os) => Object.entries(config.files[os]).map(([kind, f]) => [kind, `${config.repo}/releases/download/v${config.version}/${f.replace('{v}', config.version)}`]);
 
 export function page({ t, config, stamp, cues, rigs }) {
   const here = config.url + t.path;
@@ -69,7 +69,7 @@ export function page({ t, config, stamp, cues, rigs }) {
 <a class="skip" href="#main">${esc(t.skip)}</a>
 <canvas id="stage" role="img" aria-label="${esc(hero.stage)}"></canvas>
 <div id="tags" aria-hidden="true"></div>
-${bar(t, config, `<a href="#live">${esc(t.nav.play)}</a><a href="#app">${esc(t.nav.app)}</a><a href="#connect">${esc(t.nav.connect)}</a><a href="#download">${esc(t.nav.download)}</a>`)}
+${bar(t, config, `<a href="#live">${esc(t.nav.play)}</a><a href="#app">${esc(t.nav.app)}</a><a href="#connect">${esc(t.nav.connect)}</a><a class="handy" href="${t.manual.path}">${esc(t.manual.name)}</a><a href="#download">${esc(t.nav.download)}</a>`)}
 <main id="main">
 <section class="scene hero" data-shot="hero" data-cue="0"><div class="view">
 <h1>${esc(hero.h1)}</h1>
@@ -117,7 +117,7 @@ ${t.tour.map(part).join('\n')}
 <p>${esc(config.released ? t.download.ready.replace('{v}', config.version) : t.download.soon)}</p>${config.released ? `
 <p class="mobile" hidden>${esc(t.download.mobile)}</p>` : ''}
 <ul>${SYSTEMS.map((os) => `<li data-os="${os}"><span>${t.download.names[os]}</span>${config.released
-    ? files(config, os).map((u) => `<a class="go" href="${u}">${esc(t.download.button)}<span class="hush"> ${t.download.names[os]}</span></a>`).join('')
+    ? files(config, os).map(([kind, u]) => `<a class="go" href="${u}">${esc(t.download.kinds[kind])}<span class="hush"> ${t.download.names[os]}</span></a>`).join('')
     : `<em>${esc(t.download.wait)}</em>`}<small hidden>${esc(t.download.yours)}</small></li>`).join('')}</ul>
 ${foot(t, config)}
 </div></section>
@@ -126,6 +126,47 @@ ${foot(t, config)}
 </html>
 `;
 }
+
+const contents = (heads) => `<ol>${heads.filter((h) => h.level === 2).map((h) => `<li><a href="#${h.id}">${esc(h.text)}</a></li>`).join('')}</ol>`;
+
+/** The manual as a page: the contents stay beside it on wide screens. */
+export const manual = ({ t, config, stamp, book, other }) => `${head({ t, config, stamp, title: `Lichtwerk: ${t.manual.name}`, extra: `<meta name="description" content="${esc(t.manual.lead)}">
+<link rel="canonical" href="${config.url}${t.manual.path}">
+<link rel="alternate" hreflang="${t.lang}" href="${config.url}${t.manual.path}">
+<link rel="alternate" hreflang="${t.other.lang}" href="${config.url}${other}">
+<script src="${stamp['lang.js']}"></script>
+` })}
+<body class="manual">
+<a class="skip" href="#main">${esc(t.skip)}</a>
+<div class="cover">
+${bar(t, config, `<a href="${t.path}#app">${esc(t.nav.app)}</a><a href="${t.path}#download">${esc(t.nav.download)}</a>`, other)}
+<div class="lead"><h1>${esc(t.manual.name)}</h1><p>${esc(t.manual.lead)}</p><a class="go" href="${t.manual.pdf}" download>${esc(t.manual.print)}</a></div>
+</div>
+<div class="day"><div class="book">
+<nav class="toc" aria-label="${esc(t.manual.contents)}"><details open><summary>${esc(t.manual.contents)}</summary>${contents(book.heads)}</details></nav>
+<main id="main">
+${book.chapters.filter(Boolean).map((c) => `<section>\n${c}\n</section>`).join('\n')}
+</main>
+</div></div>
+<div class="end">${foot(t, config)}</div>
+</body>
+</html>
+`;
+
+/** The same for paper. `pages` says on which page each heading is, once that is known. */
+export const paper = ({ t, config, book, pages = {} }) => `<!doctype html>
+<html lang="${t.lang}">
+<head><meta charset="utf-8"><title>Lichtwerk: ${esc(t.manual.name)}</title><link rel="stylesheet" href="print.css"></head>
+<body>
+<section class="front"><img class="icon" src="icon.svg" alt=""><h1>Lichtwerk</h1><p class="what">${esc(t.manual.name)}</p>
+<img class="stage" src="stage.webp" alt="">
+<p class="version">${esc(t.manual.version.replace('{v}', config.version))}<br>${esc(config.url.replace('https://', ''))}</p></section>
+<section class="contents"><h2>${esc(t.manual.contents)}</h2>${book.heads.map((h) => `<p class="l${h.level}"><a href="#${h.id}"><span>${esc(h.text)}</span><i></i><b>${pages[h.id] ?? ''}</b></a></p>`).join('')}</section>
+${book.chapters.filter(Boolean).map((c) => `<section class="chapter">\n${c.replace(/<a href="#([^"]+)">(.*?)<\/a>/g, (_, to, x) => `<a href="#${to}">${x}</a> (${esc(t.manual.page)} ${pages[to] ?? '00'})`).replace(/ loading="lazy" decoding="async"/g, '')}\n</section>`).join('\n')}
+<section class="legal"><p>${esc(t.manual.legal)}</p><p>${esc(t.foot.lightkey)}</p></section>
+</body>
+</html>
+`;
 
 export const missing = ({ texts, config, stamp }) => `${head({ t: texts[0], config, stamp, title: 'Lichtwerk: 404', extra: '<meta name="robots" content="noindex">\n' })}
 <body class="plain">

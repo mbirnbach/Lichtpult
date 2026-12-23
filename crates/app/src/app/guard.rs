@@ -98,7 +98,7 @@ impl App {
     /// Says so if something cannot be done now.
     pub fn refuse(&mut self) -> bool {
         if self.is_locked() {
-            self.tell("Locked. Click Unlock first.".into(), true);
+            self.tell(t("Locked. Click Unlock first.").into(), true);
         }
         self.is_locked()
     }
@@ -128,7 +128,7 @@ impl App {
         };
         self.lock.kept = kept;
         if let Err(e) = done {
-            self.tell(format!("The password holds only until the app closes: {e}"), true);
+            self.tell(tf!("The password holds only until the app closes: {e}"), true);
         }
     }
 
@@ -147,11 +147,11 @@ impl App {
 
     pub fn remove_lock(&mut self) {
         match (&self.lock.kept, self.is_locked()) {
-            (None, _) => self.tell("There is no password to remove".into(), false),
+            (None, _) => self.tell(t("There is no password to remove").into(), false),
             (Some(_), true) => self.open_lock(Kind::Remove),
             (Some(_), false) => {
                 self.keep_lock(None);
-                self.tell("Password removed".into(), false);
+                self.tell(t("Password removed").into(), false);
             }
         }
     }
@@ -191,36 +191,36 @@ impl App {
             };
             let enter = |ui: &Ui, r: &Response| r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             if d.kind == Kind::Set {
-                ui.label(crate::theme::title("Lock Lichtwerk"));
-                ui.label(RichText::new("Cues can still be played, but nobody can change the show until it is unlocked.").color(DIM));
-                secret(ui, "Password (can be left empty)", &mut d.password);
-                let again = secret(ui, "The same password again", &mut d.again);
+                ui.label(crate::theme::title(t("Lock Lichtwerk")));
+                ui.label(RichText::new(t("Cues can still be played, but nobody can change the show until it is unlocked.")).color(DIM));
+                secret(ui, t("Password (can be left empty)"), &mut d.password);
+                let again = secret(ui, t("The same password again"), &mut d.again);
                 go |= enter(ui, &again);
-                edit::field(ui, "Hint, in case you forget it", &mut d.hint);
-                ui.checkbox(&mut d.live_only, "Allow only the Live page").on_hover_text("Also locks the Design tab and the palette, so only the buttons you made can be used");
+                edit::field(ui, t("Hint, in case you forget it"), &mut d.hint);
+                ui.checkbox(&mut d.live_only, t("Allow only the Live page")).on_hover_text(t("Also locks the Design tab and the palette, so only the buttons you made can be used"));
                 if self.lock.asker.is_some() {
-                    ui.checkbox(&mut d.finger, "Also unlock with Touch ID or Apple Watch");
+                    ui.checkbox(&mut d.finger, t("Also unlock with Touch ID or Apple Watch"));
                 }
             } else {
-                ui.label(crate::theme::title(if d.kind == Kind::Unlock { "Unlock Lichtwerk" } else { "Remove the password" }));
-                let r = secret(ui, "Password", &mut d.password);
+                ui.label(crate::theme::title(if d.kind == Kind::Unlock { t("Unlock Lichtwerk") } else { t("Remove the password") }));
+                let r = secret(ui, t("Password"), &mut d.password);
                 go |= enter(ui, &r);
                 if !go && d.password.is_empty() {
                     r.request_focus();
                 }
                 let hint = self.lock.kept.as_ref().map_or("", |k| k.hint.as_str());
                 if d.wrong >= 3 && !hint.is_empty() {
-                    ui.label(format!("Hint: {hint}"));
+                    ui.label(tf!("Hint: {hint}"));
                 }
             }
             if !d.problem.is_empty() {
                 ui.label(RichText::new(&d.problem).color(ALERT));
             }
             ui.horizontal(|ui| {
-                go |= ui.button(match d.kind { Kind::Set => "Lock now", Kind::Unlock => "Unlock now", Kind::Remove => "Remove" }).clicked();
-                cancel = ui.button("Cancel").clicked();
+                go |= ui.button(match d.kind { Kind::Set => t("Lock now"), Kind::Unlock => t("Unlock now"), Kind::Remove => t("Remove") }).clicked();
+                cancel = ui.button(t("Cancel")).clicked();
                 if d.kind != Kind::Set && self.finger().is_some() {
-                    ask |= ui.add_enabled(d.ask.is_none(), egui::Button::new("Use Touch ID or Apple Watch")).clicked();
+                    ask |= ui.add_enabled(d.ask.is_none(), egui::Button::new(t("Use Touch ID or Apple Watch"))).clicked();
                 }
             });
         });
@@ -228,7 +228,7 @@ impl App {
             let ctx = ctx.clone();
             d.ask = asker(Box::new(move || ctx.request_repaint()));
             if d.ask.is_none() {
-                d.problem = "That does not work right now. Please type the password.".into();
+                d.problem = t("That does not work right now. Please type the password.").into();
             }
         }
         if go && self.answer(&mut d) || cancel || r.should_close() {
@@ -241,7 +241,7 @@ impl App {
     fn answer(&mut self, d: &mut Dialog) -> bool {
         if d.kind == Kind::Set {
             if d.password != d.again {
-                d.problem = "The two passwords are not the same.".into();
+                d.problem = t("The two passwords are not the same.").into();
                 return false;
             }
             let finger = d.finger && self.lock.asker.is_some() && !d.password.is_empty();
@@ -255,7 +255,7 @@ impl App {
         if !right {
             d.wrong += 1;
             d.password.clear();
-            d.problem = "That is not the password.".into();
+            d.problem = t("That is not the password.").into();
             return false;
         }
         self.let_in(d.kind);

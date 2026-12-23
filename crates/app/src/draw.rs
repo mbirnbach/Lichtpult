@@ -1,6 +1,6 @@
 //! Drawing curves and movement paths with the mouse.
 
-use crate::theme::*;
+use crate::{lang::{k, t}, tf, theme::*};
 use eframe::egui::*;
 use lichtwerk_core::{feature::{FadePart, Feature, FEATURES}, motion::{Curve, Path, PathKind, FADES}};
 use std::collections::BTreeSet;
@@ -9,8 +9,8 @@ use uuid::Uuid;
 const GRID: Color32 = Color32::from_rgb(60, 62, 100);
 /// How close the pointer must be to the line, on screen.
 const NEAR: f32 = 9.0;
-pub const CURVE_HINT: &str = "Drag a point to move it, or the line to add one. Double-click a point to remove it, or the line to bend or straighten it.";
-pub const PATH_HINT: &str = "Drag a point to move it, or the line to add one. Double-click a point to remove it.";
+pub const CURVE_HINT: &str = k("Drag a point to move it, or the line to add one. Double-click a point to remove it, or the line to bend or straighten it.");
+pub const PATH_HINT: &str = k("Drag a point to move it, or the line to add one. Double-click a point to remove it.");
 
 /// What the pointer did to one of the points or the line between them.
 enum Act {
@@ -33,7 +33,7 @@ fn handles(ui: &mut Ui, area: &Response, label: &str, points: &[Pos2], line: &[P
     let mut taken = false;
     for (i, at) in points.iter().enumerate() {
         let r = ui.interact(Rect::from_center_size(*at, Vec2::splat(15.0)), area.id.with(i), Sense::click_and_drag()).on_hover_and_drag_cursor(CursorIcon::Grab);
-        r.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{label}, point {}", i + 1)));
+        r.widget_info(|| WidgetInfo::labeled(Role::Button, true, tf!("{label}, point {}", i + 1)));
         let big = r.hovered() || r.dragged();
         ui.painter().circle(*at, if big { 6.0 } else { 4.5 }, Color32::WHITE, Stroke::new(1.5, FRAME));
         taken |= big;
@@ -172,7 +172,7 @@ pub fn path(ui: &mut Ui, w: &mut Path, size: Vec2) -> bool {
         let d = (s - out.center()) / scale;
         (((mid.x + d.x) as f64).round().clamp(-270.0, 270.0), ((mid.y - d.y) as f64).round().clamp(-135.0, 135.0))
     };
-    match handles(ui, &area, "Path", &corners, &line) {
+    match handles(ui, &area, t("Path"), &corners, &line) {
         Some(Act::Move(i, to)) => {
             let new = back(to);
             let changed = w.points[i] != new;
@@ -231,16 +231,16 @@ pub struct Own<'a> {
 }
 
 fn part_name(p: &FadePart) -> String {
-    let mut words: Vec<&str> = FEATURES.iter().filter(|f| p.features.contains(&f.0)).map(|f| f.2).collect();
+    let mut words: Vec<&str> = FEATURES.iter().filter(|f| p.features.contains(&f.0)).map(|f| t(f.2)).collect();
     if words.len() > 2 {
         words.truncate(2);
         words.push("…");
     }
-    let what = if words.is_empty() { "Everything".into() } else { words.join(", ") };
+    let what = if words.is_empty() { t("Everything").into() } else { words.join(", ") };
     match p.lights.len() {
         0 => what,
-        1 => format!("{what} of 1 light"),
-        n => format!("{what} of {n} lights"),
+        1 => tf!("{what} of 1 light"),
+        n => tf!("{what} of {n} lights"),
     }
 }
 
@@ -248,11 +248,11 @@ fn part_name(p: &FadePart) -> String {
 fn choose(ui: &mut Ui, own: &mut Own, at: &mut Option<usize>) -> bool {
     let before = own.parts.clone();
     ui.horizontal_wrapped(|ui| {
-        ui.selectable_value(at, None, "All values");
+        ui.selectable_value(at, None, t("All values"));
         for (i, p) in own.parts.iter().enumerate() {
             ui.push_id(i, |ui| ui.selectable_value(at, Some(i), part_name(p)));
         }
-        if ui.button("+").on_hover_text("Let some values or lights fade in another way").clicked() {
+        if ui.button("+").on_hover_text(t("Let some values or lights fade in another way")).clicked() {
             own.parts.push(FadePart { features: vec![Feature::Dimmer], lights: vec![], curve: Curve::straight(&[(0.0, 0.0), (1.0, 1.0)]) });
             *at = Some(own.parts.len() - 1);
         }
@@ -263,22 +263,22 @@ fn choose(ui: &mut Ui, own: &mut Own, at: &mut Option<usize>) -> bool {
         ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
         for (f, _, name) in FEATURES {
             let on = p.features.contains(&f);
-            if ui.selectable_label(on, name).clicked() {
+            if ui.selectable_label(on, t(name)).clicked() {
                 if on { p.features.retain(|x| *x != f) } else { p.features.push(f) }
             }
         }
     });
     let mut gone = false;
     ui.horizontal(|ui| {
-        if ui.selectable_label(p.lights.is_empty(), "All lights").clicked() {
+        if ui.selectable_label(p.lights.is_empty(), t("All lights")).clicked() {
             p.lights.clear();
         }
-        let some = match p.lights.len() { 0 => "Only the selected".into(), 1 => "1 light".into(), n => format!("{n} lights") };
+        let some = match p.lights.len() { 0 => t("Only the selected").into(), 1 => t("1 light").into(), n => tf!("{n} lights") };
         if ui.add_enabled_ui(!own.selected.is_empty() || !p.lights.is_empty(), |ui| ui.selectable_label(!p.lights.is_empty(), some)).inner
-            .on_hover_text("Click to use the lights that are selected now").on_disabled_hover_text("Select lights first").clicked() && !own.selected.is_empty() {
+            .on_hover_text(t("Click to use the lights that are selected now")).on_disabled_hover_text(t("Select lights first")).clicked() && !own.selected.is_empty() {
             p.lights = own.selected.iter().copied().collect();
         }
-        gone = ui.button("Remove").clicked();
+        gone = ui.button(t("Remove")).clicked();
     });
     if gone {
         own.parts.remove(at.take().unwrap_or(0));
@@ -315,16 +315,16 @@ pub fn fade(ui: &mut Ui, label: &str, c: &mut Option<Curve>, mut own: Option<Own
             for (key, name) in FADES {
                 let Some(ready) = Curve::fade(key) else { continue };
                 let (r, b) = ui.allocate_exact_size(vec2(31.0, 26.0), Sense::click());
-                b.widget_info(|| WidgetInfo::selected(Role::Button, true, now == ready, *name));
+                b.widget_info(|| WidgetInfo::selected(Role::Button, true, now == ready, t(name)));
                 ui.painter().rect_filled(r, 4, if now == ready { ACCENT } else { KEY });
                 small(ui, r, &ready, TEXT);
-                if b.on_hover_text(*name).clicked() {
+                if b.on_hover_text(t(name)).clicked() {
                     (now, drawn) = (ready, true);
                 }
             }
         });
-        drawn |= curve(ui, "Fade", &mut now, vec2(268.0, 130.0), true);
-        ui.label(RichText::new(CURVE_HINT).color(DIM));
+        drawn |= curve(ui, t("Fade"), &mut now, vec2(268.0, 130.0), true);
+        ui.label(RichText::new(t(CURVE_HINT)).color(DIM));
         if drawn {
             changed = true;
             match &mut part {

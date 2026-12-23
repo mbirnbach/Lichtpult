@@ -1,6 +1,6 @@
 //! The preview: every fixture on the plan with the light it gives.
 
-use crate::{app::{Ask, STEP}, theme::*, things::{self, Hold}};
+use crate::{app::{Ask, STEP}, lang::{k, t, tx}, theme::*, things::{self, Hold}};
 use eframe::egui::*;
 use lichtwerk_core::{several::LightGroup, stage::{StageObject, Thing, THINGS}, Engine, Fixture, Function, Prop, Show, Value};
 use lichtwerk_live::view;
@@ -239,18 +239,18 @@ pub fn show(ui: &mut Ui, lamps: &[Lamp], objects: &[StageObject], groups: &[Ligh
             *selected = group(l.id).into_iter().collect();
         }
         r.context_menu(|ui| {
-            for (label, a) in [("Copy values", Ask::Copy), ("Paste values", Ask::Paste), ("Clear values set by hand", Ask::Clear)] {
-                if ui.button(label).clicked() {
+            for (label, a) in [(k("Copy values"), Ask::Copy), (k("Paste values"), Ask::Paste), (k("Clear values set by hand"), Ask::Clear)] {
+                if ui.button(t(label)).clicked() {
                     done.ask = Some(a);
                 }
             }
             ui.separator();
-            for (label, a) in [("Select all of this type", Ask::SameType), ("Group", Ask::Group), ("Ungroup", Ask::Ungroup)] {
-                if ui.button(label).clicked() {
+            for (label, a) in [(k("Select all of this type"), Ask::SameType), ("Group", Ask::Group), (k("Ungroup"), Ask::Ungroup)] {
+                if ui.button(if a == Ask::Group { tx("Group", "action") } else { t(label) }).clicked() {
                     done.ask = Some(a);
                 }
             }
-            if ui.button(if l.off { "Use again" } else { "Take out of use" }).on_hover_text("For lights that are broken or not there. They keep their presets.").clicked() {
+            if ui.button(if l.off { t("Use again") } else { t("Take out of use") }).on_hover_text(t("For lights that are broken or not there. They keep their presets.")).clicked() {
                 done.ask = Some(Ask::InUse(l.id, l.off));
             }
         });
@@ -324,13 +324,13 @@ pub fn show(ui: &mut Ui, lamps: &[Lamp], objects: &[StageObject], groups: &[Ligh
         }
         area.context_menu(|ui| {
             if picked.is_some() {
-                done.copy = ui.button("Duplicate").clicked();
-                done.remove = ui.button("Remove").clicked();
+                done.copy = ui.button(t("Duplicate")).clicked();
+                done.remove = ui.button(t("Remove")).clicked();
                 ui.separator();
             }
-            ui.menu_button("Add here", |ui| {
+            ui.menu_button(t("Add here"), |ui| {
                 for (kind, name, _) in THINGS {
-                    if ui.button(*name).clicked() {
+                    if ui.button(t(name)).clicked() {
                         done.add = ui.data(|d| d.get_temp(spot)).map(|at| (*kind, at));
                         ui.close();
                     }

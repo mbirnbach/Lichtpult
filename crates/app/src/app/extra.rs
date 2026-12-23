@@ -18,8 +18,8 @@ pub fn settings_card(ui: &mut Ui, show: &Show, f: &Fixture, now: &Props, set: &m
                 } else {
                     let on = match is { Some(Value::State(c)) if c != OFF => Some(c.as_str()), _ => None };
                     ui.label(&s.name);
-                    let r = ComboBox::from_id_salt("choice").width(ui.available_width()).truncate().selected_text(on.unwrap_or("Off")).show_ui(ui, |ui| {
-                        if ui.selectable_label(on.is_none(), "Off").clicked() {
+                    let r = ComboBox::from_id_salt("choice").width(ui.available_width()).truncate().selected_text(on.unwrap_or(t("Off"))).show_ui(ui, |ui| {
+                        if ui.selectable_label(on.is_none(), t("Off")).clicked() {
                             set.push(("own", json!({ &s.name: OFF })));
                         }
                         for (c, _) in &s.choices {
@@ -31,7 +31,7 @@ pub fn settings_card(ui: &mut Ui, show: &Show, f: &Fixture, now: &Props, set: &m
                     r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, &s.name));
                     if s.choices.iter().any(|c| c.1 && on == Some(&c.0)) {
                         let mut v = now.get(&amount(&s.name)).and_then(Value::num).unwrap_or(0.5);
-                        if slide(ui, &format!("{}: how much", s.name), &mut v, (0.0, 1.0), "", 2).changed() {
+                        if slide(ui, &tf!("{}: how much", s.name), &mut v, (0.0, 1.0), "", 2).changed() {
                             set.push(("own", json!({ &s.name: { "level": v } })));
                         }
                     }
@@ -39,7 +39,7 @@ pub fn settings_card(ui: &mut Ui, show: &Show, f: &Fixture, now: &Props, set: &m
                 ui.add_space(6.0);
             });
         }
-        ui.label(RichText::new("The light does these by itself, so the preview cannot show them.").size(10.0).color(DIM));
+        ui.label(RichText::new(t("The light does these by itself, so the preview cannot show them.")).size(10.0).color(DIM));
     });
 }
 
@@ -55,20 +55,20 @@ impl App {
         }
         let id = Id::unique("command");
         let mut picked: String = ui.data(|d| d.get_temp(id)).filter(|p| all.contains(p)).unwrap_or_default();
-        let r = ComboBox::from_id_salt("command").width(170.0).truncate().selected_text(if picked.is_empty() { "Choose" } else { command_name(&picked) }).show_ui(ui, |ui| {
+        let r = ComboBox::from_id_salt("command").width(170.0).truncate().selected_text(if picked.is_empty() { t("Choose").into() } else { say(command_name(&picked)) }).show_ui(ui, |ui| {
             for c in &all {
-                ui.selectable_value(&mut picked, c.clone(), command_name(c));
+                ui.selectable_value(&mut picked, c.clone(), say(command_name(c)));
             }
         });
-        r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "Command"));
-        if ui.add_enabled(!picked.is_empty(), egui::Button::new("Send")).on_disabled_hover_text("Choose a command first").clicked() {
+        r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, t("Command")));
+        if ui.add_enabled(!picked.is_empty(), egui::Button::new(t("Send"))).on_disabled_hover_text(t("Choose a command first")).clicked() {
             self.command(lights.iter().map(|f| f.id).collect(), &picked);
         }
         let hears = self.live.read(|e| lights.iter().find_map(|f| e.telling(f.id).map(String::from)));
         if let Some(c) = hears {
-            ui.label(format!("{} is being sent", command_name(&c)));
+            ui.label(tf!("{} is being sent", say(command_name(&c))));
         }
-        ui.label(RichText::new("Sent for a few seconds, and never part of a preset.").size(10.0).color(DIM));
+        ui.label(RichText::new(t("Sent for a few seconds, and never part of a preset.")).size(10.0).color(DIM));
         ui.data_mut(|d| d.insert_temp(id, picked));
     }
 
@@ -76,7 +76,7 @@ impl App {
         let r = self.live.apply(Command::Tell { fixtures: lights.iter().map(Uuid::to_string).collect(), command: command.into() });
         match r {
             Ok(done) => self.tell(done, false),
-            Err(e) => self.tell(super::patch::capital(&e), true),
+            Err(e) => self.tell(super::patch::capital(&say(&e)), true),
         }
     }
 
@@ -87,8 +87,8 @@ impl App {
             .filter(|f| self.selected.is_empty() || self.selected.contains(&f.id))
             .filter(|f| self.show.commands(f).iter().any(|c| c.0 == command)).map(|f| f.id).collect();
         if lights.is_empty() {
-            let who = if self.selected.is_empty() { "No light here has" } else { "None of the selected lights has" };
-            return self.tell(format!("{who} a lamp that can be switched. LEDs do not need it"), false);
+            let why = if self.selected.is_empty() { t("No light here has a lamp that can be switched. LEDs do not need it") } else { t("None of the selected lights has a lamp that can be switched. LEDs do not need it") };
+            return self.tell(why.into(), false);
         }
         self.command(lights, command);
     }
@@ -100,10 +100,10 @@ impl App {
             return;
         }
         ui.separator();
-        ui.label(crate::theme::title("Lamps"));
+        ui.label(crate::theme::title(t("Lamps")));
         let Lamps { mut on_at_start, mut off_at_end } = self.show.lamps;
-        let a = ui.checkbox(&mut on_at_start, "On when the lights are connected").changed();
-        let b = ui.checkbox(&mut off_at_end, "Off when Lichtwerk quits").on_hover_text("Quitting takes a few seconds longer then").changed();
+        let a = ui.checkbox(&mut on_at_start, t("On when the lights are connected")).changed();
+        let b = ui.checkbox(&mut off_at_end, t("Off when Lichtwerk quits")).on_hover_text(t("Quitting takes a few seconds longer then")).changed();
         if a || b {
             let r = self.live.set_lamps(Lamps { on_at_start, off_at_end });
             self.edited(r, "");

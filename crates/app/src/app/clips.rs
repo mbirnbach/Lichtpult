@@ -39,25 +39,25 @@ fn write(to: &Path, files: &BTreeMap<(String, String), Vec<u8>>) -> io::Result<(
 
 impl App {
     pub fn clips(&mut self, ui: &mut Ui, made: usize) {
-        ui.label(crate::theme::title("Clips for Ableton Live"));
-        ui.label(RichText::new("One clip for each cue and page. Drag them into your set, and the lights follow the song.").color(DIM));
+        ui.label(crate::theme::title(t("Clips for Ableton Live")));
+        ui.label(RichText::new(t("One clip for each cue and page. Drag them into your set, and the lights follow the song.")).color(DIM));
         ui.horizontal(|ui| {
-            if ui.button(if made == 0 { "Make clips" } else { "Update clips" }).clicked() {
-                let to = library().or_else(|| rfd::FileDialog::new().set_title("Where should the clips go?").pick_folder());
+            if ui.button(if made == 0 { t("Make clips") } else { t("Update clips") }).clicked() {
+                let to = library().or_else(|| rfd::FileDialog::new().set_title(t("Where should the clips go?")).pick_folder());
                 if let Some(to) = to {
                     self.make_clips(&to);
                 }
             }
             if let Some(to) = self.clips_at.clone() {
-                if ui.button("Show folder").clicked() {
+                if ui.button(t("Show folder")).clicked() {
                     if let Err(e) = take::open_file(&to) {
-                        self.tell(format!("The folder could not be opened: {e}"), true);
+                        self.tell(tf!("The folder could not be opened: {e}"), true);
                     }
                 }
             }
         });
         if made > 0 {
-            ui.label(RichText::new(format!("In Live they are under User Library > Lichtwerk. Send their track to \"{OWN_INPUT}\", channel {LIVE_TRIGGERS}. Update them when you add cues.")).color(DIM));
+            ui.label(RichText::new(tf!("In Live they are under User Library > Lichtwerk. Send their track to \"{OWN_INPUT}\", channel {LIVE_TRIGGERS}. Update them when you add cues.")).color(DIM));
         }
     }
 
@@ -78,12 +78,12 @@ impl App {
         let to = library.join("Lichtwerk").join(clips::file_name(&self.show.name));
         match write(&to, &files) {
             Ok(()) => {
-                self.edited(r, &format!("Made {} clips", files.len()));
+                self.edited(r, &tf!("Made {} clips", files.len()));
                 self.clips_at = Some(to);
             }
             Err(e) => {
                 self.edited(r, "");
-                self.tell(format!("The clips could not be written: {e}"), true);
+                self.tell(tf!("The clips could not be written: {e}"), true);
             }
         }
     }

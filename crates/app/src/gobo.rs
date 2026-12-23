@@ -7,20 +7,21 @@ use std::f32::consts::TAU;
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind { Open, Beams, Hazard, Heart, Stars, Flower, Spiral, Triangles, Squares, Lines, Dots, Ring, Leaves }
 
+/// English and German.
 const WORDS: &[(Kind, &[&str])] = &[
-    (Kind::Open, &["open"]),
+    (Kind::Open, &["open", "offen"]),
     (Kind::Hazard, &["biohazard", "radioactive"]),
-    (Kind::Heart, &["heart"]),
-    (Kind::Stars, &["star", "asterisk", "astrisk"]),
-    (Kind::Flower, &["flower", "sun", "petal"]),
-    (Kind::Spiral, &["spiral", "swirl", "hurricane", "hypnotic", "tunnel", "vortex", "wave"]),
-    (Kind::Beams, &["beam", "ray", "radial", "fan", "cone", "laser"]),
-    (Kind::Triangles, &["triang", "kite"]),
-    (Kind::Squares, &["square", "diamond", "chess", "grid"]),
-    (Kind::Lines, &["line", "bar", "stripe", "striped", "dash"]),
-    (Kind::Leaves, &["leaves", "foliage", "leaf", "cloud", "shatter", "shred", "glass", "organic", "abstract", "splash", "breakup", "blob"]),
-    (Kind::Dots, &["dots", "bubble", "drops", "sprinkle", "circles", "holes"]),
-    (Kind::Ring, &["circle", "circular", "ring", "donut", "dot", "spot", "hole", "eclipse"]),
+    (Kind::Heart, &["heart", "herz"]),
+    (Kind::Stars, &["star", "asterisk", "astrisk", "stern"]),
+    (Kind::Flower, &["flower", "sun", "petal", "blume", "blüte", "sonne"]),
+    (Kind::Spiral, &["spiral", "swirl", "hurricane", "hypnotic", "tunnel", "vortex", "wave", "wirbel", "strudel", "welle"]),
+    (Kind::Beams, &["beam", "ray", "radial", "fan", "cone", "laser", "strahl", "fächer", "kegel"]),
+    (Kind::Triangles, &["triang", "kite", "dreieck"]),
+    (Kind::Squares, &["square", "diamond", "chess", "grid", "quadrat", "raute", "gitter", "karo"]),
+    (Kind::Lines, &["line", "bar", "stripe", "striped", "dash", "linie", "streifen", "balken"]),
+    (Kind::Leaves, &["leaves", "foliage", "leaf", "cloud", "shatter", "shred", "glass", "organic", "abstract", "splash", "breakup", "blob", "blatt", "blätter", "laub", "wolke", "scherbe"]),
+    (Kind::Dots, &["dots", "bubble", "drops", "sprinkle", "circles", "holes", "punkte", "blasen", "tropfen", "kreise", "löcher"]),
+    (Kind::Ring, &["circle", "circular", "ring", "donut", "dot", "spot", "hole", "eclipse", "kreis", "punkt", "loch"]),
 ];
 
 fn kind(name: &str) -> Option<Kind> {

@@ -1,5 +1,6 @@
 //! Colours and small widgets. Dark, because it is used next to a stage.
 
+use crate::lang::t;
 use eframe::egui::{self, *};
 
 /// The stage goes from the first at the top to the second at the bottom.
@@ -200,7 +201,7 @@ pub fn slide(ui: &mut Ui, name: &str, value: &mut f64, (lo, hi): (f64, f64), uni
                 ui.spacing_mut().button_padding = vec2(4.0, 0.0);
                 ui.spacing_mut().interact_size = vec2(30.0, 18.0);
                 let speed = (hi - lo) / 200.0;
-                let r = ui.add(DragValue::new(v).range(lo..=hi).speed(speed).suffix(unit).max_decimals(digits)).on_hover_text("Drag, or click to type");
+                let r = ui.add(DragValue::new(v).range(lo..=hi).speed(speed).suffix(unit).max_decimals(digits)).on_hover_text(t("Drag, or click to type"));
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.add(Label::new(RichText::new(name).size(12.0).color(DIM)).selectable(false).truncate());
                 });
@@ -279,7 +280,7 @@ pub fn fader_at(ui: &mut Ui, rect: Rect, name: &str, value: &mut f64, vertical: 
     if r.has_focus() {
         p.rect_stroke(rect, 5, Stroke::new(2.0, FOCUS), StrokeKind::Inside);
     }
-    let text = if *value >= 0.995 { "Full".into() } else { format!("{:.0} %", *value * 100.0) };
+    let text = if *value >= 0.995 { t("Full").into() } else { format!("{:.0} %", *value * 100.0) };
     let at = if vertical { rect.center_bottom() - vec2(0.0, 12.0) } else { rect.right_center() - vec2(24.0, 0.0) };
     let c = if full.contains(at) { INK } else { TEXT };
     p.text(at, Align2::CENTER_CENTER, text, FontId::proportional(12.0), c);
@@ -310,17 +311,17 @@ pub fn crossfader(ui: &mut Ui, rect: Rect, at: f64, on: bool) -> (Option<f64>, R
     if r.dragged() && to != at && (to == 0.0 || to == 1.0) {
         ui.data_mut(|d| d.insert_temp(done, true));
     }
-    r.widget_info(|| WidgetInfo::slider(on, to, "Crossfade"));
+    r.widget_info(|| WidgetInfo::slider(on, to, t("Crossfade")));
     ui.painter().rect_filled(rect, 5, KEY);
     // Beside the knob, never under it.
     let side = if to < 0.5 { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER };
-    label_in(ui, rect.shrink2(vec2(10.0, 0.0)), if on { "Crossfade by hand" } else { "Start to crossfade by hand" }, DIM, side);
+    label_in(ui, rect.shrink2(vec2(10.0, 0.0)), if on { t("Crossfade by hand") } else { t("Start to crossfade by hand") }, DIM, side);
     let k = Rect::from_min_size(rect.min + vec2(track * to as f32, 0.0), vec2(knob, rect.height()));
     ui.painter().rect_filled(k, 5, if on { Color32::WHITE } else { DIM });
     if r.has_focus() {
         ui.painter().rect_stroke(rect, 5, Stroke::new(2.0, FOCUS), StrokeKind::Inside);
     }
-    let r = r.on_hover_text("Drag to the other end to fade to the next cue, then back for the one after. Hold Shift for the cue before.");
+    let r = r.on_hover_text(t("Drag to the other end to fade to the next cue, then back for the one after. Hold Shift for the cue before."));
     ((to != at).then_some(to), r)
 }
 

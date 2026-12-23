@@ -1180,8 +1180,24 @@ mod tests {
         let m = Midi::new(live.clone());
         let to = |n: u8, v: u8| m.receive("Pad", &[0xb0, n, v]);
         let press = |n: u8| m.receive("Pad", &[0x90, n, 100]);
-        // The frame that shows it comes a moment later.
-        let now = |i: usize, what: &str| { std::thread::sleep(Duration::from_millis(60)); live.read(|e| view::live_values(e, &e.show().fixtures.iter().find(|f| f.id == id[i]).unwrap().clone())[what].as_str().unwrap_or("").to_string()) };
+        // The frame that shows it comes a moment later, on a busy computer much later.
+        struct Count(Arc<std::sync::atomic::AtomicUsize>);
+        impl lichtwerk_output::Output for Count {
+            fn send(&mut self, _: u16, _: &[u8; 512]) -> std::io::Result<()> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            }
+        }
+        let frames = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        live.add_output("count".into(), Box::new(Count(frames.clone())));
+        let next_frame = || {
+            let (n, start) = (frames.load(std::sync::atomic::Ordering::SeqCst), std::time::Instant::now());
+            while frames.load(std::sync::atomic::Ordering::SeqCst) < n + 2 {
+                assert!(start.elapsed() < Duration::from_secs(10), "no frames");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let now = |i: usize, what: &str| { next_frame(); live.read(|e| view::live_values(e, &e.show().fixtures.iter().find(|f| f.id == id[i]).unwrap().clone())[what].as_str().unwrap_or("").to_string()) };
         // White has no hue, so the first touch makes it strong. A wheel goes to the nearest.
         to(1, 0);
         assert_eq!((now(0, "color"), now(1, "color"), now(2, "color")), ("#ff0000".into(), "#ff0000".into(), "#ff0000".into()));

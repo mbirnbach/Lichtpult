@@ -86,7 +86,7 @@ export default {
     repo: 'Quellcode auf GitHub',
     repoSoon: 'Der Quellcode erscheint zusammen mit der ersten Version auf GitHub.',
     notYet: 'Noch nicht dabei',
-    missing: 'RDM, Philips Hue, Open-DMX-USB-Interfaces, MIDI-Timecode, eigene Fenster für Vorschau und Live-Ansicht. Die Oberfläche gibt es bisher nur auf Englisch.',
+    missing: 'RDM, das Interface Stage-Profi und MIDI-Timecode. Viele Interfaces und Philips Hue wurden bisher nur mit nachgebauten Geräten ausprobiert.',
   },
   download: {
     h2: 'Download',
@@ -95,12 +95,18 @@ export default {
     yours: 'dein System',
     mobile: 'Lichtwerk läuft auf dem Computer. Öffne diese Seite dort, um es zu laden.',
     names: { mac: 'macOS', windows: 'Windows', linux: 'Linux' },
-    button: 'Laden', wait: 'noch nicht da',
+    kinds: { app: 'Download', portable: 'Ohne Installation', deb: 'Für Ubuntu und Mint', appimage: 'AppImage', flatpak: 'Flatpak' }, wait: 'noch nicht da',
   },
   foot: {
     lightkey: 'Lichtwerk steht in keiner Verbindung zu Lightkey oder der Monospace GmbH. Andere Namen gehören ihren Inhabern.',
     privacy: 'Diese Seite setzt keine Cookies, zählt keine Besucher und lädt nichts von anderen Servern. Sie merkt sich nur deine Sprachwahl, in deinem Browser.',
     imprint: 'Impressum',
+  },
+  manual: {
+    path: '/de/handbuch/', pdf: '/de/handbuch/lichtwerk-handbuch.pdf', name: 'Handbuch', contents: 'Inhalt', page: 'Seite',
+    lead: 'Vom ersten Kabel bis zur laufenden Show. Auch für alle, die noch nie einen Scheinwerfer angeschlossen haben.',
+    print: 'PDF zum Drucken', version: 'Für Version {v}',
+    legal: 'Du darfst dieses Handbuch kopieren, verteilen und verändern, unter der GNU General Public License, Version 3 oder neuer, wie Lichtwerk selbst.',
   },
   missing: { h1: 'Kein Licht an dieser Adresse', text: 'Diese Seite gibt es nicht.', back: 'Zur Startseite' },
 };

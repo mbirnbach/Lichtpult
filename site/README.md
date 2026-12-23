@@ -16,7 +16,21 @@ node site/build.mjs           # into site/dist
 | `src/show.js` | Plays the recorded DMX, turns channels into lamps, places the camera |
 | `src/stage.js` | Draws the venue in WebGL 2 |
 | `src/lang.js` | Sends German browsers from `/` to `/de/`, unless someone chose a language |
+| `src/markdown.mjs` | Turns the manual into HTML and checks its links and pictures |
+| `print.mjs`, `src/print.css` | The manual as a PDF |
 | `record.sh` | Makes screenshots and recorded lights anew from the real app |
+
+## The manual
+
+The text is in `docs/manual/en.md` and `de.md`. The build makes `/manual/` and `/de/handbuch/` from it.
+After changes to the text or the app:
+
+```
+sh docs/manual/pictures.sh    # new screenshots from the app, in both languages
+node site/print.mjs           # both PDFs, needs Chrome, Poppler and ImageMagick
+```
+
+Bold words must stand in the app exactly like that; a test in `crates/app/src/lang.rs` checks it.
 
 ## The stage
 

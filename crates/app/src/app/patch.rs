@@ -4,10 +4,10 @@ use super::*;
 use lichtwerk_core::patch::{generic, NewLights, LAST_UNIVERSE};
 
 const COLS: u32 = 32;
-const LIBRARY: &str = "Library";
+const LIBRARY: &str = k("Library");
 /// More are found by typing.
 const LISTED: usize = 60;
-const OUT_OF_USE: &str = "For lights that are broken or not there. They stay dark, but keep their places and presets.";
+const OUT_OF_USE: &str = k("For lights that are broken or not there. They stay dark, but keep their places and presets.");
 /// New places snap to steps of this size.
 pub const STEP: f64 = 5.0;
 
@@ -73,6 +73,20 @@ pub fn title(p: &Profile) -> String {
     if matches!(p.manufacturer.as_str(), "" | "Generic" | "Own") { p.name.clone() } else { format!("{} {}", p.manufacturer, p.name) }
 }
 
+/// [`title`] as people read it: the generic types have names in their language.
+fn shown(p: &Profile) -> String {
+    if p.manufacturer == "Generic" { say(&p.name) } else { title(p) }
+}
+
+/// The name of a mode and its channels, each in the language of the app.
+fn mode_label(p: &Profile, i: usize) -> String {
+    let label = p.mode_label(i);
+    match label.strip_suffix(')').and_then(|l| l.rsplit_once(" (")) {
+        Some((name, channels)) => format!("{} ({})", say(name), say(channels)),
+        None => say(&label),
+    }
+}
+
 impl App {
     /// Writes a changed light into the show.
     pub fn flush_light(&mut self) {
@@ -109,7 +123,7 @@ impl App {
             s.remove_lights(&ids);
             Ok(())
         });
-        self.edited(r, if ids.len() == 1 { "Light removed" } else { "Lights removed" });
+        self.edited(r, if ids.len() == 1 { t("Light removed") } else { t("Lights removed") });
     }
 
     pub fn set_in_use(&mut self, ids: &[Uuid], on: bool) {
@@ -118,7 +132,7 @@ impl App {
             s.set_in_use(ids, on);
             Ok(())
         });
-        self.edited(r, if on { "Back in use" } else { "Out of use. Click it in the Patch tab to change that" });
+        self.edited(r, if on { t("Back in use") } else { t("Out of use. Click it in the Patch tab to change that") });
     }
 
     fn types(&self) -> Types {
@@ -127,7 +141,7 @@ impl App {
         let known = |p: &&Profile| lichtwerk_core::smart::Kind::of(p).is_none() && !lib.iter().any(|g| g.id == p.id);
         let mine = self.show.profiles.values().filter(known).cloned().map(Arc::new).collect();
         let more = self.live.library().types().iter().filter(|p| !self.show.profiles.contains_key(&p.id)).cloned().collect();
-        vec![("In this show", mine), (LIBRARY, more), ("Generic", lib.into_iter().map(Arc::new).collect())]
+        vec![(k("In this show"), mine), (LIBRARY, more), (k("Generic"), lib.into_iter().map(Arc::new).collect())]
     }
 
     pub fn choose_type(&mut self, p: &Profile) {
@@ -171,8 +185,8 @@ impl App {
     }
 
     fn type_list(&mut self, ui: &mut Ui, types: &[(&str, Vec<Arc<Profile>>)]) {
-        let r = ui.add(TextEdit::singleline(&mut self.patch.filter).hint_text("Find a light type").desired_width(200.0));
-        r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Find a light type"));
+        let r = ui.add(TextEdit::singleline(&mut self.patch.filter).hint_text(t("Find a light type")).desired_width(200.0));
+        r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, t("Find a light type")));
         if std::mem::take(&mut self.patch.find) {
             r.request_focus();
         }
@@ -185,33 +199,34 @@ impl App {
             ui.spacing_mut().interact_size.y = 20.0;
             for (group, list) in types {
                 let list: Vec<&Profile> = list.iter().map(|p| &**p).filter(|p| {
-                    let name = title(p).to_lowercase();
-                    words.split_whitespace().all(|w| name.contains(w))
+                    // Found by the English name and by the one that is shown.
+                    let (name, theirs) = (title(p).to_lowercase(), shown(p).to_lowercase());
+                    words.split_whitespace().all(|w| name.contains(w) || theirs.contains(w))
                 }).collect();
                 if list.is_empty() {
                     continue;
                 }
                 any = true;
-                ui.label(RichText::new(*group).color(DIM));
+                ui.label(RichText::new(say(group)).color(DIM));
                 if *group == LIBRARY && words.trim().is_empty() && list.len() > LISTED {
                     // Nobody scrolls through hundreds of names.
-                    ui.label(format!("{} lights. Type the maker or", list.len()));
-                    ui.label("model above to find yours.");
+                    ui.label(tf!("{} lights. Type the maker or", list.len()));
+                    ui.label(t("model above to find yours."));
                     continue;
                 }
                 for p in list.iter().take(LISTED) {
                     let on = self.patch.form.as_ref().is_some_and(|f| f.profile == p.id)
                         || self.patch.swap.as_ref().and_then(|s| s.to.as_ref()).is_some_and(|t| t.0.id == p.id);
-                    let r = ui.selectable_label(on, title(p));
+                    let r = ui.selectable_label(on, shown(p));
                     if r.clicked() {
                         hit = Some((*p).clone());
                     }
                     r.context_menu(|ui| {
-                        if p.manufacturer == "Own" && ui.button("Change").clicked() {
+                        if p.manufacturer == "Own" && ui.button(t("Change")).clicked() {
                             open = Some(((*p).clone(), 0, true));
                             ui.close();
                         }
-                        let copy = "Copy and change";
+                        let copy = t("Copy and change");
                         if let [_] = p.modes[..] {
                             if ui.button(copy).clicked() {
                                 open = Some(((*p).clone(), 0, false));
@@ -219,14 +234,14 @@ impl App {
                             }
                         } else {
                             ui.menu_button(copy, |ui| for m in 0..p.modes.len() {
-                                if ui.push_id(m, |ui| ui.button(p.mode_label(m))).inner.clicked() {
+                                if ui.push_id(m, |ui| ui.button(mode_label(p, m))).inner.clicked() {
                                     open = Some(((*p).clone(), m, false));
                                     ui.close();
                                 }
                             });
                         }
                         if *group == LIBRARY {
-                            if ui.button("Remove from library").clicked() {
+                            if ui.button(t("Remove from library")).clicked() {
                                 gone = Some(p.id);
                                 ui.close();
                             }
@@ -234,15 +249,15 @@ impl App {
                     });
                 }
                 if list.len() > LISTED {
-                    ui.label(RichText::new(format!("{} more, type to find them", list.len() - LISTED)).color(DIM));
+                    ui.label(RichText::new(tf!("{} more, type to find them", list.len() - LISTED)).color(DIM));
                 }
             }
             if !any {
-                ui.label(RichText::new("No light with this name.").color(DIM));
+                ui.label(RichText::new(t("No light with this name.")).color(DIM));
                 if self.live.library().types().is_empty() {
-                    more = ui.button("Get more lights").clicked();
+                    more = ui.button(t("Get more lights")).clicked();
                 } else {
-                    ui.label(RichText::new("Try fewer words, or take a generic one with the same channels.").color(DIM));
+                    ui.label(RichText::new(t("Try fewer words, or take a generic one with the same channels.")).color(DIM));
                 }
             }
         });
@@ -258,19 +273,19 @@ impl App {
         if let Some(id) = gone {
             let r = self.live.library().remove(id);
             match r {
-                Ok(()) => self.tell("Removed from the library".into(), false),
-                Err(e) => self.tell(capital(&e), true),
+                Ok(()) => self.tell(t("Removed from the library").into(), false),
+                Err(e) => self.tell(capital(&say(&e)), true),
             }
             self.patch.form = None;
         }
-        if ui.button("Describe your own").on_hover_text("List the channels as printed in the light's manual").clicked() {
+        if ui.button(t("Describe your own")).on_hover_text(t("List the channels as printed in the light's manual")).clicked() {
             self.describe_new();
         }
-        if ui.button("Philips Hue lights").on_hover_text("Lamps and strips that belong to a Hue Bridge").clicked() {
+        if ui.button(t("Philips Hue lights")).on_hover_text(t("Lamps and strips that belong to a Hue Bridge")).clicked() {
             self.open_hue();
         }
-        if ui.button("Import light types").on_hover_text("GDTF files from the maker's website, other light files you have, Lightkey projects or other Lichtwerk shows. You can also drop them on the window.").clicked() {
-            if let Some(f) = rfd::FileDialog::new().add_filter("Light types and shows", &["gdtf", "json", "zip", "mvr", "lightkeyproj"]).pick_files() {
+        if ui.button(t("Import light types")).on_hover_text(t("GDTF files from the maker's website, other light files you have, Lightkey projects or other Lichtwerk shows. You can also drop them on the window.")).clicked() {
+            if let Some(f) = rfd::FileDialog::new().add_filter(t("Light types and shows"), &["gdtf", "json", "zip", "mvr", "lightkeyproj"]).pick_files() {
                 self.take_types(&f);
             }
         }
@@ -284,7 +299,7 @@ impl App {
         let (mut new, mut problems): (Vec<Profile>, Vec<String>) = (vec![], vec![]);
         for f in files {
             let found = if holds_types(f) {
-                std::fs::read(f).map_err(|e| format!("cannot read it: {e}")).and_then(|b| lichtwerk_ofl::read(&b))
+                std::fs::read(f).map_err(|e| tf!("cannot read it: {e}")).and_then(|b| lichtwerk_ofl::read(&b))
             } else {
                 load(f).map(|(show, _)| lichtwerk_ofl::Found { types: show.profiles.into_values().collect(), problems: vec![] })
             };
@@ -293,24 +308,24 @@ impl App {
                     new.extend(found.types);
                     problems.extend(found.problems);
                 }
-                Err(e) => problems.push(format!("{}: {e}", f.file_name().unwrap_or_default().to_string_lossy())),
+                Err(e) => problems.push(format!("{}: {}", f.file_name().unwrap_or_default().to_string_lossy(), say(&e))),
             }
         }
         let only = if let [p] = &new[..] { Some(p.clone()) } else { None };
         let added = self.live.library().add(new);
         let more = match problems.len() {
             0 => String::new(),
-            1 => format!(". Could not read {}", problems[0]),
-            n => format!(". Could not read {n} lights, the first is {}", problems[0]),
+            1 => tf!(". Could not read {}", say(&problems[0])),
+            n => tf!(". Could not read {n} lights, the first is {}", say(&problems[0])),
         };
         match added {
             Ok(n) => self.tell(match n {
                 0 if !more.is_empty() => more.trim_start_matches(". ").into(),
-                0 => "You already have these light types".into(),
-                1 => format!("Added 1 light type{more}"),
-                n => format!("Added {n} light types{more}"),
+                0 => t("You already have these light types").into(),
+                1 => tf!("Added 1 light type{more}"),
+                n => tf!("Added {n} light types{more}"),
             }, !more.is_empty()),
-            Err(e) => self.tell(capital(&e), true),
+            Err(e) => self.tell(capital(&say(&e)), true),
         }
         self.tab = Tab::Patch;
         // One light was picked on purpose, so go on with it.
@@ -331,43 +346,43 @@ impl App {
 
     fn add_form(&mut self, ui: &mut Ui, types: &[(&str, Vec<Arc<Profile>>)]) {
         let Some(mut f) = self.patch.form.take() else {
-            ui.label(crate::theme::title("Add lights"));
-            ui.label(RichText::new("Pick your light on the left.").color(DIM));
+            ui.label(crate::theme::title(t("Add lights")));
+            ui.label(RichText::new(t("Pick your light on the left.")).color(DIM));
             if self.live.library().types().is_empty() {
-                if ui.button("Get more lights").on_hover_text("Yours is not there? Download ready-made lights from many makers.").clicked() {
+                if ui.button(t("Get more lights")).on_hover_text(t("Yours is not there? Download ready-made lights from many makers.")).clicked() {
                     self.more_lights();
                 }
             }
-            ui.label(RichText::new("Then drag it in the preview to where it hangs. The bottom edge is the audience.").color(DIM));
+            ui.label(RichText::new(t("Then drag it in the preview to where it hangs. The bottom edge is the audience.")).color(DIM));
             self.stage_list(ui);
             return;
         };
         let Some(p) = types.iter().flat_map(|t| &t.1).find(|p| p.id == f.profile).map(|p| (**p).clone()) else { return };
-        ui.label(crate::theme::title(title(&p)));
+        ui.label(crate::theme::title(shown(&p)));
         if p.modes.len() > 1 {
-            ComboBox::from_id_salt("mode").width(240.0).selected_text(p.mode_label(f.mode)).show_ui(ui, |ui| {
+            ComboBox::from_id_salt("mode").width(240.0).selected_text(mode_label(&p, f.mode)).show_ui(ui, |ui| {
                 for i in 0..p.modes.len() {
-                    ui.selectable_value(&mut f.mode, i, p.mode_label(i));
+                    ui.selectable_value(&mut f.mode, i, mode_label(&p, i));
                 }
             });
-            ui.label(RichText::new("Pick the mode the light itself is set to.").color(DIM));
+            ui.label(RichText::new(t("Pick the mode the light itself is set to.")).color(DIM));
         } else {
-            ui.label(RichText::new(p.mode_label(0)).color(DIM));
+            ui.label(RichText::new(mode_label(&p, 0)).color(DIM));
         }
         if !p.lights_up(f.mode) {
-            ui.label(RichText::new("In this mode Lichtwerk can't set brightness or colour. Pick another one if there is one.").color(ALERT));
+            ui.label(RichText::new(t("In this mode Lichtwerk can't set brightness or colour. Pick another one if there is one.")).color(ALERT));
         }
-        if p.manufacturer == "Own" && ui.button("Change this light type").clicked() && !self.refuse() {
+        if p.manufacturer == "Own" && ui.button(t("Change this light type")).clicked() && !self.refuse() {
             self.describe(&p, f.mode, true);
         }
         if let Some(c) = &p.comments {
-            ui.label(RichText::new("Notes on this light").color(DIM)).on_hover_text(c);
+            ui.label(RichText::new(t("Notes on this light")).color(DIM)).on_hover_text(c);
         }
-        let r = ui.add(TextEdit::singleline(&mut f.name).hint_text("Name").desired_width(120.0));
-        r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Name of the first light"));
-        number(ui, "How many", &mut f.count, 1..=512);
+        let r = ui.add(TextEdit::singleline(&mut f.name).hint_text(t("Name")).desired_width(120.0));
+        r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, t("Name of the first light")));
+        number(ui, t("How many"), &mut f.count, 1..=512);
         if p.per_pixel {
-            number(ui, "LEDs each", &mut f.pixels, 1..=512);
+            number(ui, t("LEDs each"), &mut f.pixels, 1..=512);
         }
         if !f.fixed {
             let n = p.modes[f.mode].footprint as u32 * f.pixels as u32 * f.count as u32;
@@ -375,23 +390,23 @@ impl App {
             (f.universe, f.address) = (u, a + 1);
         }
         let moved = ui.horizontal(|ui| {
-            number(ui, "Universe", &mut f.universe, 1..=LAST_UNIVERSE) | number(ui, "First address", &mut f.address, 1..=512)
+            number(ui, t("Universe"), &mut f.universe, 1..=LAST_UNIVERSE) | number(ui, t("First address"), &mut f.address, 1..=512)
         }).inner;
         f.fixed |= moved;
         self.patch.universe = f.universe;
         self.patch.form = Some(f);
         let Some((universe, address, n, problem)) = self.wanted(types) else { return };
         match &problem {
-            Some(e) => ui.label(RichText::new(capital(e)).color(ALERT)),
-            None => ui.label(RichText::new(format!("Channels {} to {}", address + 1, address as u32 + n)).color(DIM)),
+            Some(e) => ui.label(RichText::new(capital(&say(e))).color(ALERT)),
+            None => ui.label(RichText::new(tf!("Channels {} to {}", address + 1, address as u32 + n)).color(DIM)),
         };
         let Some(f) = &self.patch.form else { return };
         let count = f.count;
-        let label = if count == 1 { "Add light".into() } else { format!("Add {count} lights") };
+        let label = if count == 1 { t("Add light").into() } else { tf!("Add {count} lights") };
         if ui.add_enabled(problem.is_none(), egui::Button::new(label)).clicked() {
             let new = NewLights { profile: p, mode: f.mode, name: f.name.clone(), count, pixels: f.pixels, universe, address };
             let r = self.live.edit("Add lights", |s| s.add_lights(new));
-            if let Some(ids) = self.edited(r, if count == 1 { "Light added" } else { "Lights added" }) {
+            if let Some(ids) = self.edited(r, if count == 1 { t("Light added") } else { t("Lights added") }) {
                 self.patch.form = None;
                 self.selected = ids.into_iter().collect();
             }
@@ -401,25 +416,25 @@ impl App {
     fn light_form(&mut self, ui: &mut Ui) {
         if self.selected.len() > 1 {
             self.flush_light();
-            ui.label(crate::theme::title(format!("{} lights selected", self.selected.len())));
+            ui.label(crate::theme::title(tf!("{} lights selected", self.selected.len())));
             ui.horizontal(|ui| {
-                if ui.button("Line up").on_hover_text("In a row, evenly between the outermost two").clicked() {
+                if ui.button(t("Line up")).on_hover_text(t("In a row, evenly between the outermost two")).clicked() {
                     self.line_up();
                 }
                 self.turn_buttons(ui);
             });
             ui.horizontal(|ui| {
                 self.swap_button(ui);
-                if ui.button("Remove lights").clicked() {
+                if ui.button(t("Remove lights")).clicked() {
                     self.remove_lights();
                 }
             });
             let ids: Vec<Uuid> = self.selected.iter().copied().collect();
             let off = self.show.fixtures.iter().filter(|f| ids.contains(&f.id)).all(|f| f.disabled);
-            if ui.button(if off { "Use again" } else { "Take out of use" }).on_hover_text(OUT_OF_USE).clicked() {
+            if ui.button(if off { t("Use again") } else { t("Take out of use") }).on_hover_text(t(OUT_OF_USE)).clicked() {
                 self.set_in_use(&ids, off);
             }
-            ui.label(RichText::new("Drag them in the preview, or use the arrow keys.").color(DIM));
+            ui.label(RichText::new(t("Drag them in the preview, or use the arrow keys.")).color(DIM));
             return;
         }
         let id = self.selected.first().copied().unwrap_or_default();
@@ -432,19 +447,19 @@ impl App {
             self.patch.universe = stored.universe;
         }
         let mut f = self.patch.draft.take().unwrap_or_else(|| stored.clone());
-        let r = ui.add(TextEdit::singleline(&mut f.name).hint_text("Name").desired_width(120.0));
-        r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Light name"));
+        let r = ui.add(TextEdit::singleline(&mut f.name).hint_text(t("Name")).desired_width(120.0));
+        r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, t("Light name")));
         if let Some(p) = show.profiles.get(&f.profile) {
-            ui.label(RichText::new(title(p)).color(DIM));
+            ui.label(RichText::new(shown(p)).color(DIM));
             if p.modes.len() > 1 {
-                ComboBox::from_id_salt("light mode").width(240.0).selected_text(p.mode_label(f.mode)).show_ui(ui, |ui| {
+                ComboBox::from_id_salt("light mode").width(240.0).selected_text(mode_label(p, f.mode)).show_ui(ui, |ui| {
                     for i in 0..p.modes.len() {
                         ui.selectable_value(&mut f.mode, i, p.mode_label(i));
                     }
                 });
             }
             if p.per_pixel {
-                number(ui, "LEDs", &mut f.pixels, 1..=512);
+                number(ui, t("LEDs"), &mut f.pixels, 1..=512);
             }
         }
         if f.hue.is_some() {
@@ -452,9 +467,9 @@ impl App {
                 return;
             }
         } else {
-            number(ui, "Universe", &mut f.universe, 1..=LAST_UNIVERSE);
+            number(ui, t("Universe"), &mut f.universe, 1..=LAST_UNIVERSE);
             let mut address = f.address.saturating_add(1);
-            if number(ui, "Address", &mut address, 1..=512) {
+            if number(ui, t("Address"), &mut address, 1..=512) {
                 f.address = address.max(1) - 1;
             }
         }
@@ -462,20 +477,20 @@ impl App {
         if let Some(p) = &mut f.placement {
             let mut on = p.height_m.is_some();
             ui.horizontal(|ui| {
-                if ui.checkbox(&mut on, "Height").on_hover_text("Above the floor. Helps AI assistants to know the room.").changed() {
+                if ui.checkbox(&mut on, t("Height")).on_hover_text(t("Above the floor. Helps AI assistants to know the room.")).changed() {
                     p.height_m = on.then_some(3.0);
                 }
                 if let Some(h) = &mut p.height_m {
                     ui.add(DragValue::new(h).range(0.0..=100.0).speed(0.05).max_decimals(2).suffix(" m"))
-                        .widget_info(|| WidgetInfo::labeled(Role::SpinButton, true, "Height in metres"));
+                        .widget_info(|| WidgetInfo::labeled(Role::SpinButton, true, t("Height in metres")));
                 }
             });
             if head {
-                ui.checkbox(&mut p.pan_inverted, "Reverse pan");
+                ui.checkbox(&mut p.pan_inverted, t("Reverse pan"));
             }
         }
-        ui.checkbox(&mut f.ignores_master, "Ignore the master fader");
-        ui.checkbox(&mut f.disabled, "Out of use").on_hover_text(OUT_OF_USE);
+        ui.checkbox(&mut f.ignores_master, t("Ignore the master fader"));
+        ui.checkbox(&mut f.disabled, t("Out of use")).on_hover_text(t(OUT_OF_USE));
         let alike: BTreeSet<Uuid> = show.fixtures.iter().filter(|o| (o.profile, o.mode) == (stored.profile, stored.mode)).map(|o| o.id).collect();
         let turned = head || f.placement.as_ref().is_some_and(|p| !p.line.is_empty());
         self.patch.draft = Some(f);
@@ -483,14 +498,14 @@ impl App {
             if turned {
                 self.turn_buttons(ui);
             }
-            if ui.button("Remove light").clicked() {
+            if ui.button(t("Remove light")).clicked() {
                 self.patch.draft = None;
                 self.remove_lights();
             }
         });
         ui.horizontal(|ui| {
             self.swap_button(ui);
-            if alike.len() > 1 && ui.button(format!("Select all {}", alike.len())).on_hover_text("All lights of this type").clicked() {
+            if alike.len() > 1 && ui.button(tf!("Select all {}", alike.len())).on_hover_text(t("All lights of this type")).clicked() {
                 self.flush_light();
                 self.selected = alike;
             }
@@ -502,7 +517,7 @@ impl App {
     }
 
     fn swap_button(&mut self, ui: &mut Ui) {
-        if ui.button("Change type").on_hover_text("Another light hangs there? Places, presets and effects stay.").clicked() {
+        if ui.button(t("Change type")).on_hover_text(t("Another light hangs there? Places, presets and effects stay.")).clicked() {
             self.flush();
             self.patch.swap = Some(Swap::default());
         }
@@ -514,27 +529,27 @@ impl App {
         let ids: Vec<Uuid> = self.selected.iter().copied().collect();
         let which = match &ids[..] {
             [id] => self.show.fixtures.iter().find(|f| f.id == *id).map_or(String::new(), |f| f.name.clone()),
-            _ => format!("{} lights", ids.len()),
+            _ => tf!("{} lights", ids.len()),
         };
-        ui.label(crate::theme::title(format!("Change the type of {which}")));
+        ui.label(crate::theme::title(tf!("Change the type of {which}")));
         let mut go = false;
         if let Some((p, mode, leds)) = &mut s.to {
-            ui.label(title(p));
+            ui.label(shown(p));
             if p.modes.len() > 1 {
-                ComboBox::from_id_salt("new mode").width(240.0).selected_text(p.mode_label(*mode)).show_ui(ui, |ui| {
+                ComboBox::from_id_salt("new mode").width(240.0).selected_text(mode_label(p, *mode)).show_ui(ui, |ui| {
                     for i in 0..p.modes.len() {
-                        ui.selectable_value(mode, i, p.mode_label(i));
+                        ui.selectable_value(mode, i, mode_label(p, i));
                     }
                 });
-                ui.label(RichText::new("Pick the mode the light itself is set to.").color(DIM));
+                ui.label(RichText::new(t("Pick the mode the light itself is set to.")).color(DIM));
             } else {
-                ui.label(RichText::new(p.mode_label(0)).color(DIM));
+                ui.label(RichText::new(mode_label(p, 0)).color(DIM));
             }
             if p.per_pixel {
-                number(ui, "LEDs each", leds, 1..=512);
+                number(ui, t("LEDs each"), leds, 1..=512);
             }
             if !p.lights_up(*mode) {
-                ui.label(RichText::new("In this mode Lichtwerk can't set brightness or colour. Pick another one if there is one.").color(ALERT));
+                ui.label(RichText::new(t("In this mode Lichtwerk can't set brightness or colour. Pick another one if there is one.")).color(ALERT));
             }
             // Tried on a copy, so that nobody is surprised.
             if s.means.as_ref().is_none_or(|m| !Arc::ptr_eq(&m.0, &self.show) || (&m.1, m.2, m.3) != (&ids, *mode, *leds)) {
@@ -543,22 +558,22 @@ impl App {
             }
             let r = s.means.as_ref().map(|m| &m.4);
             match r {
-                Some(Ok(w)) => if let Some(n) = w.note() {
+                Some(Ok(w)) => if let Some(n) = note(w) {
                     ui.label(n);
                 },
-                Some(Err(e)) => drop(ui.label(RichText::new(capital(e)).color(ALERT))),
+                Some(Err(e)) => drop(ui.label(RichText::new(capital(&say(e))).color(ALERT))),
                 None => {}
             }
-            go = ui.add_enabled(matches!(r, Some(Ok(_))), egui::Button::new("Change")).clicked();
+            go = ui.add_enabled(matches!(r, Some(Ok(_))), egui::Button::new(t("Change"))).clicked();
         } else {
-            ui.label(RichText::new("Pick the new type on the left. Places, presets and effects stay.").color(DIM));
+            ui.label(RichText::new(t("Pick the new type on the left. Places, presets and effects stay.")).color(DIM));
         }
-        if ui.button("Cancel").clicked() {
+        if ui.button(t("Cancel")).clicked() {
             return;
         }
         if let (true, Some((p, mode, leds))) = (go, &s.to) {
             let r = self.live.edit("Change light type", |show| show.change_type(&ids, p.clone(), *mode, *leds));
-            if let Some(w) = self.edited(r, "Light type changed") {
+            if let Some(w) = self.edited(r, t("Light type changed")) {
                 if let Some(f) = self.show.fixtures.iter().find(|f| w.moved.contains(&f.id)) {
                     self.patch.universe = f.universe;
                 }
@@ -569,8 +584,8 @@ impl App {
     }
 
     fn turn_buttons(&mut self, ui: &mut Ui) {
-        for (label, by) in [("Turn left", 15.0), ("Turn right", -15.0)] {
-            if ui.button(label).clicked() {
+        for (label, by) in [(k("Turn left"), 15.0), (k("Turn right"), -15.0)] {
+            if ui.button(t(label)).clicked() {
                 self.flush();
                 let ids = self.selected.clone();
                 let r = self.live.edit("Turn lights", |s| {
@@ -609,10 +624,10 @@ impl App {
         }
         ui.horizontal(|ui| {
             if all.is_empty() {
-                ui.label(RichText::new("Universe 1").color(DIM));
+                ui.label(RichText::new(t("Universe 1")).color(DIM));
             }
             for u in all {
-                if ui.selectable_label(self.patch.universe == u, format!("Universe {u}")).clicked() {
+                if ui.selectable_label(self.patch.universe == u, tf!("Universe {u}")).clicked() {
                     self.patch.universe = u;
                     if let Some(f) = &mut self.patch.form {
                         (f.universe, f.fixed) = (u, true);
@@ -620,14 +635,14 @@ impl App {
                 }
             }
             if let Some(p) = show.patch_problems().first() {
-                ui.label(RichText::new(p).color(ALERT));
+                ui.label(RichText::new(say(p)).color(ALERT));
             }
         });
         let area = ui.available_rect_before_wrap();
         let cell = vec2((area.width() / COLS as f32).floor().max(6.0), ((area.height() - 4.0) / (512 / COLS) as f32).clamp(8.0, 30.0));
         let map = Rect::from_min_size(area.min, vec2(cell.x * COLS as f32, cell.y * (512 / COLS) as f32));
         let r = ui.interact(map, ui.scope_id().with("map"), Sense::click());
-        r.widget_info(|| WidgetInfo::labeled(Role::Group, true, "Channels"));
+        r.widget_info(|| WidgetInfo::labeled(Role::Group, true, t("Channels")));
         let p = ui.painter_at(area);
         p.rect_filled(map, 2, FRAME);
         let at = |c: u32| Rect::from_min_size(map.min + vec2((c % COLS) as f32 * cell.x, (c / COLS) as f32 * cell.y), cell);
@@ -674,12 +689,30 @@ impl App {
                 _ => {}
             }
         }
-        r.on_hover_text(who.map_or(format!("Channel {}, free", c + 1), |w| format!("Channel {}, {}", c + 1, w.1)));
+        r.on_hover_text(who.map_or(tf!("Channel {}, free", c + 1), |w| tf!("Channel {}, {}", c + 1, w.1)));
     }
 
     pub fn describing(&self) -> bool {
         self.patch.own.is_some()
     }
+}
+
+/// What [`lichtwerk_core::swap::Swapped::note`] says, put together in the language of the app.
+fn note(w: &lichtwerk_core::swap::Swapped) -> Option<String> {
+    let moved = match w.moved.len() {
+        0 => None,
+        1 => Some(t("1 light gets a new address, so set it on the light too.").to_string()),
+        n => Some(tf!("{n} lights get new addresses, so set them on the lights too.")),
+    };
+    let lost = match &w.lost[..] {
+        [] => None,
+        [one] => Some(say(one)),
+        [all @ .., last] => {
+            let (list, last) = (all.iter().map(|l| say(l)).collect::<Vec<_>>().join(", "), say(last));
+            Some(tf!("{list} and {last}"))
+        }
+    }.map(|l| tf!("Your presets use {l}, which the new type can't do."));
+    moved.into_iter().chain(lost).reduce(|a, b| format!("{a} {b}"))
 }
 
 pub fn capital(s: &str) -> String {

@@ -1,6 +1,6 @@
 //! Our own icons, drawn with a few lines so that they are sharp at any size.
 
-use crate::theme::*;
+use crate::{lang::t, theme::*};
 use eframe::egui::*;
 use std::f32::consts::TAU;
 
@@ -10,7 +10,7 @@ pub enum Icon { Bulb, Snow, Eye, Undo, Keep, List, Plug, Lock, Unlock, Folder, S
 /// A small cross that takes something away. Call `widget_info` on it to say what.
 pub fn cross(ui: &mut Ui) -> Response {
     let (r, k) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
-    k.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Remove"));
+    k.widget_info(|| WidgetInfo::labeled(Role::Button, true, t("Remove")));
     let on = k.hovered() || k.has_focus();
     if on {
         ui.painter().circle_filled(r.center(), 10.0, KEY);
@@ -19,7 +19,7 @@ pub fn cross(ui: &mut Ui) -> Response {
     let pen = Stroke::new(1.6, if on { TEXT } else { DIM });
     ui.painter().line_segment([c - vec2(d, d), c + vec2(d, d)], pen);
     ui.painter().line_segment([c - vec2(d, -d), c + vec2(d, -d)], pen);
-    k.on_hover_text("Remove")
+    k.on_hover_text(t("Remove"))
 }
 
 /// Draws an icon into a square around `at`; `s` is its side.

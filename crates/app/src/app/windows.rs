@@ -102,7 +102,7 @@ impl App {
 
     pub fn split_window(&mut self, window: Option<usize>, columns: usize) {
         if self.show.pages.is_empty() {
-            return self.tell("This show has no page yet. Make one in the Live tab first.".into(), true);
+            return self.tell(t("This show has no page yet. Make one in the Live tab first.").into(), true);
         }
         let columns = columns.clamp(1, MOST_COLUMNS);
         if window.is_none() {
@@ -135,7 +135,7 @@ impl App {
 
     pub fn new_live_window(&mut self) {
         if self.show.pages.is_empty() {
-            return self.tell("This show has no page yet. Make one in the Live tab first.".into(), true);
+            return self.tell(t("This show has no page yet. Make one in the Live tab first.").into(), true);
         }
         let shown = self.live.pages();
         // Most want to see another page there.
@@ -173,7 +173,7 @@ impl App {
         let front = self.front(ctx);
         match self.windows.panes.iter().position(|p| p.viewport() == front) {
             Some(i) => self.close_window(i),
-            None => self.tell("This is the main window. Quit closes Lichtwerk.".into(), false),
+            None => self.tell(t("This is the main window. Quit closes Lichtwerk.").into(), false),
         }
     }
 
@@ -230,9 +230,9 @@ impl App {
             let (id, preview) = (pane.viewport(), pane.preview);
             let page = if preview { None } else { self.other_pages().get(slots.start).copied() };
             let title = match page.and_then(|p| self.show.pages.get(p)) {
-                _ if preview => "Preview".to_string(),
-                Some(p) => format!("Live: {}", p.name),
-                None => "Live".into(),
+                _ if preview => t("Preview").to_string(),
+                Some(p) => tf!("Live: {}", p.name),
+                None => t("Live").into(),
             };
             let size = pane.start.map_or(if preview { [900.0, 560.0] } else { [760.0, 520.0] }, |s| [s[2], s[3]]);
             let mut b = ViewportBuilder::default().with_title(title).with_app_id(crate::ID).with_inner_size(size).with_min_inner_size([320.0, 240.0]).with_icon(crate::icon());
@@ -327,7 +327,7 @@ impl App {
                 let r = ComboBox::from_id_salt("page of this column").width(ui.available_width().min(200.0)).selected_text(&show.pages[at].name).show_ui(ui, |ui| for (i, p) in show.pages.iter().enumerate() {
                     ui.selectable_value(&mut to, i, &p.name);
                 }).response;
-                let name = if window == 1 { format!("Page {}", n + 1) } else { format!("Page {} in window {window}", n + 1) };
+                let name = if window == 1 { tf!("Page {}", n + 1) } else { tf!("Page {} in window {window}", n + 1) };
                 r.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, name.clone()));
                 // With an id of its own, or it would close the list of pages.
                 Popup::context_menu(&r).id(r.id.with("midi")).show(|ui| self.midi_menu(ui, Job::Page { page: show.pages[at].name.clone() }));
@@ -363,13 +363,13 @@ impl App {
         let show = self.show.clone();
         let mut pages = self.other_pages();
         let Some(at) = pages.get(slot).copied().filter(|p| *p < show.pages.len()) else {
-            ui.label("This show has no page for buttons yet.");
+            ui.label(t("This show has no page for buttons yet."));
             return;
         };
         ui.horizontal_wrapped(|ui| {
             for (i, p) in show.pages.iter().enumerate() {
                 let r = ui.selectable_label(i == at, &p.name);
-                r.widget_info(|| WidgetInfo::selected(Role::Button, true, i == at, format!("{} in window {}", p.name, window)));
+                r.widget_info(|| WidgetInfo::selected(Role::Button, true, i == at, tf!("{} in window {}", p.name, window)));
                 if r.clicked() && i != at {
                     pages[slot] = i;
                     self.live.show_also(pages.clone(), Some(p.fade));

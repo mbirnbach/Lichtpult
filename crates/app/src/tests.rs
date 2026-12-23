@@ -3008,3 +3008,46 @@ fn pulses_and_their_speed() {
     right(&mut h, "Frost");
     assert_eq!(hand(other("frostState")), Some(Value::State("linear".into())), "the slider ends the pulse");
 }
+
+/// Goes through the app in German, also with things that come from the engine.
+#[test]
+fn speaks_german() {
+    use crate::lang::{say, speak, t, Lang};
+    speak(Lang::German);
+    let dir = std::env::temp_dir().join(format!("lichtwerk-test-{}", Uuid::new_v4()));
+    let settings = dir.join("settings.json");
+    let (mut h, live) = harness(stage_show());
+    h.state_mut().as_mut().unwrap().welcome(Some(settings.clone()));
+    // Narrow windows are where long words hurt, and no step may push things around.
+    let palette = |h: &Harness<'static, Option<App>>| h.get_by_label("Neuer Effekt").rect();
+    click(&mut h, "Neuer Effekt");
+    click(&mut h, "Regenbogen");
+    let before = palette(&h);
+    click(&mut h, "Neue Sequenz");
+    h.run_steps(20);
+    assert_eq!(palette(&h).width(), before.width(), "the palette keeps its width");
+    let names: Vec<String> = live.show().presets.values().map(|p| p.name.clone()).collect();
+    assert!(names.contains(&"Regenbogen".into()) && names.contains(&"Neue Sequenz".into()), "{names:?}");
+    shot(&mut h, "german_sequence");
+    for tab in ["Design", "Live", "Patch"] {
+        click(&mut h, tab);
+        shot(&mut h, &format!("german_{tab}"));
+    }
+    // Sentences from elsewhere, with names in them and counted.
+    let e = live.edit("x", |s| { let i = s.fixtures[0].id; s.group_lights(&[i], "") }).unwrap_err();
+    assert_ne!(say(&e), e);
+    let twice = say(&format!("{e} (3x)"));
+    assert_eq!(twice, format!("{} (3x)", say(&e)));
+    assert_eq!(t("Clear"), "Zurücksetzen");
+    let sheet = live.show().patch_sheet_in(&|s| say(s));
+    assert!(sheet.windows(12).any(|w| w == b"(Universum 1"), "the printed list too");
+    // Back to English at once, and still after a restart.
+    click(&mut h, "Ansicht");
+    click(&mut h, "English");
+    h.get_by_label("New effect");
+    assert_eq!(crate::lang::chosen(&settings), Some(Lang::English));
+    click(&mut h, "View");
+    click(&mut h, "Deutsch");
+    assert_eq!(crate::lang::chosen(&settings), Some(Lang::German));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

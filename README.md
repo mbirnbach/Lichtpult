@@ -8,6 +8,8 @@
 <p align="center"><b>Stage lighting that shows you what you get.</b><br>
 Free and open, for Linux, macOS and Windows.</p>
 
+<p align="center"><a href="README.de.md">Deutsch</a></p>
+
 ![Clicking through the looks of a show: the lights on the stage plan change with every click](docs/pictures/live.webp)
 
 Lichtwerk controls stage lights over DMX. You see your stage on the screen, with every light where it
@@ -84,10 +86,10 @@ Nothing is sent to your lights until you add them under Connections.
 
 ## Read on
 
-- **To use it:** [user guide](docs/guide.md), [what works](docs/features.md)
+- **To use it:** [manual](docs/manual/en.md), also [as a PDF to print](site/src/static/manual/lichtwerk-manual.pdf); [reference of every function](docs/guide.md), [what works](docs/features.md)
 - **Coming from Lightkey:** [comparison, point by point](docs/lightkey-parity.md)
 - **To work on it:** [how it is built](docs/architecture.md), [the Lightkey format](docs/lightkey-format.md),
-  [packages and releases](packaging/README.md)
+  [packages and releases](packaging/README.md), [translations](crates/app/lang/README.md)
 
 `cargo test` runs the tests. With `LIGHTKEY_PROJECTS=/path/to/folder`, they also open your own projects.
 

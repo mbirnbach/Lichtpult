@@ -707,9 +707,14 @@ fn follows_a_shared_beat() {
         let mut b = band.lock().unwrap();
         (b.peers, b.bpm, b.beat) = (1, 128.0, 1002.5);
     }
-    frames();
-    let (bpm, beat) = live.read(|e| (e.bpm, e.beat(live.now())));
-    assert!(bpm == 128.0 && (beat.rem_euclid(4.0) - 2.5).abs() < 0.2 && beat < 10.0, "{bpm} {beat}");
+    // A busy computer takes a while, and then the beat has moved on since the last frame.
+    let start = std::time::Instant::now();
+    loop {
+        let (bpm, beat) = live.read(|e| (e.bpm, e.beat(live.now())));
+        if bpm == 128.0 && (beat.rem_euclid(4.0) - 2.5).abs() < 0.2 && beat < 10.0 { break }
+        assert!(start.elapsed() < Duration::from_secs(5), "{bpm} {beat}");
+        std::thread::sleep(Duration::from_millis(7));
+    }
     // Nobody here changes the tempo of the music.
     assert!(live.apply(Command::Tap).is_err() && ask(json!({ "bpm": 60 })).1.contains("Ableton Link"));
     assert_eq!(offers().len(), 2);

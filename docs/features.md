@@ -15,6 +15,7 @@
 | Cuelists by hand, by hold time or with a crossfade slider, pause, repeat, groups of cues | |
 | Keys of the computer for cues, presets, pages and more, also from Lightkey projects | |
 | Going on where a show was left after a restart, cues for the start and the end of a show | |
+| English and German: app, manual (website and PDF), printed list of lights | Texts for scripts and AI over MCP are English only |
 | Locking with a password, full screen, playing from the keyboard, Live pages and preview in windows of their own, up to four Live pages side by side | |
 | MIDI controllers with feedback and a Shift button, several sets of controls, also as files for other shows, sending MIDI, MIDI clock, Ableton Link, VirtualDJ (OS2L), clips for Ableton Live, Lightkey's Live Triggers | MIDI time code |
 | DMX monitor and a log of everything controllers and other programs send, with what it did | |

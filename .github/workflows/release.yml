@@ -61,7 +61,8 @@ jobs:
           sudo apt-get install -y $LINUX_LIBRARIES mesa-vulkan-drivers
           sudo apt-get install -y "linux-modules-extra-$(uname -r)" && sudo modprobe snd-seq && sudo chmod a+rw /dev/snd/seq || echo "::notice::No MIDI here, so its test is left out."
       - run: rustup toolchain install $RUSTUP_TOOLCHAIN --profile minimal
-      - run: cargo test --workspace --locked --no-fail-fast
+      # The show runs in real time, so tests that share too few processors get in each other's way.
+      - run: cargo test --workspace --locked --no-fail-fast -- --test-threads=2
 
   linux:
     name: Linux packages

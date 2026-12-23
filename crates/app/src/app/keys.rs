@@ -57,21 +57,24 @@ impl App {
         let Some((key, m)) = downs(ctx).into_iter().find(|k| k.0 != Key::Escape) else { return };
         let Some(job) = self.learning.clone() else { return };
         let Some(key) = name(key, m) else {
-            return self.tell("This key has a job already. Take another, without Cmd or Ctrl.".into(), true);
+            return self.tell(t("This key has a job already. Take another, without Cmd or Ctrl.").into(), true);
         };
         match lichtwerk_live::midi::shortcut(&self.show, job, key) {
             Ok(k) => {
                 self.midi.learn(false);
                 self.learning = None;
                 self.flush();
-                let done = format!("Key {} controls {}", k.key, self.job_name(&k.action));
+                let done = tf!("Key {} controls {}", k.key, self.job_name(&k.action));
                 let r = self.live.edit("Assign key", |s| {
                     s.bind_key(k);
                     Ok(())
                 });
                 self.edited(r, &done);
             }
-            Err(e) => self.tell(format!("Not assigned: {e}"), true),
+            Err(e) => {
+                let e = say(&e);
+                self.tell(tf!("Not assigned: {e}"), true);
+            }
         }
     }
 
@@ -100,12 +103,12 @@ impl App {
                     _ => drop(ui.label("")),
                 }
                 let x = crate::icons::cross(ui);
-                x.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Remove key {}", k.key)));
+                x.widget_info(|| WidgetInfo::labeled(Role::Button, true, tf!("Remove key {}", k.key)));
                 if x.clicked() {
                     self.remove_key(k);
                 } else if new != *k {
                     let r = self.live.edit("Change key", |s| {
-                        *s.keys.get_mut(i).ok_or("it is gone")? = new;
+                        *s.keys.get_mut(i).ok_or(t("it is gone"))? = new;
                         Ok(())
                     });
                     self.edited(r, "");

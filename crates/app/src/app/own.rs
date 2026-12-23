@@ -1,6 +1,7 @@
 //! The window for describing a light type, or changing and copying one.
 
 use super::{patch::{capital, title}, *};
+use crate::{lang::{self, say, t, tx}, tf};
 use lichtwerk_core::extra::HOLD;
 use lichtwerk_core::own::{gradual, label, meanings, Own, Part, Slot, KEPT, PARTS};
 
@@ -24,9 +25,9 @@ fn section(ui: &mut Ui, kind: &str, at: &str, s: &mut Slot) -> bool {
     let mut gone = false;
     ui.horizontal(|ui| {
         ui.add_space(32.0);
-        named(ui.add(DragValue::new(&mut s.from)), "from");
-        ui.label("to");
-        named(ui.add(DragValue::new(&mut s.to)), "to");
+        named(ui.add(DragValue::new(&mut s.from)), t("from"));
+        ui.label(t("to"));
+        named(ui.add(DragValue::new(&mut s.to)), t("to"));
         let wheel = kind.starts_with("color_wheel");
         let gobos = matches!(kind, "gobo" | "gobo2");
         // What goes by a name or colour of its own, as one choice among the rest.
@@ -34,22 +35,22 @@ fn section(ui: &mut Ui, kind: &str, at: &str, s: &mut Slot) -> bool {
         let two = s.what.contains('/');
         let shakes = s.what.starts_with("shake:");
         let own: &[(&str, bool, &str)] = if wheel {
-            &[("Colour", !two, "#ff0000"), ("Two colours", two, "#ff0000/#0000ff")]
+            &[(lang::k("Colour"), !two, "#ff0000"), (lang::k("Two colours"), two, "#ff0000/#0000ff")]
         } else if gobos {
-            &[("Gobo", !shakes, "Gobo"), ("Gobo, shaking", shakes, "shake:Gobo")]
+            &[(lang::k("Gobo"), !shakes, "Gobo"), (lang::k("Gobo, shaking"), shakes, "shake:Gobo")]
         } else if kind == "prism" {
-            &[("Prism", true, "Prism")]
+            &[(lang::k("Prism"), true, "Prism")]
         } else if kind == "own" {
-            &[("Choice", true, "Program 1")]
+            &[(lang::k("Choice"), true, "Program 1")]
         } else if kind == "command" {
-            &[("Another command", true, "Reset")]
+            &[(lang::k("Another command"), true, "Reset")]
         } else {
             &[]
         };
-        let shown = fixed.map(|m| m.1).or(own.iter().find(|o| o.1).map(|o| o.0)).unwrap_or("Choose");
-        let r = ComboBox::from_id_salt("what").width(150.0).selected_text(shown).show_ui(ui, |ui| {
+        let shown = fixed.map(|m| m.1).or(own.iter().find(|o| o.1).map(|o| o.0)).unwrap_or(lang::k("Choose"));
+        let r = ComboBox::from_id_salt("what").width(150.0).selected_text(t(shown)).show_ui(ui, |ui| {
             for (l, on, first) in own {
-                if ui.selectable_label(fixed.is_none() && *on, *l).clicked() && (fixed.is_some() || !*on) {
+                if ui.selectable_label(fixed.is_none() && *on, t(l)).clicked() && (fixed.is_some() || !*on) {
                     // A gobo keeps its name when it starts to shake.
                     let name = if fixed.is_none() && gobos { s.what.trim_start_matches("shake:") } else { "" };
                     s.what = match name {
@@ -60,10 +61,10 @@ fn section(ui: &mut Ui, kind: &str, at: &str, s: &mut Slot) -> bool {
                 }
             }
             for (k, l) in meanings(kind) {
-                ui.selectable_value(&mut s.what, k.to_string(), *l);
+                ui.selectable_value(&mut s.what, k.to_string(), t(l));
             }
         });
-        named(r.response, "what");
+        named(r.response, t("what"));
         if fixed.is_none() && wheel {
             let mut colors: Vec<Color32> = s.what.split('/').map(hex).collect();
             let mut changed = false;
@@ -75,12 +76,12 @@ fn section(ui: &mut Ui, kind: &str, at: &str, s: &mut Slot) -> bool {
             }
         } else if fixed.is_none() && !own.is_empty() {
             let mut name = s.what.trim_start_matches("shake:").to_string();
-            let hint = if gobos { "Words such as stars, beams or dots choose the picture" } else if kind == "own" { "Name, such as Rainbow" } else if kind == "command" { "Name, such as Reset" } else { "Name, such as 3 sides" };
+            let hint = if gobos { t("Words such as stars, beams or dots choose the picture") } else if kind == "own" { t("Name, such as Rainbow") } else if kind == "command" { t("Name, such as Reset") } else { t("Name, such as 3 sides") };
             let r = ui.add(TextEdit::singleline(&mut name).desired_width(120.0)).on_hover_text(hint);
             if r.changed() {
                 s.what = if shakes { format!("shake:{name}") } else { name.clone() };
             }
-            named(r, "name");
+            named(r, t("name"));
             if gobos {
                 let (r, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
                 crate::gobo::draw(ui.painter(), r.center(), 10.0, &name, Color32::WHITE);
@@ -88,24 +89,24 @@ fn section(ui: &mut Ui, kind: &str, at: &str, s: &mut Slot) -> bool {
         }
         if kind == "own" && fixed.is_none() {
             let mut more = s.span.is_some();
-            if ui.checkbox(&mut more, "More or less").on_hover_text("These values go from less to more, such as from slow to fast").changed() {
+            if ui.checkbox(&mut more, t("More or less")).on_hover_text(t("These values go from less to more, such as from slow to fast")).changed() {
                 s.span = more.then_some((0.0, 1.0));
                 s.falls &= more;
             }
         }
         if kind == "own" && (fixed.is_some() || s.span.is_some()) {
-            ui.checkbox(&mut s.falls, "Backwards").on_hover_text("From more to less, such as from fast to slow");
+            ui.checkbox(&mut s.falls, tx("Backwards", "values")).on_hover_text(t("From more to less, such as from fast to slow"));
         }
         if kind == "command" {
             let mut secs = s.span.map_or(HOLD, |p| p.0);
-            let r = ui.add(DragValue::new(&mut secs).range(0.1..=30.0).max_decimals(1).suffix(" s")).on_hover_text("How long to send it. The manual says how long the light needs.");
+            let r = ui.add(DragValue::new(&mut secs).range(0.1..=30.0).max_decimals(1).suffix(" s")).on_hover_text(t("How long to send it. The manual says how long the light needs."));
             if r.changed() {
                 s.span = Some((secs, secs));
             }
-            named(r, "seconds");
+            named(r, t("seconds"));
         }
         if gradual(&s.what) {
-            let text = match s.what.as_str() { "vector" => "Slow to fast", "angle" => "Backwards", _ => "Fast to slow" };
+            let text = match s.what.as_str() { "vector" => t("Slow to fast"), "angle" => tx("Backwards", "values"), _ => t("Fast to slow") };
             ui.checkbox(&mut s.falls, text);
         }
         gone = crate::icons::cross(ui).clicked();
@@ -123,11 +124,11 @@ impl App {
         match Own::read(p, mode) {
             Ok(mut own) => {
                 if !change {
-                    own.name = format!("{} copy", title(p));
+                    own.name = tf!("{} copy", title(p));
                 }
                 self.patch.own = Some(Describe { own, change: change.then_some(p.id), problem: None });
             }
-            Err(e) => self.tell(capital(&e), true),
+            Err(e) => self.tell(capital(&say(&e)), true),
         }
     }
 
@@ -137,19 +138,19 @@ impl App {
         let r = crate::theme::modal(Id::unique("own")).show(ctx, |ui| {
             ui.set_width(620.0);
             let own = &mut d.own;
-            ui.label(crate::theme::title(if d.change.is_some() { "Change a light type" } else { "Describe a light" }));
-            ui.label(RichText::new("List its channels in the order of its manual, for the mode it is set to.").color(DIM));
-            let name = ui.add(TextEdit::singleline(&mut own.name).hint_text("Name, such as Stage Par 64").desired_width(f32::INFINITY));
-            name.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Light type name"));
+            ui.label(crate::theme::title(if d.change.is_some() { t("Change a light type") } else { t("Describe a light") }));
+            ui.label(RichText::new(t("List its channels in the order of its manual, for the mode it is set to.")).color(DIM));
+            let name = ui.add(TextEdit::singleline(&mut own.name).hint_text(t("Name, such as Stage Par 64")).desired_width(f32::INFINITY));
+            name.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, t("Light type name")));
             if own.name.is_empty() && ui.memory(|m| m.focused().is_none()) {
                 name.request_focus();
             }
             ui.horizontal(|ui| {
                 let several = own.heads > 1;
-                if ui.radio(!own.per_pixel && !several, "One lamp").clicked() {
+                if ui.radio(!own.per_pixel && !several, t("One lamp")).clicked() {
                     (own.per_pixel, own.heads) = (false, 1);
                 }
-                if ui.radio(several, "Several heads or LEDs").clicked() && !several {
+                if ui.radio(several, t("Several heads or LEDs")).clicked() && !several {
                     (own.per_pixel, own.heads) = (false, 4);
                     // Colours are what differs most often.
                     let color = |p: &Part| matches!(p.kind.as_str(), "red" | "green" | "blue" | "white" | "amber" | "uv" | "warm_white" | "cool_white" | "lime");
@@ -157,27 +158,27 @@ impl App {
                         own.parts.iter_mut().for_each(|p| p.each = color(p));
                     }
                 }
-                if ui.radio(own.per_pixel, "LED strip").on_hover_text("Every LED has these channels. You say how many LEDs when you add it.").clicked() {
+                if ui.radio(own.per_pixel, t("LED strip")).on_hover_text(t("Every LED has these channels. You say how many LEDs when you add it.")).clicked() {
                     (own.per_pixel, own.heads) = (true, 1);
                 }
             });
             if own.heads > 1 {
                 ui.horizontal(|ui| {
                     let r = ui.add(DragValue::new(&mut own.heads).range(2..=512));
-                    r.widget_info(|| WidgetInfo::labeled(Role::SpinButton, true, "Heads"));
-                    ui.label("heads,");
+                    r.widget_info(|| WidgetInfo::labeled(Role::SpinButton, true, t("Heads")));
+                    ui.label(t("heads,"));
                     let mut wide = if own.columns == 0 { own.heads } else { own.columns };
                     let r = ui.add(DragValue::new(&mut wide).range(1..=own.heads));
-                    r.widget_info(|| WidgetInfo::labeled(Role::SpinButton, true, "Side by side"));
+                    r.widget_info(|| WidgetInfo::labeled(Role::SpinButton, true, t("Side by side")));
                     if r.changed() {
                         own.columns = if wide < own.heads { wide } else { 0 };
                     }
-                    ui.label("side by side");
+                    ui.label(t("side by side"));
                     if own.columns > 1 && own.columns < own.heads {
-                        ui.checkbox(&mut own.snake, "Every second row runs backwards");
+                        ui.checkbox(&mut own.snake, t("Every second row runs backwards"));
                     }
                 });
-                ui.label(RichText::new("Say whose each channel is. Those of every head come once per head, one head after the other.").color(DIM));
+                ui.label(RichText::new(t("Say whose each channel is. Those of every head come once per head, one head after the other.")).color(DIM));
             }
             let (mut gone, mut swap) = (None, None);
             let offsets = own.offsets();
@@ -190,66 +191,66 @@ impl App {
                         ui.horizontal(|ui| {
                             let r = ui.add_sized([24.0, 20.0], Label::new(RichText::new(&number).color(DIM)));
                             if step > 0 {
-                                r.on_hover_text(format!("Then {}, {} and so on, for the next heads", at + step + 1, at + 2 * step + 1));
+                                r.on_hover_text(tf!("Then {}, {} and so on, for the next heads", at + step + 1, at + 2 * step + 1));
                             }
-                            let r = ComboBox::from_id_salt("part").width(170.0).selected_text(label(&part.kind)).show_ui(ui, |ui| {
+                            let r = ComboBox::from_id_salt("part").width(170.0).selected_text(t(label(&part.kind))).show_ui(ui, |ui| {
                                 for (k, l) in PARTS {
-                                    if ui.selectable_label(part.kind == *k, *l).clicked() && part.kind != *k {
+                                    if ui.selectable_label(part.kind == *k, t(l)).clicked() && part.kind != *k {
                                         *part = Part { each: part.each, only: std::mem::take(&mut part.only), ..Part::new(k) };
                                     }
                                 }
                             });
-                            r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, format!("Channel {number}")));
+                            r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, tf!("Channel {number}")));
                             if part.kind == "own" {
-                                let r = ui.add(TextEdit::singleline(&mut part.name).hint_text("Its name").desired_width(130.0));
-                                r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, format!("Channel {number} name")));
+                                let r = ui.add(TextEdit::singleline(&mut part.name).hint_text(t("Its name")).desired_width(130.0));
+                                r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, tf!("Channel {number} name")));
                             }
                             if matches!(part.kind.as_str(), "fixed" | "own" | "command") {
-                                ui.label(if part.kind == "fixed" { "stays at" } else { "else at" });
+                                ui.label(if part.kind == "fixed" { t("stays at") } else { t("else at") });
                                 let r = ui.add(DragValue::new(&mut part.value));
-                                r.widget_info(|| WidgetInfo::labeled(Role::SpinButton, true, format!("Channel {number} stays at")));
+                                r.widget_info(|| WidgetInfo::labeled(Role::SpinButton, true, tf!("Channel {number} stays at")));
                             }
                             if part.kind == KEPT {
-                                ui.label(RichText::new("has no words here and works as before").color(DIM));
+                                ui.label(RichText::new(t("has no words here and works as before")).color(DIM));
                             }
                             if let ("zoom", [s]) = (part.kind.as_str(), &mut part.slots[..]) {
                                 let mut span = s.span.unwrap_or((10.0, 60.0));
                                 let a = ui.add(DragValue::new(&mut span.0).range(0.0..=180.0).max_decimals(1).suffix("°")).changed();
-                                ui.label("to");
+                                ui.label(t("to"));
                                 if ui.add(DragValue::new(&mut span.1).range(0.0..=180.0).max_decimals(1).suffix("°")).changed() || a {
                                     s.span = Some(span);
                                 }
                             }
                             if heads > 1 {
                                 let shown = match &part.only[..] {
-                                    _ if part.each => "Every head".to_string(),
-                                    [] => "Whole light".into(),
-                                    [n] => format!("Only head {}", n + 1),
-                                    many => format!("Heads {}", many.iter().map(|n| (n + 1).to_string()).collect::<Vec<_>>().join(", ")),
+                                    _ if part.each => t("Every head").to_string(),
+                                    [] => t("Whole light").into(),
+                                    [n] => tf!("Only head {}", n + 1),
+                                    many => tf!("Heads {}", many.iter().map(|n| (n + 1).to_string()).collect::<Vec<_>>().join(", ")),
                                 };
                                 let r = ComboBox::from_id_salt("whose").width(120.0).truncate().selected_text(shown).show_ui(ui, |ui| {
-                                    if ui.selectable_label(!part.each && part.only.is_empty(), "Whole light").clicked() {
+                                    if ui.selectable_label(!part.each && part.only.is_empty(), t("Whole light")).clicked() {
                                         (part.each, part.only) = (false, vec![]);
                                     }
-                                    if ui.selectable_label(part.each, "Every head").clicked() {
+                                    if ui.selectable_label(part.each, t("Every head")).clicked() {
                                         (part.each, part.only) = (true, vec![]);
                                     }
                                     for n in 0..heads {
-                                        if ui.selectable_label(!part.each && part.only == [n], format!("Only head {}", n + 1)).clicked() {
+                                        if ui.selectable_label(!part.each && part.only == [n], tf!("Only head {}", n + 1)).clicked() {
                                             (part.each, part.only) = (false, vec![n]);
                                         }
                                     }
                                 });
-                                r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, format!("Whose is channel {number}")));
+                                r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, tf!("Whose is channel {number}")));
                             }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if crate::icons::cross(ui).clicked() {
                                     gone = Some(i);
                                 }
-                                if ui.add_enabled(i < last, egui::Button::new("↓").small()).on_hover_text("One place down").clicked() {
+                                if ui.add_enabled(i < last, egui::Button::new("↓").small()).on_hover_text(t("One place down")).clicked() {
                                     swap = Some(i);
                                 }
-                                if ui.add_enabled(i > 0, egui::Button::new("↑").small()).on_hover_text("One place up").clicked() {
+                                if ui.add_enabled(i > 0, egui::Button::new("↑").small()).on_hover_text(t("One place up")).clicked() {
                                     swap = Some(i - 1);
                                 }
                             });
@@ -257,7 +258,7 @@ impl App {
                         if !meanings(&part.kind).is_empty() {
                             let mut out = None;
                             for (n, s) in part.slots.iter_mut().enumerate() {
-                                if ui.push_id(n, |ui| section(ui, &part.kind, &format!("Channel {number}, line {}", n + 1), s)).inner {
+                                if ui.push_id(n, |ui| section(ui, &part.kind, &tf!("Channel {number}, line {}", n + 1), s)).inner {
                                     out = Some(n);
                                 }
                             }
@@ -267,9 +268,9 @@ impl App {
                             ui.horizontal(|ui| {
                                 ui.add_space(32.0);
                                 let full = part.slots.last().is_some_and(|s| s.to == 255);
-                                let r = ui.add_enabled(!full, egui::Button::new("Add values").small());
-                                r.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Add values to channel {number}")));
-                                if r.on_disabled_hover_text("The last line goes up to 255 already").clicked() {
+                                let r = ui.add_enabled(!full, egui::Button::new(t("Add values")).small());
+                                r.widget_info(|| WidgetInfo::labeled(Role::Button, true, tf!("Add values to channel {number}")));
+                                if r.on_disabled_hover_text(t("The last line goes up to 255 already")).clicked() {
                                     part.add_slot();
                                 }
                             });
@@ -283,36 +284,41 @@ impl App {
                 own.parts.swap(i, i + 1);
             }
             ui.horizontal(|ui| {
-                if ui.button("Add channel").clicked() {
+                if ui.button(t("Add channel")).clicked() {
                     // The next colour is the likeliest guess.
                     let next = ["red", "green", "blue", "white"].iter().find(|k| !own.parts.iter().any(|p| p.kind == **k)).unwrap_or(&"fixed");
                     let each = own.heads > 1 && own.parts.last().is_some_and(|p| p.each);
                     own.parts.push(Part { each, ..Part::new(next) });
                 }
                 let n = own.footprint();
-                let n = if n == 1 { "1 channel".to_string() } else { format!("{n} channels") };
-                ui.label(RichText::new(if own.per_pixel { format!("{n} per LED") } else { format!("{n} in all") }).color(DIM));
+                let text = match (own.per_pixel, n) {
+                    (true, 1) => t("1 channel per LED").to_string(),
+                    (true, _) => tf!("{n} channels per LED"),
+                    (false, 1) => t("1 channel in all").to_string(),
+                    (false, _) => tf!("{n} channels in all"),
+                };
+                ui.label(RichText::new(text).color(DIM));
             });
             let has = |k: &str| own.parts.iter().any(|p| p.kind == k);
-            for (k, label, v) in [("pan", "Pan range", &mut own.pan), ("tilt", "Tilt range", &mut own.tilt)] {
+            for (k, label, v) in [("pan", lang::k("Pan range"), &mut own.pan), ("tilt", lang::k("Tilt range"), &mut own.tilt)] {
                 if has(k) {
                     ui.horizontal(|ui| {
                         ui.add(DragValue::new(v).range(1.0..=1080.0).suffix("°"));
-                        ui.label(label);
+                        ui.label(t(label));
                     });
                 }
             }
             if let Some(e) = &d.problem {
-                ui.label(RichText::new(capital(e)).color(ALERT));
+                ui.label(RichText::new(capital(&say(e))).color(ALERT));
             }
             ui.horizontal(|ui| {
-                if ui.button(if d.change.is_some() { "Save changes" } else { "Use this light" }).clicked() {
+                if ui.button(if d.change.is_some() { t("Save changes") } else { t("Use this light") }).clicked() {
                     match own.build() {
                         Ok(p) => done = Some(p),
                         Err(e) => d.problem = Some(e),
                     }
                 }
-                cancel = ui.button("Cancel").clicked();
+                cancel = ui.button(t("Cancel")).clicked();
             });
         });
         match (done, d.change) {
@@ -324,7 +330,7 @@ impl App {
             }
             (Some(p), None) => {
                 if let Err(e) = self.live.library().add(vec![p.clone()]) {
-                    self.message = Some((capital(&e), true, Instant::now()));
+                    self.message = Some((capital(&say(&e)), true, Instant::now()));
                 }
                 self.choose_type(&p);
             }
@@ -335,10 +341,15 @@ impl App {
 
     fn correct(&mut self, p: Profile) -> Result<(), String> {
         self.flush();
-        let mut text = "Light type changed".to_string();
+        let mut text = t("Light type changed").to_string();
         if self.show.profiles.contains_key(&p.id) {
             let done = self.live.edit("Change light type", |s| s.correct_type(p.clone()))?;
             if let Some(n) = done.note() {
+                // Two sentences of their own, so each is said by itself.
+                let n = match n.find(" Your presets use ") {
+                    Some(i) => format!("{} {}", say(&n[..i]), say(&n[i + 1..])),
+                    None => say(&n),
+                };
                 text = format!("{text}. {n}");
             }
         }

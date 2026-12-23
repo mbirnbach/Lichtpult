@@ -110,7 +110,7 @@ impl App {
         };
         let mut all: Vec<(Uuid, Modifier)> = self.page_sliders(&show, self.live.page()).iter().map(|s| (s.1.id, s.2)).collect();
         if all.is_empty() {
-            return self.tell("There are no sliders on this page".into(), false);
+            return self.tell(t("There are no sliders on this page").into(), false);
         }
         // From one that has its own, only these. A frame has no spot itself.
         if all.iter().any(|s| Some(s.0) == of) && self.spot_slider.is_none_or(|s| Some(s.0) == of) {
@@ -250,7 +250,7 @@ impl App {
     pub fn group_row(&mut self, ui: &mut Ui, r: Rect, g: &lichtwerk_core::list::CueGroup, on: Option<&str>) -> Response {
         let open = !self.closed.contains(&g.id);
         let k = ui.interact(r, ui.scope_id().with(("cue group", g.id)), Sense::click());
-        k.widget_info(|| WidgetInfo::selected(Role::Button, true, open, format!("Group {}", g.name)));
+        k.widget_info(|| WidgetInfo::selected(Role::Button, true, open, tf!("Group {}", g.name)));
         ui.painter().rect_filled(r, 4, if k.hovered() { KEY } else { FRAME });
         let c = r.left_center() + vec2(12.0, 0.0);
         let tip = if open { [vec2(-5.0, -3.0), vec2(5.0, -3.0), vec2(0.0, 4.0)] } else { [vec2(-3.0, -5.0), vec2(4.0, 0.0), vec2(-3.0, 5.0)] };
@@ -260,7 +260,7 @@ impl App {
         // Closed, it still tells what is on in it.
         let (text, color) = match on.filter(|_| !open) {
             Some(name) => (name.to_string(), Color32::WHITE),
-            None => (if g.cues.len() == 1 { "1 cue".into() } else { format!("{} cues", g.cues.len()) }, DIM),
+            None => (if g.cues.len() == 1 { t("1 cue").into() } else { tf!("{} cues", g.cues.len()) }, DIM),
         };
         label_in(ui, inside.with_min_x(inside.right() - 140.0), &text, color, Align2::RIGHT_CENTER);
         k
