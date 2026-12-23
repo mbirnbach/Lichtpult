@@ -153,6 +153,11 @@ struct Hands<'a> {
     sealed: Vec<([u8; 8], Vec<u8>)>,
 }
 
+/// Nobody listens at that port. Windows has another word for it.
+fn nobody_there(e: &io::Error) -> bool {
+    matches!(e.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::ConnectionReset)
+}
+
 impl Hands<'_> {
     fn plain(&mut self, kind: u8, data: &[u8]) -> Vec<u8> {
         self.number += 1;
@@ -165,7 +170,8 @@ impl Hands<'_> {
         let mut b = vec![0; 1 << 14];
         while Instant::now() < self.until {
             let p = packet(self)?;
-            self.socket.send(&p)?;
+            // The answer to the last one can come up here, and this one stays behind.
+            self.socket.send(&p).or_else(|e| if nobody_there(&e) { self.socket.send(&p) } else { Err(e) }).or_else(|e| if nobody_there(&e) { Ok(0) } else { Err(e) })?;
             let again = Instant::now() + wait;
             wait *= 2;
             while Instant::now() < again.min(self.until) {
@@ -174,6 +180,8 @@ impl Hands<'_> {
                 let n = match self.socket.recv(&mut b) {
                     Ok(n) => n,
                     Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) => continue,
+                    // The other side is not ready yet. We ask again.
+                    Err(e) if nobody_there(&e) => continue,
                     Err(e) => return Err(e),
                 };
                 for r in records(&b[..n]) {
@@ -390,6 +398,20 @@ pub(crate) mod tests {
         let _ = server.wait();
         r.unwrap();
         assert!(got.contains("message 0\nmessage 1\nmessage 2\n"), "{got:?}");
+    }
+
+    #[test]
+    fn waits_for_one_that_is_late() {
+        let port = UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let key: Vec<u8> = (0..16).collect();
+        let early = std::thread::spawn(move || Stream::connect(SocketAddr::from(([127, 0, 0, 1], port)), b"me", &key).map(drop));
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!early.is_finished(), "gave up although there is time");
+        let Some(mut server) = openssl(port, "000102030405060708090a0b0c0d0e0f") else { return };
+        let r = early.join().unwrap();
+        let _ = server.kill();
+        let _ = server.wait();
+        r.unwrap();
     }
 
     #[test]

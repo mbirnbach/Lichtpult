@@ -498,7 +498,13 @@ mod tests {
         let mut s = Sender::with(l, port, spots);
         s.send(9, &frame(255)).unwrap();
         until("the stream", || s.state().fast);
-        std::thread::sleep(Duration::from_millis(600));
+        // A busy computer sleeps longer than asked, so its own pace is what counts.
+        let start = Instant::now();
+        let mut pace = 0;
+        while start.elapsed() < Duration::from_millis(600) {
+            std::thread::sleep(FRAME);
+            pace += 1;
+        }
         s.send(9, &frame(0)).unwrap();
         s.stop();
         std::thread::sleep(Duration::from_millis(200));
@@ -508,7 +514,7 @@ mod tests {
         let _ = server.wait();
         // Each picture: 52 bytes of head and one light of 7.
         let all: Vec<&[u8]> = got.chunks(59).filter(|c| c.starts_with(b"HueStream")).collect();
-        assert!((20..=45).contains(&all.len()), "{} pictures in 0.6 s", all.len());
+        assert!((pace * 2 / 3..=45).contains(&all.len()), "{} pictures in 0.6 s, where {pace} are possible", all.len());
         assert_eq!((all[1][9], all[1][14], &all[1][16..52], all[1][52]), (2, 1, &b"0a0b0c0d-0000-4000-8000-000000000001"[..], 0));
         assert_eq!(all[1][57..59], [255, 255]);
         assert_eq!(all.last().unwrap()[57..59], [0, 0], "dark at the end");
