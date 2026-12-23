@@ -4,6 +4,7 @@
   "name": "lichtpult",
   "compatibility_date": "2026-12-01",
   "workers_dev": true,
+  "previews": {},
   "assets": {
     "directory": "site/dist",
     // Shows 404.html for addresses that do not exist, instead of an empty page.
