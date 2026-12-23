@@ -15,7 +15,7 @@ export default {
     patch: { h2: 'Jede Lampe hat eine Adresse.', text: 'Tippe Hersteller oder Modell ein, und Lichtwerk gibt jeder Lampe die nächste freie DMX-Adresse. Häng sie im Plan dorthin, wo sie im Raum hängt. Die Schilder zeigen die echten Adressen in diesem Aufbau und wie hell jeder Kopf gerade ist.' },
     aim: { h2: 'Zeig hin, und sie schauen.', text: 'Fahr über die Bühne, und die hintere Reihe folgt dir. In Lichtwerk ziehst du dafür im Positionsfeld, für einen Kopf oder für zwanzig zugleich.', touch: 'Tippe auf die Bühne, und die hintere Reihe dreht sich dorthin. In Lichtwerk ziehst du dafür im Positionsfeld, für einen Kopf oder für zwanzig zugleich.' },
     curve: { h2: 'Zeichne den Effekt.', text: 'Die meisten Helligkeitseffekte in Lichtwerk sind so eine Kurve. Zieh an den Punkten und schau, wie sie durch die hintere Reihe läuft.', point: 'Punkt', of: 'von', time: 'Zeit', level: 'Helligkeit', reset: 'Kurve zurücksetzen', label: 'Helligkeitskurve mit verschiebbaren Punkten' },
-    live: { h2: 'Jetzt du.', text: 'Sechs Cues, die ineinander überblenden. Die Lampen spielen DMX, das aus Lichtwerk selbst aufgenommen ist, und der Streifen darunter zeigt die Kanäle, während sie sich ändern.', keys: 'Cues', freeze: 'Freeze', blackout: 'Blackout' },
+    live: { h2: 'Jetzt du.', text: 'Sechs Cues, die ineinander überblenden. Die Lampen spielen DMX, das aus Lichtwerk selbst aufgenommen ist, und der Streifen darunter zeigt die Kanäle, während sie sich ändern.', keys: 'Cues', names: ['Einlass', 'Strophe', 'Refrain', 'Break', 'Ballade', 'Zugabe'], freeze: 'Freeze', blackout: 'Blackout' },
   },
   get: {
     ready: { mac: 'Für macOS laden', windows: 'Für Windows laden', linux: 'Für Linux laden', other: 'Download' },
@@ -25,7 +25,7 @@ export default {
   tour: [
     {
       id: 'patch', shot: 'patch', name: 'Patch',
-      alt: 'Der Patch-Bereich von Lichtwerk: links die Bühne eines Clubs, daneben die Lampen mit ihren DMX-Adressen',
+      alt: 'Der Patch-Bereich von Lichtwerk: oben die Bühne eines Clubs, darunter die Lampen mit ihren DMX-Adressen',
       h2: 'Jede Lampe an ihren Platz.',
       text: 'Tippe Hersteller oder Modell ein und wähle den Modus, der an der Lampe eingestellt ist. Lichtwerk vergibt die nächste freie Adresse und zeigt, wem welcher der 512 Kanäle gehört. Dann ziehst du die Lampe auf dem Plan an ihren Platz, zwischen Traversen und Drumriser.',
       rows: [
@@ -49,7 +49,7 @@ export default {
     },
     {
       id: 'live', shot: 'live', name: 'Live',
-      alt: 'Der Live-Bereich von Lichtwerk mit Cue-Tasten, zwei davon leuchten, neben der Vorschau der Bühne',
+      alt: 'Der Live-Bereich von Lichtwerk mit Cue-Tasten, zwei davon leuchten, unter der Vorschau der Bühne',
       h2: 'Und dann fährst du die Show.',
       text: 'Tasten und Fader, wenn du frei spielst, eine Cueliste für den festen Ablauf. In den nächsten Cue blendest du nach Zeit, automatisch nach einer Haltezeit oder von Hand mit dem Crossfader.',
       rows: [
@@ -57,6 +57,8 @@ export default {
         ['Blind-Modus', 'Probiere den nächsten Look in der Vorschau aus, während die Bühne beim aktuellen bleibt.'],
         ['Sperre', 'Hält fremde Finger aus der Show heraus, auf Wunsch mit Passwort. Cues laufen weiter.'],
         ['Nach einem Neustart', 'Lichtwerk merkt sich Cues, Slider und Master und bietet an, sie zurückzuholen.'],
+        ['Songs und Filme', 'Eine Cueliste kann MIDI-Timecode folgen. Jeder Cue kommt in seiner Sekunde des Songs, auch nach einem Sprung.'],
+        ['Mehr Bildschirme', 'Bis zu vier Seiten nebeneinander, weitere Seiten oder die Bühne in eigenen Fenstern.'],
       ],
     },
   ],
@@ -66,18 +68,21 @@ export default {
       ['Raus zu den Lampen', [
         ['Art-Net', 'übers Netzwerk'],
         ['sACN', 'übers Netzwerk (E1.31)'],
-        ['USB', 'Enttec DMX USB Pro und kompatible Interfaces'],
+        ['USB', 'Enttec, DMXking, Eurolite USB-DMX512 PRO und Open DMX'],
+        ['Philips Hue', 'Lampen an einer Hue Bridge, in denselben Cues wie das Bühnenlicht'],
       ]],
       ['Rein von der Band', [
-        ['MIDI', 'Controller mit Rückmeldung, dazu MIDI-Clock fürs Tempo'],
-        ['Ableton Link', 'Effekte und Sequenzen folgen dem Beat von Ableton Live und anderen Programmen'],
+        ['MIDI', 'Controller mit Rückmeldung, Clock fürs Tempo, Timecode für Songs und Filme'],
+        ['Ableton Link', 'Effekte und Sequenzen folgen dem Beat von Ableton Live und anderen Programmen. Auch VirtualDJ kann ihn vorgeben'],
+        ['Lichtpult', 'seine Fader und Tasten spielen deine Cues, über Art-Net, sACN oder DMX'],
         ['OSC', 'Cues, Slider und einzelne Lampen, für QLab, TouchOSC und andere'],
       ]],
     ],
     ai: {
-      quote: '„Warmes Licht auf den Sänger, der Rest dunkelblau.“', h3: 'Sag es einem KI-Assistenten',
-      text: 'KI-Assistenten können Lichtwerk über MCP bedienen. Sie sehen denselben Plan wie du: an welcher Traverse eine Lampe hängt, wer daneben steht, was sie gerade macht. Was sie ändern, nimmst du zurück wie jede andere Änderung. Verbinden können sich nur Programme auf deinem eigenen Rechner, und mit einem Schalter darf der Assistent nur noch zuschauen.',
-      cmd: 'Für Claude Code:',
+      quote: '„Warmes Licht auf den Sänger, der Rest dunkelblau.“', h3: 'Sag es dem Assistenten',
+      text: 'Ein Chat neben der Bühne, wenn du einen möchtest. Der Assistent sieht denselben Plan wie du: an welcher Traverse eine Lampe hängt, wer daneben steht, was sie gerade macht. Verbinde Claude, ChatGPT, Gemini, Mistral oder ein Modell auf deinem eigenen Computer. Er fragt, bevor er etwas ändert, und Änderungen an der Show kannst du rückgängig machen. Ohne einen Dienst wird nichts an eine KI gesendet.',
+      alt: 'Der Assistent neben der Bühne in Lichtwerk: Nach einem Cue für den Refrain gefragt, wartet er auf ein Ja, bevor er ihn einschaltet',
+      others: 'Andere KI-Programme auf deinem Computer können sich über MCP verbinden. Mit einem Schalter dürfen alle nur noch zuschauen. Für Claude Code:',
     },
   },
   open: {
@@ -86,16 +91,17 @@ export default {
     repo: 'Quellcode auf GitHub',
     repoSoon: 'Der Quellcode erscheint zusammen mit der ersten Version auf GitHub.',
     notYet: 'Noch nicht dabei',
-    missing: 'RDM und das Interface Stage-Profi. Viele Interfaces und Philips Hue wurden bisher nur mit nachgebauten Geräten ausprobiert.',
+    missing: 'RDM und das Interface Stage-Profi. Lichtwerk wurde noch nicht mit echten Lampen getestet, Interfaces und Philips Hue nur mit simulierten Geräten.',
   },
   download: {
     h2: 'Download',
-    ready: 'Version {v}. Ohne Konto, ohne E-Mail-Adresse.',
+    ready: 'Version {v}. Ohne Konto und ohne Anmeldung.',
     soon: 'Erst muss sich Lichtwerk an echten Lampen bewähren. Danach erscheint hier die erste Version.',
     yours: 'dein System',
     mobile: 'Lichtwerk läuft auf dem Computer. Öffne diese Seite dort, um es zu laden.',
     names: { mac: 'macOS', windows: 'Windows', linux: 'Linux' },
-    kinds: { app: 'Download', portable: 'Ohne Installation', deb: 'Für Ubuntu und Mint', appimage: 'AppImage', flatpak: 'Flatpak' }, wait: 'noch nicht da',
+    kinds: { app: 'Download', portable: 'Ohne Installation', deb: 'Für Ubuntu und Mint', appimage: 'AppImage', flatpak: 'Flatpak', usb: 'USB-Zugriff für AppImage und Flatpak' }, wait: 'noch nicht da',
+    help: 'So installierst du es, Schritt für Schritt',
   },
   foot: {
     lightkey: 'Lichtwerk steht in keiner Verbindung zu Lightkey oder der Monospace GmbH. Andere Namen gehören ihren Inhabern.',
@@ -103,7 +109,7 @@ export default {
     imprint: 'Impressum',
   },
   manual: {
-    path: '/de/handbuch/', pdf: '/de/handbuch/lichtwerk-handbuch.pdf', name: 'Handbuch', contents: 'Inhalt', page: 'Seite',
+    path: '/de/handbuch/', pdf: '/de/handbuch/lichtwerk-handbuch.pdf', installing: 'installieren', name: 'Handbuch', contents: 'Inhalt', page: 'Seite',
     lead: 'Vom ersten Kabel bis zur laufenden Show. Auch für alle, die noch nie einen Scheinwerfer angeschlossen haben.',
     print: 'PDF zum Drucken', version: 'Für Version {v}',
     legal: 'Du darfst dieses Handbuch kopieren, verteilen und verändern, unter der GNU General Public License, Version 3 oder neuer, wie Lichtwerk selbst.',

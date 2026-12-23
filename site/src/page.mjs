@@ -29,14 +29,14 @@ const foot = (t, config) => `<footer>
 
 const rows = (list) => `<dl>${list.map(([a, b]) => `<div><dt>${esc(a)}</dt><dd>${esc(b)}</dd></div>`).join('')}</dl>`;
 
-const part = (c, i) => `<div class="part" id="app-${c.id}" role="tabpanel" aria-labelledby="tab-${c.id}"${i ? ' data-later' : ''}>
-<img class="shot" src="/shots/${c.shot}.webp" srcset="/shots/${c.shot}-small.webp 1364w, /shots/${c.shot}.webp 2728w" sizes="(min-width: 1500px) 1400px, 94vw" width="2728" height="1688" loading="lazy" decoding="async" alt="${esc(c.alt)}">
+const part = (t) => (c, i) => `<div class="part" id="app-${c.id}" role="tabpanel" aria-labelledby="tab-${c.id}"${i ? ' data-later' : ''}>
+<img class="shot" src="/shots/${t.lang}/${c.shot}.webp" srcset="/shots/${t.lang}/${c.shot}-small.webp 1364w, /shots/${t.lang}/${c.shot}.webp 2728w" sizes="(min-width: 1500px) 1400px, 94vw" width="2728" height="1688" loading="lazy" decoding="async" alt="${esc(c.alt)}">
 <div class="about"><div><h3>${esc(c.h2)}</h3><p>${esc(c.text)}</p></div>${rows(c.rows)}</div>
 </div>`;
 
 const files = (config, os) => Object.entries(config.files[os]).map(([kind, f]) => [kind, `${config.repo}/releases/download/v${config.version}/${f.replace('{v}', config.version)}`]);
 
-export function page({ t, config, stamp, cues, rigs }) {
+export function page({ t, config, stamp, rigs }) {
   const here = config.url + t.path;
   const about = {
     '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'Lichtwerk', url: here, description: t.description, inLanguage: t.lang,
@@ -75,7 +75,7 @@ ${bar(t, config, `<a href="#live">${esc(t.nav.play)}</a><a href="#app">${esc(t.n
 <h1>${esc(hero.h1)}</h1>
 <div class="below">
 <div class="lead"><p>${esc(hero.lead)}</p><a class="go" href="#download" data-get>${esc(words.other)}</a></div>
-<div class="pads rigs" role="group" aria-label="${esc(hero.choose)}">${Object.entries(hero.rigs).map(([k, n]) => pad(`data-rig="${k}"`, n, k === 'club', `<small>${rigs[k].lights} ${esc(hero.lights)}, ${rigs[k].channels} ${esc(hero.channels)}</small>`)).join('')}</div>
+<div class="pads rigs" role="group" aria-label="${esc(hero.choose)}">${Object.entries(hero.rigs).map(([k, n]) => pad(`data-rig="${k}"`, n, k === 'club', `<small><span>${rigs[k].lights} ${esc(hero.lights)},</span> <span>${rigs[k].channels} ${esc(hero.channels)}</span></small>`)).join('')}</div>
 </div>
 </div></section>
 <section class="scene side" id="lamps" data-shot="truss" data-cue="2"><div class="view"><div class="say"><h2>${esc(scenes.patch.h2)}</h2><p>${esc(scenes.patch.text)}</p></div></div></section>
@@ -86,7 +86,7 @@ ${bar(t, config, `<a href="#live">${esc(t.nav.play)}</a><a href="#app">${esc(t.n
 </div></section>
 <section class="scene play" id="live" data-shot="front" data-cue="3"><div class="view">
 <div class="say"><h2>${esc(scenes.live.h2)}</h2><p>${esc(scenes.live.text)}</p></div>
-<div class="desk"><div class="pads cues" role="group" aria-label="${esc(scenes.live.keys)}">${cues.map((c, i) => pad(`data-go="${i}"`, c, i === 3)).join('')}</div>
+<div class="desk"><div class="pads cues" role="group" aria-label="${esc(scenes.live.keys)}">${scenes.live.names.map((c, i) => pad(`data-go="${i}"`, c, i === 3)).join('')}</div>
 <div class="pads hold">${pad('id="freeze"', scenes.live.freeze, false)}${pad('id="blackout"', scenes.live.blackout, false)}</div>
 <canvas id="dmx" aria-hidden="true"></canvas></div>
 </div></section>
@@ -94,7 +94,7 @@ ${bar(t, config, `<a href="#live">${esc(t.nav.play)}</a><a href="#app">${esc(t.n
 <section id="app">
 <div class="top"><h2>${esc(t.app.h2)}</h2><p>${esc(t.app.text)}</p></div>
 <div class="tabs" role="tablist" aria-label="${esc(t.app.tabs)}" hidden>${t.tour.map((c, i) => `<button type="button" role="tab" id="tab-${c.id}" aria-controls="app-${c.id}" aria-selected="${!i}"${i ? ' tabindex="-1"' : ''}>${esc(c.name)}</button>`).join('')}</div>
-${t.tour.map(part).join('\n')}
+${t.tour.map(part(t)).join('\n')}
 </section>
 <section id="connect">
 <h2>${esc(t.connect.h2)}</h2>
@@ -103,7 +103,8 @@ ${t.tour.map(part).join('\n')}
 <section class="ai">
 <p class="quote">${esc(t.connect.ai.quote)}</p>
 <div><h2>${esc(t.connect.ai.h3)}</h2><p>${esc(t.connect.ai.text)}</p>
-<p class="cmd">${esc(t.connect.ai.cmd)}<code>claude mcp add --transport http lichtwerk http://127.0.0.1:21680/mcp</code></p></div>
+<p class="cmd">${esc(t.connect.ai.others)}<code>claude mcp add --transport http lichtwerk http://127.0.0.1:21680/mcp</code></p></div>
+<img class="shot" src="${t.manual.path}pictures/assistant.webp" width="2768" height="1568" loading="lazy" decoding="async" alt="${esc(t.connect.ai.alt)}">
 </section>
 <section class="free">
 <h2>${esc(t.open.h2)}</h2>
@@ -117,8 +118,9 @@ ${t.tour.map(part).join('\n')}
 <p>${esc(config.released ? t.download.ready.replace('{v}', config.version) : t.download.soon)}</p>${config.released ? `
 <p class="mobile" hidden>${esc(t.download.mobile)}</p>` : ''}
 <ul>${SYSTEMS.map((os) => `<li data-os="${os}"><span>${t.download.names[os]}</span>${config.released
-    ? files(config, os).map(([kind, u]) => `<a class="go" href="${u}">${esc(t.download.kinds[kind])}<span class="hush"> ${t.download.names[os]}</span></a>`).join('')
-    : `<em>${esc(t.download.wait)}</em>`}<small hidden>${esc(t.download.yours)}</small></li>`).join('')}</ul>
+    ? `<div class="files">${files(config, os).map(([kind, u]) => `<a class="${kind === 'usb' ? 'more' : 'go'}" href="${u}">${esc(t.download.kinds[kind])}<span class="hush"> ${t.download.names[os]}</span></a>`).join('')}</div>`
+    : `<em>${esc(t.download.wait)}</em>`}<small hidden>${esc(t.download.yours)}</small></li>`).join('')}</ul>${config.released ? `
+<p class="help"><a href="${t.manual.path}#${t.manual.installing}">${esc(t.download.help)}</a></p>` : ''}
 ${foot(t, config)}
 </div></section>
 </main>

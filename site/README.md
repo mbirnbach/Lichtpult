@@ -18,7 +18,7 @@ node site/build.mjs           # into site/dist
 | `src/lang.js` | Sends German browsers from `/` to `/de/`, unless someone chose a language |
 | `src/markdown.mjs` | Turns the manual into HTML and checks its links and pictures |
 | `print.mjs`, `src/print.css` | The manual as a PDF |
-| `record.sh` | Makes screenshots and recorded lights anew from the real app |
+| `record.sh` | Makes screenshots (in both languages) and recorded lights anew from the real app; `record.sh pictures` only the screenshots |
 
 ## The manual
 

@@ -264,27 +264,32 @@ fn blank() -> Show {
 fn make(r: &Rig) {
     let Ok(dir) = std::env::var("LICHTWERK_SITE") else { return };
     std::fs::create_dir_all(&dir).unwrap();
-    let start = blank();
-    let (mut h, live) = window(start, Vec2::new(1380.0, 860.0), 2.0, false);
+    let (_h, live) = window(blank(), Vec2::new(1380.0, 860.0), 2.0, false);
     build(&live, r);
     record(live.show(), r, &dir);
-    if r.name != "club" { return }
-    lay_out(&live);
-    h.run_steps(3);
-    let on = |c: &str, on: bool| { call(&live, "switch_cue", json!({ "cue": c, "on": on, "fade": 0 })); };
+}
+
+/// The three tabs, for the website and the README.
+fn tabs(l: Lang) {
+    let Ok(dir) = std::env::var("LICHTWERK_SITE") else { return };
+    lang::speak(l);
+    let dir = format!("{dir}/{}", if l == Lang::English { "en" } else { "de" });
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut h, live) = club(Vec2::new(1380.0, 860.0));
+    let on = |c: &str, on: bool| { call(&live, "switch_cue", json!({ "cue": own(c), "on": on, "fade": 0 })); };
     on("Verse", true);
     h.get_all_by_role_and_label(Role::Button, "MH2").next().unwrap().click();
     h.run_steps(3);
-    h.get_by_label("Patch").click();
+    h.get_by_label(t("Patch")).click();
     shot(&mut h, &dir, "patch");
     on("Verse", false);
     on("Chorus", true);
-    h.get_by_label("Design").click();
+    h.get_by_label(t("Design")).click();
     shot(&mut h, &dir, "design");
     on("Chorus", false);
     on("Doors", true);
     on("Strips rainbow", true);
-    h.get_by_label("Live").click();
+    h.get_by_label(t("Live")).click();
     shot(&mut h, &dir, "live");
 }
 
@@ -296,6 +301,12 @@ fn website_club() { make(&RIGS[1]) }
 
 #[test]
 fn website_hall() { make(&RIGS[2]) }
+
+#[test]
+fn website_tabs_english() { tabs(Lang::English) }
+
+#[test]
+fn website_tabs_german() { tabs(Lang::German) }
 
 /// The window of a test has no mouse pointer of its own.
 fn draw_pointer(ctx: &egui::Context, at: Pos2) {

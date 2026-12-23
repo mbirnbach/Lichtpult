@@ -38,7 +38,8 @@ async function build() {
   const urls = [];
   const books = join(root, '../docs/manual');
   for (const t of texts) {
-    const all = { t, config, stamp, cues: rig.cues, rigs };
+    const all = { t, config, stamp, rigs };
+    if (t.scenes.live.names.length !== rig.cues.length) throw new Error(`${t.lang}: the rigs have ${rig.cues.length} cues`);
     writeFileSync(join(dist, t.path, 'index.html'), page(all));
     urls.push(t.path);
     // The manual is written in docs/manual, so that it can be read there too.

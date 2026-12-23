@@ -15,7 +15,7 @@ export default {
     patch: { h2: 'Every lamp has an address.', text: 'Type in the maker or model, and Lichtwerk gives each light the next free DMX address. Hang it on the plan where it hangs in the room. These labels show the real addresses in this rig, and how bright each head is right now.' },
     aim: { h2: 'Point, and they look.', text: 'Move across the stage and the back row follows. In Lichtwerk you drag on the position pad for one head, or for twenty at once.', touch: 'Tap the stage and the back row turns there. In Lichtwerk you drag on the position pad for one head, or for twenty at once.' },
     curve: { h2: 'Draw the effect.', text: 'Most brightness effects in Lichtwerk are a curve like this one. Pull its points and watch it run through the back row.', point: 'Point', of: 'of', time: 'time', level: 'brightness', reset: 'Reset curve', label: 'Brightness curve with draggable points' },
-    live: { h2: 'Your turn.', text: 'Six cues, fading into each other. The lights play DMX recorded from Lichtwerk itself, and the strip below shows the channels as they change.', keys: 'Cues', freeze: 'Freeze', blackout: 'Blackout' },
+    live: { h2: 'Your turn.', text: 'Six cues, fading into each other. The lights play DMX recorded from Lichtwerk itself, and the strip below shows the channels as they change.', keys: 'Cues', names: ['Doors', 'Verse', 'Chorus', 'Break', 'Ballad', 'Encore'], freeze: 'Freeze', blackout: 'Blackout' },
   },
   get: {
     ready: { mac: 'Download for macOS', windows: 'Download for Windows', linux: 'Download for Linux', other: 'Download' },
@@ -25,7 +25,7 @@ export default {
   tour: [
     {
       id: 'patch', shot: 'patch', name: 'Patch',
-      alt: 'The Patch tab of Lichtwerk with a club stage on the left and the patched lights with their DMX addresses',
+      alt: 'The Patch tab of Lichtwerk with a club stage at the top and the lights with their DMX addresses below',
       h2: 'Put the lights where they hang.',
       text: 'Type the maker or model of your light and pick the mode it is set to. Lichtwerk gives it the next free address and shows who has which of the 512 channels. Then drag it to its place on the plan, between the trusses and the drum riser.',
       rows: [
@@ -49,7 +49,7 @@ export default {
     },
     {
       id: 'live', shot: 'live', name: 'Live',
-      alt: 'The Live tab of Lichtwerk with cue buttons, two of them lit, next to the preview of the stage',
+      alt: 'The Live tab of Lichtwerk with cue buttons, two of them lit, below the preview of the stage',
       h2: 'Then play the show.',
       text: 'Buttons and faders for playing freely, a cuelist for a fixed running order. Fade to the next cue by time, on its own after a hold, or by hand with a crossfader.',
       rows: [
@@ -57,6 +57,8 @@ export default {
         ['Blind mode', 'Try out the next look in the preview while the stage keeps the current one.'],
         ['Lock', 'Keep other people’s fingers out of the show, with a password if you like. Cues still play.'],
         ['After a restart', 'Lichtwerk remembers which cues, sliders and master level were on, and offers to bring them back.'],
+        ['Songs and films', 'A cuelist can follow MIDI time code. Each cue comes at its second of the song, even after a jump.'],
+        ['More screens', 'Up to four pages side by side, and more pages or the stage in windows of their own.'],
       ],
     },
   ],
@@ -66,18 +68,21 @@ export default {
       ['Out to the lights', [
         ['Art-Net', 'over the network'],
         ['sACN', 'over the network (E1.31)'],
-        ['USB', 'Enttec DMX USB Pro and compatible interfaces'],
+        ['USB', 'Enttec, DMXking, Eurolite USB-DMX512 PRO and Open DMX'],
+        ['Philips Hue', 'lamps on a Hue Bridge, in the same cues as the stage lights'],
       ]],
       ['In from the band', [
-        ['MIDI', 'controllers with feedback, and MIDI clock for the tempo'],
-        ['Ableton Link', 'effects and sequences follow the beat of Ableton Live and other programs'],
+        ['MIDI', 'controllers with feedback, clock for the tempo, time code for songs and films'],
+        ['Ableton Link', 'effects and sequences follow the beat of Ableton Live and other programs. VirtualDJ can set it too'],
+        ['Lighting desk', 'its faders and buttons play your cues, over DMX, Art-Net or sACN'],
         ['OSC', 'cues, sliders and single lights, for QLab, TouchOSC and others'],
       ]],
     ],
     ai: {
-      quote: '“Warm light on the singer, the rest dark blue.”', h3: 'Say it to an AI assistant',
-      text: 'Lichtwerk can be operated by AI assistants over MCP. They see the same plan you do: which truss a light is on, who stands next to it, what it is doing right now. What they change can be undone like any other edit. Only programs on your own computer can connect, and one switch limits the assistant to looking.',
-      cmd: 'For Claude Code:',
+      quote: '“Warm light on the singer, the rest dark blue.”', h3: 'Say it to the assistant',
+      text: 'A chat beside the stage, if you want one. The assistant sees the same plan you do: which truss a light is on, who stands next to it, what it is doing right now. Connect Claude, ChatGPT, Gemini, Mistral or a model on your own computer. It asks before it changes something, and changes to the show can be undone. Without a service, nothing is sent to any AI.',
+      alt: 'The assistant beside the stage in Lichtwerk: asked for a cue for the chorus, it wants a yes before switching it on',
+      others: 'Other AI programs on your computer can connect over MCP. One switch limits all of them to looking. For Claude Code:',
     },
   },
   open: {
@@ -86,7 +91,7 @@ export default {
     repo: 'Source code on GitHub',
     repoSoon: 'The source code goes public on GitHub together with the first version.',
     notYet: 'Not in there yet',
-    missing: 'RDM and the Stage-Profi interface. Many interfaces and Philips Hue have so far been tried only with simulated devices.',
+    missing: 'RDM and the Stage-Profi interface. Lichtwerk has not been tested on real lights yet, and interfaces and Philips Hue only with simulated devices.',
   },
   download: {
     h2: 'Download',
@@ -95,7 +100,8 @@ export default {
     yours: 'your system',
     mobile: 'Lichtwerk runs on a computer. Open this page there to download it.',
     names: { mac: 'macOS', windows: 'Windows', linux: 'Linux' },
-    kinds: { app: 'Download', portable: 'Without installing', deb: 'For Ubuntu and Mint', appimage: 'AppImage', flatpak: 'Flatpak' }, wait: 'not out yet',
+    kinds: { app: 'Download', portable: 'Without installing', deb: 'For Ubuntu and Mint', appimage: 'AppImage', flatpak: 'Flatpak', usb: 'USB access for AppImage and Flatpak' }, wait: 'not out yet',
+    help: 'How to install it, step by step',
   },
   foot: {
     lightkey: 'Lichtwerk is not affiliated with Lightkey or Monospace GmbH. Other names belong to their owners.',
@@ -103,7 +109,7 @@ export default {
     imprint: 'Imprint',
   },
   manual: {
-    path: '/manual/', pdf: '/manual/lichtwerk-manual.pdf', name: 'Manual', contents: 'Contents', page: 'page',
+    path: '/manual/', pdf: '/manual/lichtwerk-manual.pdf', installing: 'installing', name: 'Manual', contents: 'Contents', page: 'page',
     lead: 'From the first cable to the running show. Also for people who have never plugged in a stage light.',
     print: 'PDF to print', version: 'For version {v}',
     legal: 'You may copy this manual, hand it out and change it, under the GNU General Public License, version 3 or later, like Lichtwerk itself.',
