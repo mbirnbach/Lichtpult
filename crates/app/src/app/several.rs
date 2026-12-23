@@ -230,7 +230,7 @@ impl App {
                 ui.set_width(270.0);
                 ui.set_height(h);
                 ui.vertical(|ui| {
-                    ui.label("What to spread");
+                    ui.label(crate::theme::title("What to spread"));
                     ui.horizontal_wrapped(|ui| {
                         for (key, label, _) in &choices {
                             if ui.selectable_label(s.what == *key, *label).clicked() && s.what != *key {
@@ -246,7 +246,7 @@ impl App {
                 ui.set_width(230.0);
                 ui.set_height(h);
                 ui.vertical(|ui| {
-                    ui.label("From which light to which");
+                    ui.label(crate::theme::title("From which light to which"));
                     for (o, label) in [(Order::LeftToRight, "Left to right"), (Order::TopToBottom, "Top to bottom"), (Order::Name, "By name"), (Order::Address, "By address")] {
                         ui.radio_value(&mut s.along.order, o, label);
                     }
@@ -274,7 +274,7 @@ impl App {
                 ui.set_width(430.0);
                 ui.set_height(h);
                 ui.vertical(|ui| {
-                    ui.label("Values");
+                    ui.label(crate::theme::title("Values"));
                     let last = s.stops.len().saturating_sub(1);
                     let mut gone = None;
                     for i in 0..s.stops.len() {
@@ -312,7 +312,7 @@ impl App {
                                     s.stops[i].0 = at / 100.0;
                                     changed = true;
                                 }
-                                if ui.small_button("Remove").clicked() {
+                                if crate::icons::cross(ui).clicked() {
                                     gone = Some(i);
                                 }
                             }
@@ -361,9 +361,9 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             for (i, f) in show.favorites.iter().enumerate() {
                 let c = view::color_of(f).map_or(Color32::WHITE, |c| hex(&c));
-                let (r, k) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
+                let (r, k) = ui.allocate_exact_size(Vec2::splat(17.0), Sense::click());
                 k.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Favourite {}", i + 1)));
-                ui.painter().rect(r, 4, c, Stroke::new(if k.hovered() { 2.0 } else { 1.0 }, if k.hovered() { Color32::WHITE } else { DIM }), StrokeKind::Inside);
+                ui.painter().rect(r, 5, c, Stroke::new(if k.hovered() { 2.0 } else { 1.0 }, if k.hovered() { Color32::WHITE } else { DIM }), StrokeKind::Inside);
                 if k.clicked() {
                     use_it = Some(f.clone());
                 }
@@ -373,7 +373,10 @@ impl App {
                     }
                 });
             }
-            let k = ui.add(egui::Button::new("+").min_size(Vec2::splat(18.0)).small()).on_hover_text("Keep this colour as a favourite");
+            let (r, k) = ui.allocate_exact_size(Vec2::splat(17.0), Sense::click());
+            ui.painter().rect_filled(r, 5, if k.hovered() { ACCENT } else { KEY });
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, "+", FontId::proportional(14.0), TEXT);
+            let k = k.on_hover_text("Keep this colour as a favourite");
             k.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Add favourite"));
             if k.clicked() {
                 // With everything that goes into it, also what is not used, so

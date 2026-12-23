@@ -108,7 +108,7 @@ fn section(ui: &mut Ui, kind: &str, at: &str, s: &mut Slot) -> bool {
             let text = match s.what.as_str() { "vector" => "Slow to fast", "angle" => "Backwards", _ => "Fast to slow" };
             ui.checkbox(&mut s.falls, text);
         }
-        gone = ui.small_button("×").on_hover_text("Remove these values").clicked();
+        gone = crate::icons::cross(ui).clicked();
     });
     gone
 }
@@ -134,10 +134,10 @@ impl App {
     pub fn own_window(&mut self, ctx: &Context) {
         let Some(mut d) = self.patch.own.take() else { return };
         let (mut cancel, mut done) = (false, None);
-        let r = Modal::new(Id::unique("own")).show(ctx, |ui| {
+        let r = crate::theme::modal(Id::unique("own")).show(ctx, |ui| {
             ui.set_width(620.0);
             let own = &mut d.own;
-            ui.strong(if d.change.is_some() { "Change a light type" } else { "Describe a light" });
+            ui.label(crate::theme::title(if d.change.is_some() { "Change a light type" } else { "Describe a light" }));
             ui.label(RichText::new("List its channels in the order of its manual, for the mode it is set to.").color(DIM));
             let name = ui.add(TextEdit::singleline(&mut own.name).hint_text("Name, such as Stage Par 64").desired_width(f32::INFINITY));
             name.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Light type name"));
@@ -243,7 +243,7 @@ impl App {
                                 r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, format!("Whose is channel {number}")));
                             }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.small_button("Remove").clicked() {
+                                if crate::icons::cross(ui).clicked() {
                                     gone = Some(i);
                                 }
                                 if ui.add_enabled(i < last, egui::Button::new("↓").small()).on_hover_text("One place down").clicked() {

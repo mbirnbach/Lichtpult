@@ -4,6 +4,7 @@
 //! docs/lightkey-format.md for what is known and what is inferred.
 
 mod archive;
+mod picture;
 
 use archive::{number, Archive, Node};
 use lichtwerk_core::{effect::{By, Order, Start}, extra, feature::{Curves, FadePart, Feature}, list::CueGroup, midi::{Action, Binding, Choice, Control, How, Message, Pick, Shortcut, DMX_INPUT, LIVE_TRIGGERS}, modify::SPEEDS, motion::{Curve, Path, PathKind}, pattern::{ColorModel, Pattern}, reuse::Template, stage::{Picture, StageObject, Thing}, *};
@@ -174,6 +175,8 @@ impl Reader {
                 "Gobo" => Function::Gobo(int(c, "goboWheelIndex").clamp(0, 9) as u8),
                 "GoboShake" => Function::GoboShake(int(c, "goboWheelIndex").clamp(0, 9) as u8),
                 "Lamp" => Function::Command,
+                // Only seen as one range without a name.
+                "ColorFilter" => Function::Extra("Colour filter".into()),
                 // Properties people named themselves.
                 _ if !text(c, "customName").trim().is_empty() => Function::Extra(text(c, "customName").trim().into()),
                 other => {
@@ -210,6 +213,8 @@ impl Reader {
                     }),
                     Function::Extra(_) => ["name", "title", "label"].iter().find_map(|k| raw(k).and_then(Node::str)).map(String::from),
                     Function::Shutter => p.get("mode").map(|m| shutter(*m as i64)),
+                    // A plain slider has no state.
+                    Function::Frost => p.get("mode").filter(|m| **m != 0.0).map(|m| frost(*m as i64)),
                     // The whole wheel turns.
                     Function::Gobo(_) if p.get("mode") == Some(&3.0) => p.get("direction")
                         .map(|d| if *d == 0.0 { "cycleCW" } else { "cycleCCW" }.into()),
@@ -223,14 +228,17 @@ impl Reader {
                     to: bound("$1"),
                     state,
                     physical: p.get("minAngle").copied().zip(p.get("maxAngle").copied())
-                        .or_else(|| p.get("minSpeed").copied().zip(p.get("maxSpeed").copied())),
+                        .or_else(|| p.get("minSpeed").copied().zip(p.get("maxSpeed").copied()))
+                        // A setting that can be more or less.
+                        .or_else(|| (matches!(function, Function::Extra(_)) && raw("continuous").and_then(Node::bool) == Some(true)).then_some((0.0, 1.0))),
                 }
             }).collect();
-            // Such a channel rests in the middle of its first range.
-            let ranges = match (&function, ranges.first()) {
+            // Such a channel rests in the middle of one of its ranges, usually the first.
+            let usual = settings.iter().position(|s| s.get("params").and_then(|d| d.entry("default")).and_then(Node::bool) == Some(true));
+            let ranges = match (&function, ranges.get(usual.unwrap_or(0))) {
                 (Function::Command | Function::Extra(_), Some(r)) => {
                     let middle = (r.from as u16 + r.to as u16) / 2;
-                    let at = if ranges.len() > 1 { middle as u8 } else { r.from };
+                    let at = if ranges.len() > 1 && r.physical.is_none() { middle as u8 } else { r.from };
                     [DmxRange { from: at, to: at, ..Default::default() }].into_iter().chain(ranges.iter().cloned()).collect()
                 }
                 _ => ranges,
@@ -370,8 +378,15 @@ impl Reader {
         let stroke = if num(item, "strokeType") > 0.0 { Thing::Truss } else { Thing::Line };
         let mut o = StageObject {
             id: Uuid::new_v4(), kind: Thing::Box, name: String::new(), x, y, size: (w.max(1.0), h.max(1.0)), rotation_deg: num(item, "angleCCW"),
-            height_m: None, line: vec![], thick: 0.0, picture: None,
+            height_m: None, line: vec![], thick: 0.0, picture: None, color: None, fill: None,
         };
+        let all = item.get("opacity").and_then(Node::f64).unwrap_or(1.0);
+        let paint = |c: Option<Node>, strength: &str| {
+            let [r, g, b] = c.and_then(ns_color)?;
+            Some([r, g, b, all * item.get(strength).and_then(Node::f64).unwrap_or(1.0)].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8))
+        };
+        // White is how Lightkey draws everything at first; that keeps our look.
+        let own = |c: Option<[u8; 4]>| c.filter(|c| c[..3] != [255; 3]);
         let class = item.class().rsplit('.').next().unwrap_or("").trim_start_matches("LX").to_string();
         match class.as_str() {
             "CanvasItemGroup" => return,
@@ -379,7 +394,7 @@ impl Reader {
                 let (a, b) = (num(item, "startAngle").to_radians(), num(item, "endAngle").to_radians());
                 let b = if b <= a { b + std::f64::consts::TAU } else { b };
                 (o.kind, o.thick) = (stroke, thick.max(1.0));
-                o.line = (0..=32).map(|i| a + (b - a) * i as f64 / 32.0).map(|t| (t.cos() / 2.0, t.sin() / 2.0)).collect();
+                o.line = arc(a, b);
             }
             "SplineCanvasItem" => {
                 let knots: Vec<(f64, f64)> = item.get("splineKnots").map(Node::list).unwrap_or_default().into_iter()
@@ -406,12 +421,16 @@ impl Reader {
                 }
             }
             "ImageCanvasItem" => {
-                let data = item.get("imageData").and_then(Node::data).unwrap_or(&[]);
+                let mut data = item.get("imageData").and_then(Node::data).unwrap_or(&[]).to_vec();
+                if is_jpeg_2000(&data) {
+                    data = picture::to_png(&data).unwrap_or_default();
+                }
                 if !(data.starts_with(b"\x89PNG") || data.starts_with(&[0xff, 0xd8])) {
                     self.warn("a picture on the plan has a format that cannot be shown yet; left out");
                     return;
                 }
-                (o.kind, o.picture) = (Thing::Picture, Some(Picture(std::sync::Arc::new(data.to_vec()))));
+                (o.kind, o.picture) = (Thing::Picture, Some(Picture(std::sync::Arc::new(data))));
+                o.color = Some([255, 255, 255, (all.clamp(0.0, 1.0) * 255.0).round() as u8]);
             }
             c if c.contains("Oval") || c.contains("Ellipse") => o.kind = Thing::Round,
             c if c.contains("Rect") || c.contains("Triangle") => {}
@@ -419,6 +438,18 @@ impl Reader {
                 self.warn(format!("a {class} on the plan is unknown; left out"));
                 return;
             }
+        }
+        match o.kind {
+            Thing::Truss | Thing::Line => o.color = own(paint(item.get("strokeColor"), "strokeOpacity")),
+            Thing::Box | Thing::Round => {
+                o.color = paint(item.get("strokeColor"), if thick > 0.0 { "strokeOpacity" } else { "none" }).map(|c| if thick > 0.0 { c } else { [0; 4] });
+                o.fill = paint(item.get("fillColor"), "fillOpacity");
+            }
+            Thing::Text => {
+                let look = item.get("contents").and_then(|c| c.get("NSAttributes"));
+                o.color = own(paint(look.and_then(|l| l.entry("NSColor")), "none"));
+            }
+            _ => {}
         }
         if o.name.is_empty() {
             let n = self.show.stage.iter().filter(|p| p.kind == o.kind).count() + 1;
@@ -456,6 +487,10 @@ impl Reader {
             self.segments(fid, segments, &mut f);
             for feature in c.get("definedFeatures").and_then(|v| v.as_array()).into_iter().flatten() {
                 if let Some(name) = feature.as_string() {
+                    let own = self.own_setting(name, 0.0, 0.0);
+                    if own.first().is_some_and(|(p, _)| !driven.contains(name) && !f.all.contains_key(p)) {
+                        f.all.extend(own);
+                    }
                     fill_defaults(name, driven.contains(name), &mut f);
                 }
             }
@@ -478,14 +513,7 @@ impl Reader {
     }
 
     fn paths(&mut self, a: &Archive) {
-        // Built-in paths are only named in a project. These three were worked
-        // out from recorded output.
-        let builtin = [
-            ("builtin.042", PathKind::Line, vec![(0.0, 45.0), (0.0, -45.0)]),
-            ("builtin.070", PathKind::Smooth, vec![(-45.0, 30.0), (-30.0, 80.0), (45.0, 30.0), (30.0, 80.0)]),
-            ("builtin.080", PathKind::Smooth, vec![(45.0, 90.0), (45.0, -90.0), (-45.0, 90.0), (-45.0, -90.0)]),
-        ];
-        self.paths.extend(builtin.map(|(id, kind, points)| (id.to_string(), Path { kind, points })));
+        self.paths.extend(built_in_paths());
         for p in a.top("movementPaths").map(Node::list).unwrap_or_default() {
             let kind = match int(p, "interpolationMethod") {
                 0 => PathKind::Line,
@@ -594,7 +622,7 @@ impl Reader {
             "Iris" => Some(Prop::Iris),
             "Focus" => Some(Prop::Focus),
             "Frost" => Some(Prop::Frost),
-            _ => None,
+            own => self.own_setting(own, 0.0, 0.0).pop().filter(|(_, v)| matches!(v, Value::Num(_))).map(|(p, _)| p),
         };
         let sampled = if feature == "Color" { Some(Prop::Color) } else { level.clone() };
         let (mirror_pan, mirror_tilt) = (on("mirrorPan"), on("mirrorTilt"));
@@ -770,10 +798,40 @@ impl Reader {
         }
     }
 
+    /// A property people named themselves is called after its profile, mode and
+    /// channel. Its value is the number of a setting, and how much of it.
+    fn own_setting(&self, key: &str, which: f64, amount: f64) -> Vec<(Prop, Value)> {
+        let find = || {
+            let mut parts = key.strip_prefix("custom--")?.split("--");
+            let profile = self.show.profiles.get(&Uuid::parse_str(parts.next()?).ok()?)?;
+            let mode = profile.modes.get(parts.next()?.parse::<usize>().ok()?)?;
+            let offset = parts.next()?.parse::<u16>().ok()?;
+            mode.channels.iter().find_map(|c| match &c.function {
+                // The first range is where the channel rests.
+                Function::Extra(name) if c.offset == offset => Some((name, c.ranges.get(which as usize + 1)?)),
+                _ => None,
+            })
+        };
+        let Some((name, r)) = find() else { return vec![] };
+        let much = Value::Num(amount.clamp(0.0, 1.0));
+        match &r.state {
+            None => vec![(extra::choice(name), much)],
+            Some(s) if r.physical.is_some() => vec![(extra::choice(name), Value::State(s.clone())), (extra::amount(name), much)],
+            Some(s) => vec![(extra::choice(name), Value::State(s.clone()))],
+        }
+    }
+
     fn props(&mut self, d: &plist::Dictionary) -> Props {
         let mut out = Props::new();
         for (key, v) in d {
             let n = number(v);
+            if let Some([which, amount]) = v.as_array().and_then(|a| <&[_; 2]>::try_from(&a[..]).ok()) {
+                let own = self.own_setting(key, number(which).unwrap_or(0.0), number(amount).unwrap_or(0.0));
+                if !own.is_empty() {
+                    out.extend(own);
+                    continue;
+                }
+            }
             let entry = match key.as_str() {
                 "intensity" => n.map(|n| (Prop::Dimmer, Value::Num(n))),
                 "color" => {
@@ -801,6 +859,8 @@ impl Reader {
                 "ultraviolet" => n.map(|n| (Prop::Ultraviolet, Value::Num(n))),
                 "shutterState" => n.map(|n| (Prop::Shutter, Value::State(shutter(n as i64)))),
                 "strobeSpeed" => n.map(|n| (Prop::StrobeSpeed, Value::Num(n))),
+                "frostState" => n.map(|n| (Prop::Other(key.clone()), Value::State(frost(n as i64)))),
+                "shutterPulseSpeed" | "frostPulseSpeed" => n.map(|n| (Prop::Other(key.clone()), Value::Num(n))),
                 k if wheel(k, "color").is_some() => {
                     let c = wheel_color(v);
                     if c.is_none() {
@@ -1381,11 +1441,12 @@ impl Reader {
 }
 
 /// What controllers can set on lights: Lightkey's name and ours.
-const PROPERTIES: [(&str, &str); 27] = [
+const PROPERTIES: [(&str, &str); 30] = [
     ("hue", "hue"), ("saturation", "saturation"), ("brightness", "brightness"), ("color0", "color_wheel"), ("lime", "lime"),
     ("gobo0", "gobo"), ("gobo1", "gobo2"), ("gobo2", "gobo3"), ("prismType0", "prism"), ("shutterState", "shutter"),
     ("dimmer", "dimmer"), ("panAngle", "pan"), ("tiltAngle", "tilt"), ("zoomAngle", "zoom"), ("focus", "focus"), ("irisSize", "iris"),
-    ("frostAmount", "frost"), ("fogAmount", "fog"), ("vectorSpeed", "move_speed"), ("strobeSpeed", "strobe_hz"), ("colorTemperature", "color_temperature"),
+    ("frostAmount", "frost"), ("fogAmount", "fog"), ("vectorSpeed", "move_speed"), ("strobeSpeed", "strobe_hz"), ("shutterPulseSpeed", "pulse_hz"),
+    ("frostState", "frost_pulse"), ("frostPulseSpeed", "frost_pulse_hz"), ("colorTemperature", "color_temperature"),
     ("greenSaturation", "green"), ("xfadeToColor", "white_to_color"), ("warmWhite", "warm_white"), ("coolWhite", "cool_white"), ("amber", "amber"), ("ultraviolet", "uv"),
 ];
 
@@ -1499,6 +1560,17 @@ fn slot_color(c: Node) -> Option<String> {
     }
 }
 
+fn frost(mode: i64) -> String {
+    match mode {
+        0 => "linear".into(),
+        1 => "pulseIncreasing".into(),
+        2 => "pulseDecreasing".into(),
+        10 => "off".into(),
+        11 => "on".into(),
+        n => format!("mode{n}"),
+    }
+}
+
 fn shutter(mode: i64) -> String {
     match mode {
         0 => "closed".into(),
@@ -1507,8 +1579,15 @@ fn shutter(mode: i64) -> String {
         3 => "pulseOpening".into(),
         4 => "pulseClosing".into(),
         5 => "pulseAlternating".into(),
+        6 => "burstPulse".into(),
+        9 => "syncStrobe".into(),
         10 => "randomStrobe".into(),
+        19 => "randomSyncStrobe".into(),
         20 => "lightningStrobe".into(),
+        23 => "randomPulseOpening".into(),
+        24 => "randomPulseClosing".into(),
+        25 => "randomPulseAlternating".into(),
+        26 => "randomBurstPulse".into(),
         // Unknown modes still pair a preset with the right range by number.
         n => format!("mode{n}"),
     }
@@ -1541,6 +1620,59 @@ fn wheel_color(v: &plist::Value) -> Option<String> {
 }
 
 /// Plain JSON copy of a plist value; nested plists are unpacked.
+/// Lightkey's own paths, by the numbers a project calls them. Read from copies
+/// saved in a project. The first is the default: an effect leaves its name out.
+fn built_in_paths() -> Vec<(String, Path)> {
+    use PathKind::{Line, Points, Smooth};
+    let small = vec![(0.0, 90.0), (60.0, 30.0), (-60.0, 30.0)];
+    [
+        ("", Line, small.clone()),
+        ("builtin.010", Line, small),
+        ("builtin.011", Smooth, vec![(90.0, 30.0), (0.0, 90.0), (-90.0, 30.0)]),
+        ("builtin.020", Line, vec![(45.0, 90.0), (45.0, 45.0), (-45.0, 45.0), (-45.0, 90.0)]),
+        ("builtin.022", Smooth, vec![(60.0, 45.0), (60.0, 90.0), (0.0, 90.0), (-60.0, 90.0), (-60.0, 45.0)]),
+        ("builtin.040", Line, vec![(90.0, 45.0), (90.0, -45.0)]),
+        ("builtin.042", Line, vec![(0.0, 45.0), (0.0, -45.0)]),
+        ("builtin.044", Line, vec![(-45.0, 60.0), (45.0, 60.0)]),
+        ("builtin.060", Smooth, vec![(45.0, 120.0), (-45.0, 120.0), (45.0, 45.0), (-45.0, 45.0)]),
+        ("builtin.065", Smooth, vec![(60.0, 130.0), (-60.0, 130.0), (60.0, 80.0), (-60.0, 80.0), (60.0, 30.0), (-60.0, 30.0), (60.0, 55.0), (-60.0, 55.0), (60.0, 105.0), (-60.0, 105.0)]),
+        ("builtin.070", Smooth, vec![(-45.0, 30.0), (-30.0, 80.0), (45.0, 30.0), (30.0, 80.0)]),
+        ("builtin.080", Smooth, vec![(45.0, 90.0), (45.0, -90.0), (-45.0, 90.0), (-45.0, -90.0)]),
+        ("builtin.085", Smooth, vec![(70.0, 110.0), (70.0, 30.0), (0.0, 110.0), (-70.0, 30.0), (-70.0, 110.0), (0.0, 30.0)]),
+        ("builtin.086", Smooth, vec![(80.0, 30.0), (65.0, 110.0), (50.0, 30.0), (35.0, 110.0), (20.0, 30.0), (-20.0, 30.0), (-35.0, 110.0), (-50.0, 30.0), (-65.0, 110.0), (-80.0, 30.0), (0.0, 110.0)]),
+        ("builtin.300", Points, vec![(60.0, 90.0), (70.0, 40.0), (-30.0, 50.0), (-70.0, 0.0), (10.0, 40.0), (-60.0, 80.0), (0.0, 70.0), (90.0, 10.0), (-80.0, 90.0), (60.0, 60.0), (40.0, 60.0), (-70.0, 30.0), (-30.0, 90.0), (90.0, 70.0)]),
+    ].into_iter().map(|(id, kind, points)| (id.to_string(), Path { kind, points })).collect()
+}
+
+/// A colour of the Mac: numbers as text, grey or red, green and blue.
+fn ns_color(c: Node) -> Option<[f64; 3]> {
+    let numbers = |k: &str| -> Option<Vec<f64>> {
+        let text = std::str::from_utf8(c.get(k)?.data()?).ok()?;
+        text.trim_end_matches('\0').split_whitespace().map(|n| n.parse().ok()).collect()
+    };
+    match (numbers("NSRGB").as_deref(), numbers("NSWhite").as_deref()) {
+        (Some([r, g, b, ..]), _) => Some([*r, *g, *b]),
+        (_, Some([w, ..])) => Some([*w; 3]),
+        _ => None,
+    }
+}
+
+/// As a file of its own or as the bare picture in it.
+fn is_jpeg_2000(data: &[u8]) -> bool {
+    data.starts_with(b"\0\0\0\x0cjP  ") || data.starts_with(&[0xff, 0x4f, 0xff, 0x51])
+}
+
+/// An arc as parts of its size. The size holds only the quarters of the
+/// ellipse that the arc touches: an arch is as high as half of it.
+fn arc(a: f64, b: f64) -> Vec<(f64, f64)> {
+    use std::f64::consts::FRAC_PI_2;
+    let quarters = ((a / FRAC_PI_2 + 1e-9).floor() as i64)..=((b / FRAC_PI_2 - 1e-9).ceil() as i64);
+    let ends = |f: &dyn Fn(f64) -> f64| quarters.clone().map(|q| f(q as f64 * FRAC_PI_2)).fold((f64::MAX, f64::MIN), |r, v| (r.0.min(v), r.1.max(v)));
+    let ((x0, x1), (y0, y1)) = (ends(&f64::cos), ends(&f64::sin));
+    (0..=48).map(|i| a + (b - a) * i as f64 / 48.0)
+        .map(|t| ((t.cos() - x0) / (x1 - x0).max(1e-6) - 0.5, (t.sin() - y0) / (y1 - y0).max(1e-6) - 0.5)).collect()
+}
+
 /// Replaces the references of an archive converted by `json` with their targets.
 fn unarchive(j: &J) -> J {
     fn go(j: &J, objects: &[J], depth: usize) -> J {
@@ -1754,6 +1886,59 @@ mod tests {
         assert_eq!((get("goboRotationMode1"), get("prismRotationMode1")), (Value::State("bouncing".into()), Value::State("indexed".into())));
         assert_eq!(get("prismAngle1"), Value::Num(90.0));
         assert!(r.warn.is_empty());
+    }
+
+    /// As Lightkey 6 saved it for a laser: sound mode, pattern 142 and 10 % to one side.
+    #[test]
+    fn settings_people_named() {
+        let (mut r, _) = reader(&[]);
+        let range = |from, to, state: Option<&str>, more: bool| DmxRange { from, to, state: state.map(String::from), physical: more.then_some((0.0, 1.0)) };
+        let channel = |offset, name: &str, ranges| Channel { offset, function: Function::Extra(name.into()), beams: vec![], ranges };
+        let channels = vec![
+            Channel { offset: 0, function: Function::Dimmer, beams: vec![], ranges: vec![range(0, 255, None, false)] },
+            channel(1, "Pattern", vec![range(0, 0, None, false), range(0, 255, None, true)]),
+            channel(2, "X", vec![range(5, 5, None, false), range(0, 10, Some("Middle"), false), range(11, 255, Some("Aside"), true)]),
+        ];
+        let id = Uuid::from_u128(7);
+        r.show.profiles.insert(id, Profile {
+            id, manufacturer: String::new(), name: "Laser".into(), comments: None, pan_range: 0.0, tilt_range: 0.0, per_pixel: false,
+            columns: 0, rings: vec![], modes: vec![Mode { name: None, footprint: 3, channels }],
+        });
+        let key = |c: u16| format!("custom--{}--0--{c}", id.to_string().to_uppercase());
+        let pair = |a: i64, b: f64| plist::Value::Array(vec![a.into(), b.into()]);
+        let mut d = plist::Dictionary::new();
+        d.insert(key(1), pair(0, 0.5583));
+        d.insert(key(2), pair(1, 0.1));
+        let p = r.props(&d);
+        assert_eq!(p.get(&extra::choice("Pattern")), Some(&Value::Num(0.5583)));
+        assert_eq!(p.get(&extra::choice("X")), Some(&Value::State("Aside".into())));
+        assert_eq!(p.get(&extra::amount("X")), Some(&Value::Num(0.1)));
+        assert_eq!(p.len(), 3);
+        // The first setting has no "how much"; the dimmer and other lights are not meant.
+        assert_eq!(r.own_setting(&key(2), 0.0, 0.0), [(extra::choice("X"), Value::State("Middle".into()))]);
+        assert!(r.own_setting(&key(0), 0.0, 0.0).is_empty() && r.own_setting(&key(2), 9.0, 0.0).is_empty());
+        assert!(r.own_setting("custom--x--0--1", 0.0, 0.0).is_empty() && r.warn.is_empty());
+    }
+
+    #[test]
+    fn built_in_paths_are_complete() {
+        let paths = built_in_paths();
+        // Fourteen, and the default once more without its name.
+        assert_eq!(paths.len(), 15);
+        paths.iter().for_each(|(id, p)| p.check().unwrap_or_else(|e| panic!("{id}: {e}")));
+        assert_eq!(paths[0].1.points, paths[1].1.points);
+        assert!(paths.iter().skip(1).all(|(id, _)| id.starts_with("builtin.")));
+    }
+
+    #[test]
+    fn arches_are_as_high_as_in_lightkey() {
+        let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01;
+        // The outer arch of the demo project ends at -103.6 of -1 to -119.
+        let l = arc(7.531f64.to_radians(), 172.334f64.to_radians());
+        assert!(near(l[0], (0.4957, 0.131 - 0.5)) && near(l[24], (0.0, 0.5)), "{l:?}");
+        // A whole one fills its box.
+        let l = arc(0.0, std::f64::consts::TAU);
+        assert!(near(l[0], (0.5, 0.0)) && near(l[12], (0.0, 0.5)) && near(l[36], (0.0, -0.5)));
     }
 
     /// An archive with everything written in place. `DATA` marks a plist in a plist.

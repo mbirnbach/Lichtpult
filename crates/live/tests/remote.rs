@@ -72,6 +72,22 @@ fn lightkey_addresses() {
     assert_eq!(on(&live), [id(40)]);
     run("/live/nextCue", &[]).unwrap();
     assert_eq!(on(&live), [id(41)]);
+    // A pause lasts while another page is shown, and can be given from there.
+    let songs = |a: &str| run(&format!("/live/Songs/cuelist/{a}"), &[]).unwrap();
+    let to = |p: &str| { run(&format!("/live/{p}/select"), &[OscType::Float(0.0)]).unwrap(); std::thread::sleep(Duration::from_millis(60)); };
+    let paused = || live.cuelist().map(|c| c.paused);
+    songs("pause");
+    to("Main_Page");
+    to("Songs");
+    assert_eq!(paused(), Some(true));
+    to("Main_Page");
+    songs("resume");
+    to("Songs");
+    assert_eq!(paused(), Some(false));
+    to("Main_Page");
+    songs("togglePaused");
+    to("Songs");
+    assert_eq!(paused(), Some(true));
     run("/live/Songs/cuelist/stop", &[]).unwrap();
     assert!(on(&live).is_empty());
 

@@ -331,7 +331,7 @@ impl App {
 
     fn add_form(&mut self, ui: &mut Ui, types: &[(&str, Vec<Arc<Profile>>)]) {
         let Some(mut f) = self.patch.form.take() else {
-            ui.strong("Add lights");
+            ui.label(crate::theme::title("Add lights"));
             ui.label(RichText::new("Pick your light on the left.").color(DIM));
             if self.live.library().types().is_empty() {
                 if ui.button("Get more lights").on_hover_text("Yours is not there? Download ready-made lights from many makers.").clicked() {
@@ -343,7 +343,7 @@ impl App {
             return;
         };
         let Some(p) = types.iter().flat_map(|t| &t.1).find(|p| p.id == f.profile).map(|p| (**p).clone()) else { return };
-        ui.strong(title(&p));
+        ui.label(crate::theme::title(title(&p)));
         if p.modes.len() > 1 {
             ComboBox::from_id_salt("mode").width(240.0).selected_text(p.mode_label(f.mode)).show_ui(ui, |ui| {
                 for i in 0..p.modes.len() {
@@ -355,7 +355,7 @@ impl App {
             ui.label(RichText::new(p.mode_label(0)).color(DIM));
         }
         if !p.lights_up(f.mode) {
-            ui.label(RichText::new("In this mode Lichtwerk can't set brightness or color. Pick another one if there is one.").color(ALERT));
+            ui.label(RichText::new("In this mode Lichtwerk can't set brightness or colour. Pick another one if there is one.").color(ALERT));
         }
         if p.manufacturer == "Own" && ui.button("Change this light type").clicked() && !self.refuse() {
             self.describe(&p, f.mode, true);
@@ -401,7 +401,7 @@ impl App {
     fn light_form(&mut self, ui: &mut Ui) {
         if self.selected.len() > 1 {
             self.flush_light();
-            ui.strong(format!("{} lights selected", self.selected.len()));
+            ui.label(crate::theme::title(format!("{} lights selected", self.selected.len())));
             ui.horizontal(|ui| {
                 if ui.button("Line up").on_hover_text("In a row, evenly between the outermost two").clicked() {
                     self.line_up();
@@ -516,7 +516,7 @@ impl App {
             [id] => self.show.fixtures.iter().find(|f| f.id == *id).map_or(String::new(), |f| f.name.clone()),
             _ => format!("{} lights", ids.len()),
         };
-        ui.strong(format!("Change the type of {which}"));
+        ui.label(crate::theme::title(format!("Change the type of {which}")));
         let mut go = false;
         if let Some((p, mode, leds)) = &mut s.to {
             ui.label(title(p));
@@ -534,7 +534,7 @@ impl App {
                 number(ui, "LEDs each", leds, 1..=512);
             }
             if !p.lights_up(*mode) {
-                ui.label(RichText::new("In this mode Lichtwerk can't set brightness or color. Pick another one if there is one.").color(ALERT));
+                ui.label(RichText::new("In this mode Lichtwerk can't set brightness or colour. Pick another one if there is one.").color(ALERT));
             }
             // Tried on a copy, so that nobody is surprised.
             if s.means.as_ref().is_none_or(|m| !Arc::ptr_eq(&m.0, &self.show) || (&m.1, m.2, m.3) != (&ids, *mode, *leds)) {

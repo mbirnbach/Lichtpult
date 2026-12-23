@@ -3,7 +3,9 @@
 
 mod app;
 mod draw;
+mod finger;
 mod gobo;
+mod icons;
 mod menu;
 mod stage;
 #[cfg(test)]
@@ -12,6 +14,7 @@ mod shots;
 mod tests;
 mod theme;
 mod things;
+mod wheel;
 
 use app::App;
 use eframe::egui;
@@ -28,12 +31,15 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_title("Lichtwerk").with_app_id("lichtwerk")
             .with_icon(icon())
+            // On a Mac our toolbar is the title bar.
+            .with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false)
             .with_inner_size([1380.0, 860.0]).with_min_inner_size([820.0, 560.0]),
         ..Default::default()
     };
     eframe::run_native("Lichtwerk", options, Box::new(move |cc| {
         let mut app = App::new(&cc.egui_ctx, Default::default(), vec![], true);
         let dir = lichtwerk_live::library::folder().and_then(|d| Some(d.parent()?.to_path_buf()));
+        app.asks_finger(finger::asker());
         app.guarded_by(dir.as_ref().map(|d| d.join("lock.json")));
         app.remember(dir.as_ref().map(|d| d.join("last.json")));
         if let Some(f) = file {

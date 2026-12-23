@@ -39,7 +39,7 @@ fn write(to: &Path, files: &BTreeMap<(String, String), Vec<u8>>) -> io::Result<(
 
 impl App {
     pub fn clips(&mut self, ui: &mut Ui, made: usize) {
-        ui.strong("Clips for Ableton Live");
+        ui.label(crate::theme::title("Clips for Ableton Live"));
         ui.label(RichText::new("One clip for each cue and page. Drag them into your set, and the lights follow the song.").color(DIM));
         ui.horizontal(|ui| {
             if ui.button(if made == 0 { "Make clips" } else { "Update clips" }).clicked() {

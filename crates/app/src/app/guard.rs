@@ -2,6 +2,7 @@
 //! can delete the file on the disk can also take the lock away.
 
 use super::*;
+use crate::finger::{Ask, Asker};
 use lichtwerk_live::Guard;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -19,6 +20,9 @@ struct Kept {
     /// Only the Live page can be used.
     #[serde(default)]
     live_only: bool,
+    /// Touch ID or a watch opens it too.
+    #[serde(default)]
+    finger: bool,
 }
 
 /// PBKDF2 with HMAC-SHA-256, one block, as hexadecimal digits.
@@ -47,6 +51,10 @@ struct Dialog {
     again: String,
     hint: String,
     live_only: bool,
+    finger: bool,
+    ask: Option<Ask>,
+    /// Asked for a finger straight away?
+    asked: bool,
     wrong: u32,
     problem: String,
 }
@@ -57,9 +65,15 @@ pub struct Lock {
     file: Option<PathBuf>,
     kept: Option<Kept>,
     dialog: Option<Dialog>,
+    /// If this computer has Touch ID or a watch at hand.
+    asker: Option<Asker>,
 }
 
 impl App {
+    pub fn asks_finger(&mut self, asker: Option<Asker>) {
+        self.lock.asker = asker;
+    }
+
     /// With a password set, the app starts locked.
     pub fn guarded_by(&mut self, file: Option<PathBuf>) {
         self.lock.kept = file.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice(&b).ok());
@@ -143,13 +157,32 @@ impl App {
     }
 
     fn open_lock(&mut self, kind: Kind) {
-        self.lock.dialog = Some(Dialog { kind, password: String::new(), again: String::new(), hint: String::new(), live_only: false, wrong: 0, problem: String::new() });
+        self.lock.dialog = Some(Dialog {
+            kind, password: String::new(), again: String::new(), hint: String::new(), live_only: false,
+            finger: self.lock.asker.is_some(), ask: None, asked: kind == Kind::Set, wrong: 0, problem: String::new(),
+        });
+    }
+
+    fn finger(&self) -> Option<Asker> {
+        self.lock.asker.filter(|_| self.lock.kept.as_ref().is_some_and(|k| k.finger))
+    }
+
+    fn let_in(&mut self, kind: Kind) {
+        self.live.set_guard(Guard::Open);
+        if kind == Kind::Remove {
+            self.keep_lock(None);
+        }
     }
 
     pub fn lock_window(&mut self, ctx: &Context) {
         let Some(mut d) = self.lock.dialog.take() else { return };
-        let (mut go, mut cancel) = (false, false);
-        let r = Modal::new(Id::unique("lock")).show(ctx, |ui| {
+        let (mut go, mut cancel, mut ask) = (false, false, !std::mem::replace(&mut d.asked, true));
+        match d.ask.as_ref().map(|a| a.answer.try_recv()) {
+            Some(Ok(true)) => return self.let_in(d.kind),
+            Some(Ok(false) | Err(std::sync::mpsc::TryRecvError::Disconnected)) => d.ask = None,
+            _ => {}
+        }
+        let r = crate::theme::modal(Id::unique("lock")).show(ctx, |ui| {
             ui.set_width(330.0);
             let secret = |ui: &mut Ui, label: &str, text: &mut String| {
                 let r = ui.add(TextEdit::singleline(text).password(true).hint_text(label).desired_width(f32::INFINITY));
@@ -158,15 +191,18 @@ impl App {
             };
             let enter = |ui: &Ui, r: &Response| r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             if d.kind == Kind::Set {
-                ui.strong("Lock Lichtwerk");
+                ui.label(crate::theme::title("Lock Lichtwerk"));
                 ui.label(RichText::new("Cues can still be played, but nobody can change the show until it is unlocked.").color(DIM));
                 secret(ui, "Password (can be left empty)", &mut d.password);
                 let again = secret(ui, "The same password again", &mut d.again);
                 go |= enter(ui, &again);
                 edit::field(ui, "Hint, in case you forget it", &mut d.hint);
                 ui.checkbox(&mut d.live_only, "Allow only the Live page").on_hover_text("Also locks the Design tab and the palette, so only the buttons you made can be used");
+                if self.lock.asker.is_some() {
+                    ui.checkbox(&mut d.finger, "Also unlock with Touch ID or Apple Watch");
+                }
             } else {
-                ui.strong(if d.kind == Kind::Unlock { "Unlock Lichtwerk" } else { "Remove the password" });
+                ui.label(crate::theme::title(if d.kind == Kind::Unlock { "Unlock Lichtwerk" } else { "Remove the password" }));
                 let r = secret(ui, "Password", &mut d.password);
                 go |= enter(ui, &r);
                 if !go && d.password.is_empty() {
@@ -183,8 +219,18 @@ impl App {
             ui.horizontal(|ui| {
                 go |= ui.button(match d.kind { Kind::Set => "Lock now", Kind::Unlock => "Unlock now", Kind::Remove => "Remove" }).clicked();
                 cancel = ui.button("Cancel").clicked();
+                if d.kind != Kind::Set && self.finger().is_some() {
+                    ask |= ui.add_enabled(d.ask.is_none(), egui::Button::new("Use Touch ID or Apple Watch")).clicked();
+                }
             });
         });
+        if let Some(asker) = self.finger().filter(|_| ask) {
+            let ctx = ctx.clone();
+            d.ask = asker(Box::new(move || ctx.request_repaint()));
+            if d.ask.is_none() {
+                d.problem = "That does not work right now. Please type the password.".into();
+            }
+        }
         if go && self.answer(&mut d) || cancel || r.should_close() {
             return;
         }
@@ -198,9 +244,10 @@ impl App {
                 d.problem = "The two passwords are not the same.".into();
                 return false;
             }
+            let finger = d.finger && self.lock.asker.is_some() && !d.password.is_empty();
             let salt = Uuid::new_v4().to_string();
             let hash = hash(&d.password, &salt, ROUNDS);
-            self.keep_lock(Some(Kept { salt, rounds: ROUNDS, hash, hint: d.hint.trim().into(), live_only: d.live_only }));
+            self.keep_lock(Some(Kept { salt, rounds: ROUNDS, hash, hint: d.hint.trim().into(), live_only: d.live_only, finger }));
             self.lock_now();
             return true;
         }
@@ -211,10 +258,7 @@ impl App {
             d.problem = "That is not the password.".into();
             return false;
         }
-        self.live.set_guard(Guard::Open);
-        if d.kind == Kind::Remove {
-            self.keep_lock(None);
-        }
+        self.let_in(d.kind);
         true
     }
 }

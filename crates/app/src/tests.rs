@@ -315,7 +315,10 @@ fn arrange_buttons() {
 #[test]
 fn a_page_from_nothing() {
     let (mut h, live) = harness(Show::default());
-    click(&mut h, "Add a page");
+    // Nothing but the start view while there is nothing to control.
+    assert!(h.query_by_label("Design").is_none());
+    click(&mut h, "Cues");
+    click(&mut h, "New page");
     click(&mut h, "New list cue");
     click(&mut h, "New list cue");
     click(&mut h, "New button");
@@ -650,7 +653,7 @@ fn first_start_offers_lights() {
     let (mut h, _) = fresh(Show::default());
     click(&mut h, "Not now");
     assert!(!offered(&h) && !offered(&fresh(Show::default()).0));
-    click(&mut h, "Patch");
+    click(&mut h, "Add lights");
     shot(&mut h, "more_patch");
     click(&mut h, "Get more lights");
     h.get_by_role_and_label(Role::Button, "Download lights");
@@ -934,8 +937,17 @@ fn build_a_stage() {
     h.run_steps(3);
     assert_eq!(riser().y, o.y + 5.0);
     shot(&mut h, "stage_riser");
+    // Colors of its own, and back to the usual ones.
+    assert!(h.query_by_label("Usual colours").is_none());
+    let mut red = riser();
+    (red.color, red.fill) = (Some([255, 180, 120, 255]), Some([150, 40, 40, 200]));
+    live.edit("Change the stage", |s| s.set_object(red)).unwrap();
+    h.run_steps(3);
+    shot(&mut h, "stage_colors");
+    click(&mut h, "Usual colours");
+    assert_eq!((riser().color, riser().fill), (None, None));
     let undone = |n: usize| (0..n).for_each(|_| { live.undo(false).unwrap(); });
-    undone(2);
+    undone(4);
     h.run_steps(3);
     assert_eq!(riser(), o);
 
@@ -1608,6 +1620,44 @@ fn locked_window() {
     h.state_mut().as_mut().unwrap().remove_lock();
     assert!(!file.exists());
     std::fs::remove_dir(file.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn unlocks_by_finger() {
+    use crate::finger::Ask;
+    fn answer(yes: bool, done: Box<dyn Fn() + Send>) -> Option<Ask> {
+        let (send, r) = std::sync::mpsc::channel();
+        send.send(yes).unwrap();
+        done();
+        Some(Ask::new(r, ()))
+    }
+    let (mut h, live) = harness(small());
+    let app = |h: &mut Harness<'static, Option<App>>, yes: bool| h.state_mut().as_mut().unwrap().asks_finger(Some(if yes { |d| answer(true, d) } else { |d| answer(false, d) }));
+    app(&mut h, false);
+    click(&mut h, "Lock");
+    shot(&mut h, "lock_finger");
+    for field in ["Password (can be left empty)", "The same password again"] {
+        h.get_by_label(field).focus();
+        h.run_steps(2);
+        h.get_by_label(field).type_text("secret");
+        h.run_steps(2);
+    }
+    click(&mut h, "Lock now");
+    assert_eq!(live.guard(), lichtwerk_live::Guard::NoEdits);
+    // The wrong finger: the password still works, and it can be tried again.
+    click(&mut h, "Unlock");
+    assert_eq!(live.guard(), lichtwerk_live::Guard::NoEdits);
+    shot(&mut h, "unlock_finger");
+    app(&mut h, true);
+    click(&mut h, "Use Touch ID or Apple Watch");
+    assert_eq!(live.guard(), lichtwerk_live::Guard::Open);
+    assert!(h.query_by_label("Password").is_none());
+    // Locked again, it asks by itself.
+    click(&mut h, "Lock");
+    assert_eq!(live.guard(), lichtwerk_live::Guard::NoEdits);
+    click(&mut h, "Unlock");
+    h.run_steps(2);
+    assert_eq!(live.guard(), lichtwerk_live::Guard::Open);
 }
 
 #[test]
@@ -2665,6 +2715,8 @@ fn hue_bridge() -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
                     { "type": "light", "id": "l1", "owner": { "rid": "d1" }, "metadata": { "name": "Sofa" }, "color": {}, "dimming": {} },
                     { "type": "light", "id": "l2", "owner": { "rid": "d2" }, "metadata": { "name": "Desk" }, "color_temperature": {}, "dimming": {} },
                     { "type": "light", "id": "l3", "owner": { "rid": "d3" }, "metadata": { "name": "Shelf" }, "color": {}, "dimming": {} },
+                    { "type": "room", "id": "r1", "metadata": { "name": "Lounge" }, "children": [{ "rid": "d1", "rtype": "device" }, { "rid": "d2", "rtype": "device" }] },
+                    { "type": "room", "id": "r2", "metadata": { "name": "Attic" }, "children": [] },
                     { "type": "zigbee_connectivity", "id": "z", "owner": { "rid": "d3" }, "status": "connectivity_issue" },
                     { "type": "entertainment_configuration", "id": "a1", "metadata": { "name": "Stage" }, "channels": [] },
                 ] }).to_string(),
@@ -2714,6 +2766,14 @@ fn hue_lights_from_link_to_light() {
     shot(&mut h, "hue_added");
     click(&mut h, "Blink Desk");
     wait("the blink", || told.lock().unwrap().iter().any(|t| t.contains("/light/l2") && t.contains("identify")));
+
+    // To another room.
+    h.get_by_label("Room of Shelf").click();
+    h.run_steps(3);
+    shot(&mut h, "hue_rooms");
+    click(&mut h, "Attic");
+    wait("the room", || told.lock().unwrap().iter().any(|t| t.contains("/room/r2") && t.contains("\"d3\"")));
+    assert!(!told.lock().unwrap().iter().any(|t| t.contains("/room/r1")), "it was in no room before");
 
     // A value set by hand gets to the lamp.
     live.apply(lichtwerk_live::Command::SetFixtures { fixtures: vec!["Sofa".into()], values: [("dimmer".to_string(), 1.0.into()), ("color".to_string(), "#ff0000".into())].into(), leds: vec![] }).unwrap();
@@ -2898,4 +2958,51 @@ fn pages_side_by_side() {
     assert!(h.query_by_label("Page 2").is_none());
     shot(&mut h, "side_by_side_edit");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn pulses_and_their_speed() {
+    use lichtwerk_core::own::*;
+    let mut p = Own { name: "Beam".into(), parts: ["dimmer", "strobe", "frost"].map(Part::new).into(), ..Own::default() };
+    p.parts[1].slots = vec![Slot::new(0, 9, "open"), Slot::new(10, 99, "strobe"), Slot::new(100, 199, "pulseOpening"), Slot::new(200, 255, "randomStrobe")];
+    p.parts[2].slots = vec![Slot::new(0, 99, ""), Slot::new(100, 199, "pulseIncreasing"), Slot::new(200, 255, "pulseDecreasing")];
+    let mut s = small();
+    let beam = s.add_lights(patch::NewLights { profile: p.build().unwrap(), mode: 0, name: "Beam 1".into(), count: 1, pixels: 1, universe: 1, address: 20 }).unwrap()[0];
+    let (mut h, live) = harness(s);
+    let hand = |p: Prop| live.read(|e| e.overrides.get(&beam).and_then(|l| l.all.get(&p).cloned()));
+    let other = |s: &str| Prop::Other(s.into());
+    let settle = |h: &mut Harness<'static, Option<App>>| {
+        std::thread::sleep(Duration::from_millis(60));
+        h.run_steps(3);
+    };
+    let right = |h: &mut Harness<'static, Option<App>>, slider: &str| {
+        h.get_by_role_and_label(Role::Slider, slider).focus();
+        h.run_steps(2);
+        h.key_press(Key::ArrowRight);
+        h.run_steps(3);
+    };
+    click(&mut h, "Design");
+    h.get_by_label("Beam 1").click();
+    h.run_steps(3);
+    assert!(h.query_by_role_and_label(Role::Slider, "Pulse speed").is_none() && h.query_by_role_and_label(Role::Slider, "Frost pulse speed").is_none(), "only when something pulses");
+    for (now, to) in [("Closed", "Pulse, opening"), ("No pulse", "Pulse, falling")] {
+        h.get_by_value(now).click();
+        h.run_steps(4);
+        click(&mut h, to);
+        settle(&mut h);
+    }
+    right(&mut h, "Pulse speed");
+    right(&mut h, "Frost pulse speed");
+    assert!(matches!(hand(other("shutterPulseSpeed")), Some(Value::Num(v)) if v > 1.0));
+    assert!(matches!(hand(other("frostPulseSpeed")), Some(Value::Num(v)) if v > 1.0));
+    assert_eq!(hand(other("frostState")), Some(Value::State("pulseDecreasing".into())));
+    settle(&mut h);
+    shot(&mut h, "pulses");
+    h.get_by_value("Pulse, opening").click();
+    h.run_steps(4);
+    click(&mut h, "Random strobe");
+    settle(&mut h);
+    h.get_by_role_and_label(Role::Slider, "Speed");
+    right(&mut h, "Frost");
+    assert_eq!(hand(other("frostState")), Some(Value::State("linear".into())), "the slider ends the pulse");
 }

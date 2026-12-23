@@ -60,6 +60,7 @@ pub const CURVES: &[(&str, &str)] = &[
 pub const PATHS: &[(&str, &str)] = &[
     ("circle", "Circle"), ("eight", "Figure eight"), ("sweep", "Side to side"), ("nod", "Up and down"), ("square", "Square"),
     ("triangle", "Triangle"), ("star", "Star"), ("wave", "Wave"), ("zigzag", "Zigzag"), ("corners", "Jump between corners"),
+    ("flower", "Flower"), ("spiral", "Spiral"), ("sway", "Slow bow"), ("jumps", "Jump around"),
 ];
 
 /// Points closer than this count as above each other.
@@ -250,6 +251,12 @@ impl Path {
             "wave" => (PathKind::Smooth, vec![(-1.0, 0.0), (-0.5, 0.5), (0.0, 0.0), (0.5, -0.5), (1.0, 0.0), (0.5, -0.5), (0.0, 0.0), (-0.5, 0.5)]),
             "zigzag" => (PathKind::Line, vec![(-1.0, -0.5), (-0.5, 0.5), (0.0, -0.5), (0.5, 0.5), (1.0, -0.5), (0.5, 0.5), (0.0, -0.5), (-0.5, 0.5)]),
             "corners" => (PathKind::Points, vec![(-1.0, 1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, -1.0)]),
+            // Five petals, drawn in one go.
+            "flower" => (PathKind::Smooth, ring(40, &|a| ((5.0 * a).cos() * a.sin(), (5.0 * a).cos() * a.cos()))),
+            // Out in two rounds and back in two more.
+            "spiral" => (PathKind::Smooth, ring(32, &|a| { let r = 1.0 - 0.85 * (a / std::f64::consts::PI - 1.0).abs(); (r * (4.0 * a).sin(), r * (4.0 * a).cos()) })),
+            "sway" => (PathKind::Smooth, vec![(-1.0, 0.4), (-0.5, -0.2), (0.0, -0.4), (0.5, -0.2), (1.0, 0.4), (0.5, -0.2), (0.0, -0.4), (-0.5, -0.2)]),
+            "jumps" => (PathKind::Points, vec![(0.2, 0.9), (-0.8, -0.3), (0.9, 0.1), (-0.1, -0.9), (-0.6, 0.7), (0.6, -0.6), (0.0, 0.1), (-1.0, 0.2), (0.8, 0.8), (-0.4, -0.6)]),
             _ => return None,
         };
         Some(Path { kind, points: points.into_iter().map(|(x, y)| (30.0 * x, 45.0 + 30.0 * y)).collect() })

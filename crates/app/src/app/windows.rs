@@ -248,7 +248,10 @@ impl App {
                 if own {
                     self.window_keys(ui.ctx(), preview);
                 }
-                let frame = egui::Frame::NONE.fill(PANEL).inner_margin(if preview { 0 } else { 10 });
+                if preview {
+                    backdrop(ui.painter(), ui.max_rect());
+                }
+                let frame = egui::Frame::NONE.fill(if preview { Color32::TRANSPARENT } else { PANEL }).inner_margin(if preview { 0 } else { 10 });
                 CentralPanel::default().frame(frame).show(ui, |ui| {
                     if preview {
                         self.preview_pane(ui, i, lamps);

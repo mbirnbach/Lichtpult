@@ -81,7 +81,7 @@ impl App {
     /// Everything on the stage, and a way to add more.
     pub fn stage_list(&mut self, ui: &mut Ui) {
         ui.add_space(10.0);
-        ui.strong("On the stage");
+        ui.label(crate::theme::title("On the stage"));
         ui.label(RichText::new("Show where things are, so you and AI assistants know the room.").color(DIM));
         let mut add = None;
         ui.menu_button("Add to the stage", |ui| {
@@ -162,6 +162,20 @@ impl App {
                 }
             }
         });
+        if o.kind == Thing::Picture {
+            ui.horizontal(|ui| {
+                let mut part = o.color.map_or(170, |c| c[3]) as f64 / 2.55;
+                let r = ui.add(Slider::new(&mut part, 0.0..=100.0).suffix(" %").max_decimals(0));
+                if r.labelled_by(ui.label("Strength").id).changed() {
+                    o.color = Some([255, 255, 255, (part * 2.55).round() as u8]);
+                }
+            });
+        } else {
+            let filled = !matches!(o.kind, Thing::Text | Thing::Line | Thing::Truss | Thing::Curtain | Thing::Audience | Thing::Screen);
+            ui.horizontal(|ui| {
+                crate::things::colors(ui, &mut o, filled);
+            });
+        }
         self.patch.object = Some(o);
         let order = ui.horizontal(|ui| (ui.button("To the front").clicked(), ui.button("To the back").clicked())).inner;
         if order.0 || order.1 {

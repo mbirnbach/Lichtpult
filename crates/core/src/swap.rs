@@ -227,10 +227,10 @@ impl Show {
                     lost.insert("movement");
                 }
                 EffectShape::ColorCurve { .. } if to != Paint::Mixed => {
-                    lost.insert("color effects");
+                    lost.insert("colour effects");
                 }
                 EffectShape::Pattern { prop: Prop::Color, .. } | EffectShape::Gradient { prop: Prop::Color, .. } if to != Paint::Mixed => {
-                    lost.insert("color effects");
+                    lost.insert("colour effects");
                 }
                 EffectShape::Level { prop, .. } | EffectShape::Pattern { prop, .. } | EffectShape::Gradient { prop, .. } if *prop != Prop::Color => {
                     lost.extend(missing(&profile, &mode, prop, &Value::Num(0.5)));
@@ -290,6 +290,11 @@ pub(crate) fn missing(profile: &Profile, mode: &Mode, prop: &Prop, value: &Value
         Prop::Frost => (number <= 0.0 || has(&|f| *f == Function::Frost), "frost"),
         Prop::Fog => (number <= 0.0 || has(&|f| *f == Function::Fog), "fog"),
         Prop::Shutter => (state(Function::Shutter), "strobe"),
+        Prop::Other(s) if s == "frostState" => (match value {
+            Value::State(s) if crate::render::pulses(s) => state(Function::Frost),
+            Value::State(s) => s == "off" || has(&|f| *f == Function::Frost),
+            _ => true,
+        }, "frost"),
         Prop::Gobo(n) => (state(Function::Gobo(*n)), "gobos"),
         Prop::Other(s) if s.starts_with("goboShakeMode") => {
             let can = has(&|f| matches!(f, Function::GoboShake(_)))
@@ -308,9 +313,9 @@ pub(crate) fn missing(profile: &Profile, mode: &Mode, prop: &Prop, value: &Value
             Some(n) => (state(Function::Prism(n.saturating_sub(1))), "prism"),
             None => return None,
         },
-        Prop::ColorTemperature => (has(&|f| matches!(f, Function::ColorTemperature)), "color temperature"),
+        Prop::ColorTemperature => (has(&|f| matches!(f, Function::ColorTemperature)), "colour temperature"),
         Prop::GreenSaturation => (number == 0.0 || has(&|f| *f == Function::GreenSaturation), "green"),
-        Prop::XfadeToColor => (number >= 1.0 || has(&|f| *f == Function::XfadeToColor), "white to color"),
+        Prop::XfadeToColor => (number >= 1.0 || has(&|f| *f == Function::XfadeToColor), "white to colour"),
         Prop::StrobeSpeed => return None,
     };
     (!ok).then_some(word)

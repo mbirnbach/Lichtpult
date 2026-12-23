@@ -151,7 +151,7 @@ fn run(live: &Live, addr: &str, args: &[OscType]) -> Result<Vec<String>, String>
         return skip(live, cues, what == "skip");
     }
     let commands = {
-        let (show, active) = live.read(|e| (e.show_arc(), e.active_cues().into_iter().collect()));
+        let (show, active) = (live.show(), live.cues_on());
         let pages = live.pages();
         let here = Here { show: &show, pages: &pages, active: &active, args };
         match addr.split('/').nth(1) {
@@ -378,12 +378,13 @@ fn property(here: &Here, f: &Fixture, now: &Props, key: &str) -> Result<Props, S
             view::parse_values(here.show, f, &v)
         }
         ("greenSaturation", ..) => one(Prop::GreenSaturation, Value::Num(amount()?.clamp(-1.0, 1.0))),
-        ("panAngle" | "tiltAngle" | "zoomAngle" | "strobeSpeed" | "shutterPulseSpeed" | "infinitePanSpeed" | "infiniteTiltSpeed", ..)
+        ("panAngle" | "tiltAngle" | "zoomAngle" | "strobeSpeed" | "shutterPulseSpeed" | "frostPulseSpeed" | "infinitePanSpeed" | "infiniteTiltSpeed", ..)
         | (_, "rainbowSpeed" | "goboRotationSpeed" | "goboAngle" | "goboShakeSpeed" | "goboCycleSpeed" | "prismRotationSpeed" | "prismAngle", Some(_)) => {
             one(Prop::from(renamed(key).to_string()), Value::Num(amount()?))
         }
-        ("shutterState" | "speedMode" | "infinitePanMode" | "infiniteTiltMode", ..) | (_, "goboRotationMode" | "goboShakeMode" | "prismRotationMode", Some(_)) => {
-            let w = here.word();
+        ("shutterState" | "frostState" | "speedMode" | "infinitePanMode" | "infiniteTiltMode", ..) | (_, "goboRotationMode" | "goboShakeMode" | "prismRotationMode", Some(_)) => {
+            // The guide of Lightkey spells one of them this way.
+            let w = if here.word() == "randomPurstPulse" { "randomBurstPulse" } else { here.word() };
             if w.is_empty() { Err(format!("{key} needs a word")) } else { one(Prop::from(renamed(key).to_string()), Value::State(w.into())) }
         }
         (_, "prismType", Some(_)) => {
@@ -410,8 +411,9 @@ fn cleared(key: &str) -> Option<Vec<Prop>> {
         (_, "color") => all(&["color", "warmWhite", "coolWhite", "amber", "lime", "ultraviolet", "colorTemperature", "greenSaturation", "xfadeToColor"]),
         (_, "position" | "panTilt") => all(&["pan", "tilt", "infinitePanMode", "infinitePanSpeed", "infiniteTiltMode", "infiniteTiltSpeed"]),
         (_, "shutter" | "shutterStrobe") => all(&["shutter", "strobeSpeed", "shutterPulseSpeed"]),
+        (_, "frost") => all(&["frost", "frostState", "frostPulseSpeed"]),
         (_, "speed" | "movementSpeed" | "panTiltSpeed") => all(&["speedMode", "vectorSpeed"]),
-        (_, "dimmer" | "focus" | "zoom" | "iris" | "frost" | "fog") => all(&[stem]),
+        (_, "dimmer" | "focus" | "zoom" | "iris" | "fog") => all(&[stem]),
         _ => None,
     }
 }
@@ -520,6 +522,10 @@ fn cuelist(here: &Here, at: usize, action: &str, fade: Option<f64>) -> Result<Ve
         "start" => Some(on(list[0])),
         "stop" => stop,
         "toggle" => stop.or(Some(on(list[0]))),
+        "pause" | "resume" | "togglePaused" => current.map(|_| Command::PauseCuelist {
+            page: Some(show.pages[at].name.clone()),
+            on: match action { "pause" => Some(true), "resume" => Some(false), _ => None },
+        }),
         _ => return Err(format!("\"{action}\" is not supported yet")),
     }.into_iter().collect())
 }

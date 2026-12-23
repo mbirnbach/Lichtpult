@@ -16,6 +16,7 @@ tiny_http = "0.12"
 rosc = "0.11"
 ureq = "3"
 midir = "0.11"
+socket2 = { version = "0.6", features = ["all"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"

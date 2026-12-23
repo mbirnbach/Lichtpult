@@ -217,15 +217,15 @@ target/debug/lichtwerk serve show.lightkeyproj --artnet 10.0.0.5     # no window
 
 | Works | Not yet |
 |---|---|
-| Lightkey import: patch, fixture data, positions, presets, sequences, cues, cuelists, fade curves, effect templates, lights out of use | Custom properties are untested (no sample file yet) |
+| Lightkey import: patch, fixture data, positions, presets, sequences, cues, cuelists, fade curves, effect templates, custom properties, lights out of use | |
 | Priorities, crossfades, sequences on time or beat, master, freeze, trying changes out without the lights | |
 | Sliders for speed, brightness, hue, position and more of a running cue, frame or cuelist | |
 | Colour temperature, green, warm and cool white, amber, lime and UV | |
-| Movement, colour, dimmer and pattern effects down to single LEDs, gobo and prism rotation, swinging and shaking gobos, spinning colour and gobo wheels, endless pan/tilt, split wheel colours | The other 11 of Lightkey's built-in movement paths |
+| Movement, colour, dimmer and pattern effects down to single LEDs, gobo and prism rotation, swinging and shaking gobos, spinning colour and gobo wheels, endless pan/tilt, split wheel colours | |
 | Light groups, spreading values over lights, copying between lights, favourite colours, single LEDs by hand, default values, effects copied and kept as templates, presets taken from another show, lights out of use, a printed list of lights | |
-| Art-Net, sACN, ESP Net, OLA, Enttec DMX USB Pro and compatibles, Open DMX USB and simple cables, Eurolite USB-DMX512 PRO (USB, ESP Net and OLA not yet tried with real devices); DMX input from a lighting desk (Art-Net, sACN, ESP Net, USB); Philips Hue (only tried with a simulated bridge so far) | RDM |
+| Art-Net, sACN, ESP Net, OLA, Enttec DMX USB Pro and compatibles, Open DMX USB and simple cables, Eurolite USB-DMX512 PRO (USB, ESP Net and OLA not yet tried with real devices); DMX input from a lighting desk (Art-Net, sACN, ESP Net, USB); Philips Hue (only tried with a simulated bridge so far) | RDM; the first Eurolite USB-DMX512-PRO and Stage-Profi |
 | Desktop app: preview, live pages, palette, manual control, saving presets and shows, drawing effect curves, movement paths and fades, editing effects, sequences, cues, cuelists and pages, undo | |
-| Stage plan: trusses, risers, instruments, people, labels, pictures, imported from Lightkey and MVR files too | JPEG 2000 pictures and the original colours of Lightkey drawings |
+| Stage plan: trusses, risers, instruments, people, labels, pictures, imported from Lightkey and MVR files too | JPEG 2000 pictures from Lightkey on Windows and Linux |
 | Patching: light types from GDTF files and the Open Fixture Library, generic ones and your own with wheels, gobos and several heads, addresses, places on the stage, changing the type of lights in a finished show, taking over newer MVR files, writing MVR files | Effect channels of imported types |
 | Cuelists by hand, by hold time or with a crossfade slider, pause, repeat, groups of cues | |
 | Keys of the computer for cues, presets, pages and more, also from Lightkey projects | |

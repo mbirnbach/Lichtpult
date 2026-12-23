@@ -1,10 +1,11 @@
-use crate::{menu::{self, Action}, stage, theme::*};
+use crate::{icons::{self, Icon}, menu::{self, Action}, stage, theme::*};
 use eframe::egui::{self, ecolor::Hsva, *, Modifiers};
 use lichtwerk_core::*;
 use lichtwerk_core::feature::{part, Feature};
 use lichtwerk_core::list::Row;
 use lichtwerk_core::midi::{Action as Job, How};
 use lichtwerk_core::modify::MODIFIERS;
+use lichtwerk_core::render::{pulses, random_shutter};
 use lichtwerk_live::{mcp, midi::Midi, os2l::{self, Os2l}, osc, view, Command, Live};
 use lichtwerk_output::{Connection, Device, Inputs, Source, Wire};
 use serde_json::json;
@@ -450,9 +451,9 @@ impl App {
                 Naming::NewSet(_) => ("New control set", "Add control set"),
                 Naming::RenameSet(_) => ("Rename control set", "Rename"),
             };
-            let r = Modal::new(Id::unique("name")).show(ctx, |ui| {
+            let r = crate::theme::modal(Id::unique("name")).show(ctx, |ui| {
                 ui.set_width(300.0);
-                ui.strong(title);
+                ui.label(crate::theme::title(title));
                 if matches!(what, Naming::Template(_)) {
                     ui.label(RichText::new("It will be under \"Your own\" when you choose an effect, for any lights of this show.").color(DIM));
                 }
@@ -508,9 +509,9 @@ impl App {
         }
         if let Some(next) = self.asking.take() {
             let (mut save, mut drop, mut cancel) = (false, false, false);
-            let r = Modal::new(Id::unique("unsaved")).show(ctx, |ui| {
+            let r = crate::theme::modal(Id::unique("unsaved")).show(ctx, |ui| {
                 ui.set_width(320.0);
-                ui.strong("Save your changes first?");
+                ui.label(crate::theme::title("Save your changes first?"));
                 ui.label(RichText::new("Changes to cues, presets and pages are lost otherwise.").color(DIM));
                 ui.horizontal(|ui| {
                     save = ui.button("Save").clicked();
@@ -557,7 +558,9 @@ impl App {
         }
         for (x, label, a) in [(-70.0, "Open a show", Action::Open), (70.0, "Add lights", Action::Patch)] {
             let button = Rect::from_center_size(c + vec2(x, 68.0), vec2(130.0, 34.0));
-            if ui.put(button, egui::Button::new(label)).clicked() {
+            // What most people want first stands out.
+            let fill = if a == Action::Open { ACCENT } else { KEY };
+            if ui.put(button, egui::Button::new(label).fill(fill)).clicked() {
                 self.act(&ctx, a);
             }
         }
@@ -565,6 +568,16 @@ impl App {
 
     fn toolbar(&mut self, ui: &mut Ui, manual: usize) {
         let (blackout, frozen) = self.live.read(|e| (e.blackout, e.is_frozen()));
+        // On a Mac this is the title bar, so it moves and zooms the window.
+        if self.menu.is_some() {
+            let bar = ui.interact(ui.max_rect(), ui.scope_id().with("title bar"), Sense::click_and_drag());
+            if bar.drag_started() {
+                ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+            } else if bar.double_clicked() {
+                let full = ui.input(|i| i.viewport().maximized.unwrap_or(false));
+                ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!full));
+            }
+        }
         ui.horizontal_centered(|ui| {
             let ctx = ui.ctx().clone();
             if self.menu.is_none() {
@@ -578,9 +591,9 @@ impl App {
             let trouble = outputs.iter().find_map(|(n, p)| p.as_ref().map(|p| format!("{n}: {p}")));
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                ui.add_space(6.0);
+                ui.add_space(8.0);
                 let name = if self.show.name.is_empty() && self.show.fixtures.is_empty() { "No show open" } else if self.show.name.is_empty() { "New show" } else { &self.show.name };
-                ui.strong(if self.unsaved() { format!("{name} (not saved)") } else { name.into() });
+                ui.label(title(if self.unsaved() { format!("{name} (not saved)") } else { name.into() }));
                 let (text, c) = match (&trouble, outputs.len()) {
                     (Some(t), _) => (t.clone(), ALERT),
                     (None, 0) => ("No output".into(), DIM),
@@ -590,42 +603,51 @@ impl App {
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (locked, live_only) = (self.is_locked(), self.live_only());
-                if ui.selectable_label(locked, if locked { "Unlock" } else { "Lock" }).on_hover_text("Play the show without changing it by accident").clicked() {
-                    self.toggle_lock();
-                }
+                icons::pill(ui, |ui| {
+                    if icons::button(ui, if locked { Icon::Lock } else { Icon::Unlock }, if locked { "Unlock" } else { "Lock" }, locked, locked, ACCENT, true)
+                        .on_hover_text(if locked { "Unlock the show to change it" } else { "Lock: play the show without changing it by accident" }).clicked() {
+                        self.toggle_lock();
+                    }
+                    if !live_only && icons::button(ui, Icon::List, "Palette", false, self.palette_open, ACCENT, true).on_hover_text("Palette: the presets of this show").clicked() {
+                        self.palette_open = !self.palette_open;
+                    }
+                    if icons::button(ui, Icon::Plug, "Connections", false, None, ACCENT, !locked).on_hover_text("Connections: where the light goes, and what controls it").clicked() {
+                        self.connect_window();
+                    }
+                    if !self.warnings.is_empty() {
+                        let name = format!("Import notes ({})", self.warnings.len());
+                        if icons::button(ui, Icon::Note, &name, false, self.notes_open, ALERT, true).on_hover_text(&name).clicked() {
+                            self.notes_open = !self.notes_open;
+                        }
+                    }
+                });
+                icons::pill(ui, |ui| {
+                    let k = icons::button(ui, Icon::Bulb, "Blackout", true, blackout, Color32::from_rgb(255, 118, 118), true).on_hover_text("Dim everything to zero (B)");
+                    k.context_menu(|ui| self.midi_menu(ui, Job::Blackout));
+                    if k.clicked() {
+                        self.run(Command::Blackout { on: !blackout });
+                    }
+                    let k = icons::button(ui, Icon::Snow, "Freeze", true, frozen, Color32::from_rgb(140, 214, 255), true).on_hover_text("Hold the output as it is");
+                    k.context_menu(|ui| self.midi_menu(ui, Job::Freeze));
+                    if k.clicked() {
+                        self.run(Command::Freeze { on: !frozen });
+                    }
+                    let blind = self.live.is_blind();
+                    let k = icons::button(ui, Icon::Eye, "Try out", true, blind, ALERT, true).on_hover_text("The lights stay as they are while you change things in the preview");
+                    k.context_menu(|ui| self.midi_menu(ui, Job::Blind));
+                    if k.clicked() {
+                        self.run(Command::Blind { on: !blind, keep: true });
+                    }
+                });
                 if !live_only {
-                    ui.toggle_value(&mut self.palette_open, "Palette");
-                }
-                if ui.add_enabled(!locked, egui::Button::new("Connections")).clicked() {
-                    self.connect_window();
-                }
-                if !self.warnings.is_empty() {
-                    ui.toggle_value(&mut self.notes_open, format!("Import notes ({})", self.warnings.len()));
-                }
-                ui.separator();
-                let mut on = blackout;
-                let r = ui.toggle_value(&mut on, "Blackout").on_hover_text("Dim everything to zero (B)");
-                r.context_menu(|ui| self.midi_menu(ui, Job::Blackout));
-                if r.changed() {
-                    self.run(Command::Blackout { on });
-                }
-                let mut on = frozen;
-                let r = ui.toggle_value(&mut on, "Freeze").on_hover_text("Hold the output as it is");
-                r.context_menu(|ui| self.midi_menu(ui, Job::Freeze));
-                if r.changed() {
-                    self.run(Command::Freeze { on });
-                }
-                let mut blind = self.live.is_blind();
-                let r = ui.toggle_value(&mut blind, "Try out").on_hover_text("The lights stay as they are while you change things in the preview");
-                r.context_menu(|ui| self.midi_menu(ui, Job::Blind));
-                if r.changed() {
-                    self.run(Command::Blind { on: blind, keep: true });
-                }
-                if ui.add_enabled(manual > 0 && !live_only, egui::Button::new("Clear")).on_hover_text("Give the lights back to the cues").clicked() {
-                    self.run(Command::ClearFixtures { fixtures: vec![], leds: vec![] });
-                }
-                if ui.add_enabled(manual > 0 && !locked, egui::Button::new("Save as preset")).clicked() {
-                    self.naming = Some((Naming::Preset, String::new()));
+                    icons::pill(ui, |ui| {
+                        if icons::button(ui, Icon::Undo, "Clear", false, None, ACCENT, manual > 0).on_hover_text("Clear: give the lights back to the cues").clicked() {
+                            self.run(Command::ClearFixtures { fixtures: vec![], leds: vec![] });
+                        }
+                        if icons::button(ui, Icon::Keep, "Save as preset", false, None, ACCENT, manual > 0 && !locked).on_hover_text("Save as preset: keep what you set by hand").clicked() {
+                            self.naming = Some((Naming::Preset, String::new()));
+                        }
+                    });
                 }
                 let text = match (&self.message, manual) {
                     (Some((t, problem, at)), _) if at.elapsed() < Duration::from_secs(6) => {
@@ -642,7 +664,7 @@ impl App {
 
     fn master(&mut self, ui: &mut Ui) {
         let (mut level, bpm, beat) = self.live.read(|e| (e.master, e.bpm, e.beat(self.live.now())));
-        ui.vertical_centered(|ui| ui.label("Master"));
+        ui.vertical_centered(|ui| ui.label(title("Master")));
         let space = ui.available_rect_before_wrap();
         let bar = Rect::from_min_max(space.min, pos2(space.right(), space.bottom() - 46.0));
         let (moved, r) = fader_at(ui, bar, "Master", &mut level, true);
@@ -716,7 +738,7 @@ impl App {
             for f in &page.frames {
                 let r = put(&f.rect);
                 area = area.union(r);
-                ui.painter().rect_filled(r, 7, FRAME);
+                ui.painter().rect_filled(r, 10, FRAME);
                 label_in(ui, Rect::from_min_size(r.min + vec2(10.0, 7.0), vec2(r.width() - 20.0, 22.0)), &f.name, TEXT, Align2::LEFT_CENTER);
             }
             for b in &page.buttons {
@@ -732,7 +754,7 @@ impl App {
                         self.run(Command::CueLevel { cue: b.cue.to_string(), level: v });
                     }
                     let at = Rect::from_min_size(r.min + vec2(2.0, 4.0), vec2(r.width() - 4.0, 16.0));
-                    label_in(ui, at, &cue.name, if v > 0.9 { Color32::from_rgb(20, 20, 40) } else { TEXT }, Align2::CENTER_CENTER);
+                    label_in(ui, at, &cue.name, if v > 0.9 { INK } else { TEXT }, Align2::CENTER_CENTER);
                 } else {
                     self.cue_key(ui, r, cue, active.contains(&b.cue));
                 }
@@ -772,7 +794,7 @@ impl App {
         if all.is_empty() {
             return;
         }
-        Panel::bottom(ui.scope_id().with("sliders")).exact_size(62.0).show_separator_line(false).frame(egui::Frame::NONE.inner_margin(Margin { top: 6, ..Margin::ZERO })).show(ui, |ui| {
+        Panel::bottom(ui.scope_id().with("sliders")).exact_size(70.0).show_separator_line(false).frame(egui::Frame::NONE.inner_margin(Margin { top: 6, ..Margin::ZERO })).show(ui, |ui| {
             ScrollArea::horizontal().id_salt("sliders").auto_shrink(false).show(ui, |ui| ui.horizontal(|ui| {
                 for (name, of, m) in all {
                     self.slider(ui, &name, of, m);
@@ -805,7 +827,8 @@ impl App {
                 });
                 let mut place = m.place(v);
                 ui.spacing_mut().slider_width = 150.0;
-                let r = ui.add(Slider::new(&mut place, 0.0..=1.0).show_value(false));
+                ui.spacing_mut().interact_size.y = 15.0;
+                let r = ui.add(Slider::new(&mut place, 0.0..=1.0).show_value(false).trailing_fill(m.place(m.neutral()) < 0.01));
                 r.widget_info(|| WidgetInfo::slider(true, place, format!("{} of {name}", m.label())));
                 if r.changed() {
                     // Easy to put back in the middle by hand.
@@ -872,19 +895,19 @@ impl App {
         let main = at == self.live.page();
         let of = || Some(page.name.clone()).filter(|_| !main);
         ui.horizontal(|ui| {
-            let mut k = |ui: &mut Ui, name: &str, c: Command, job: Job| {
-                let r = ui.add(egui::Button::new(name).min_size(vec2(78.0, 32.0)));
+            let mut k = |ui: &mut Ui, icon: Icon, name: &str, c: Command, job: Job| {
+                let r = icons::large(ui, icon, name, vec2(96.0, 34.0));
                 r.context_menu(|ui| self.midi_menu(ui, job));
                 if r.clicked() {
                     self.run(c);
                 }
             };
             let go = |back| Command::Go { page: Some(page.name.clone()), back, fade: None };
-            k(ui, "Back", go(true), Job::CuelistBack);
-            k(ui, "Go", go(false), Job::CuelistNext);
+            k(ui, Icon::Back, "Back", go(true), Job::CuelistBack);
+            k(ui, Icon::Next, "Go", go(false), Job::CuelistNext);
             let paused = state.is_some_and(|s| s.paused);
-            k(ui, if paused { "Resume" } else { "Pause" }, Command::PauseCuelist { page: of(), on: None }, Job::CuelistPause);
-            k(ui, if state.is_some() { "Stop" } else { "Start" }, Command::RunCuelist { page: of(), on: None }, Job::CuelistStartStop);
+            k(ui, if paused { Icon::Play } else { Icon::Pause }, if paused { "Resume" } else { "Pause" }, Command::PauseCuelist { page: of(), on: None }, Job::CuelistPause);
+            k(ui, if state.is_some() { Icon::Stop } else { Icon::Play }, if state.is_some() { "Stop" } else { "Start" }, Command::RunCuelist { page: of(), on: None }, Job::CuelistStartStop);
         });
         // Only the page of the main window can be faded by hand.
         if main {
@@ -960,11 +983,11 @@ impl App {
             let card = |ui: &mut Ui, title: &str, w: f32, about: &'static [Feature], add: &mut dyn FnMut(&mut Ui)| {
                 panel(FRAME).show(ui, |ui| {
                     ui.set_width(w);
-                    ui.set_height(h - 16.0);
+                    ui.set_height(h - 20.0);
                     ui.vertical(|ui| {
                         let any = |l: &FixtureLook| !part(l, about).is_empty();
                         let (set, own) = (by_hand.iter().any(any), own.iter().any(|l| any(l)));
-                        let (menu, _) = egui::containers::menu::MenuButton::from_button(egui::Button::new(title).frame(false)).ui(ui, |ui| {
+                        let (menu, _) = egui::containers::menu::MenuButton::from_button(egui::Button::new(crate::theme::title(title)).frame(false)).ui(ui, |ui| {
                             for (label, what, can, hint) in [
                                 ("Use as default", Fallback::Set, set, "These lights do this whenever nothing else tells them what to do"),
                                 ("Set to default", Fallback::Load, own, "Take the default as if it was set by hand"),
@@ -1002,48 +1025,43 @@ impl App {
                 });
             }
             if has("color") {
-                card(ui, "Colour", 210.0, &[Feature::Color], &mut |ui| {
+                card(ui, "Colour", 206.0, &[Feature::Color], &mut |ui| {
                     let slots: Vec<String> = can["color"]["wheel"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect();
                     let current = view::color_of(&now);
-                    if slots.is_empty() {
-                        // Follow the light, but keep the hue when it is grey or black.
-                        if let Some(c) = current.map(|c| hex(&c)).filter(|c| Color32::from(self.picked) != *c && !ui.input(|i| i.pointer.any_down())) {
-                            self.picked = c.into();
-                        }
-                        ui.spacing_mut().slider_width = 150.0;
-                        if color_picker::color_picker_hsva_2d(ui, &mut self.picked, color_picker::Alpha::Opaque) {
-                            let c = Color32::from(self.picked);
-                            set.push(("color", json!(format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b()))));
-                        }
-                    } else {
-                        ui.horizontal_wrapped(|ui| {
-                            for s in slots.iter().filter(|s| s.starts_with('#') && !s.contains('/')) {
-                                let (r, k) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
-                                k.widget_info(|| WidgetInfo::labeled(Role::Button, true, s));
-                                let on = current.as_deref() == Some(s);
-                                ui.painter().circle(r.center(), 12.0, hex(s), Stroke::new(if on { 3.0 } else { 1.0 }, Color32::WHITE));
-                                if k.clicked() {
-                                    set.push(("color", json!(s)));
+                    let spin = &can["color_spin"]["turns_per_second"];
+                    // The favourites below, with the button for more, take a row for every ten.
+                    let below = 12.0 + 20.0 * (self.show.favorites.len() / 10 + 1) as f32 + if slots.is_empty() || spin.is_array() { 46.0 } else { 0.0 };
+                    let side = (ui.available_height() - below).clamp(90.0, ui.available_width());
+                    ui.vertical_centered(|ui| {
+                        if slots.is_empty() {
+                            // Follow the light, but keep the hue when it is grey or black.
+                            if let Some(c) = current.as_ref().map(|c| hex(c)).filter(|c| Color32::from(self.picked) != *c && !ui.input(|i| i.pointer.any_down())) {
+                                self.picked = c.into();
+                            }
+                            let mut new = crate::wheel::disc(ui, side, &mut self.picked);
+                            let mut v = self.picked.v as f64 * 100.0;
+                            if slide(ui, "Lightness", &mut v, (0.0, 100.0), " %", 0).changed() {
+                                self.picked.v = v as f32 / 100.0;
+                                new = true;
+                            }
+                            if new {
+                                let c = Color32::from(self.picked);
+                                set.push(("color", json!(format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b()))));
+                            }
+                        } else {
+                            let slots: Vec<String> = slots.into_iter().filter(|s| s.starts_with('#')).collect();
+                            if let Some(i) = crate::wheel::slots(ui, side, &slots, match now.get(&Prop::ColorWheel(0)) { Some(Value::State(s)) => Some(s), _ => None }) {
+                                set.push(("color", json!(slots[i])));
+                            }
+                            if let (Some(lo), Some(hi)) = (spin[0].as_f64(), spin[1].as_f64()) {
+                                let mut v = view::color_spin(&now).clamp(lo, hi);
+                                if slide(ui, "Colour wheel turns per second", &mut v, (lo, hi), "", 2).on_hover_text("Runs through all colours of the wheel").changed() {
+                                    set.push(("color_spin", json!(if v.abs() < (hi - lo) * 0.02 { 0.0 } else { v })));
                                 }
                             }
-                        });
-                    }
+                        }
+                    });
                     self.favorites(ui, &now);
-                });
-            }
-            if has("color_spin") {
-                card(ui, "Colour wheel", 200.0, &[Feature::Color], &mut |ui| {
-                    let r = &can["color_spin"]["turns_per_second"];
-                    let (lo, hi) = (r[0].as_f64().unwrap_or(0.0), r[1].as_f64().unwrap_or(1.0));
-                    let mut v = view::color_spin(&now).clamp(lo, hi);
-                    ui.spacing_mut().slider_width = 100.0;
-                    ui.label("Turns per second");
-                    let s = ui.add(Slider::new(&mut v, lo..=hi).max_decimals(2));
-                    s.widget_info(|| WidgetInfo::labeled(Role::Slider, true, "Colour wheel turns per second"));
-                    if s.changed() {
-                        set.push(("color_spin", json!(if v.abs() < (hi - lo) * 0.02 { 0.0 } else { v })));
-                    }
-                    ui.label(RichText::new("Runs through all colours of the wheel.").color(DIM));
                 });
             }
             if has("pan") && has("tilt") {
@@ -1052,72 +1070,96 @@ impl App {
                     let (pr, tr) = (range("pan"), range("tilt"));
                     let (pan, tilt) = (num(Prop::Pan).unwrap_or(0.0), num(Prop::Tilt).unwrap_or(0.0));
                     let mut pad = ui.available_rect_before_wrap();
-                    pad.max.y -= if has("move_speed") { 50.0 } else { 24.0 };
-                    let r = ui.interact(pad, ui.scope_id().with("pad"), Sense::click_and_drag());
-                    r.widget_info(|| WidgetInfo::labeled(Role::Group, true, "Position"));
-                    let p = ui.painter().with_clip_rect(pad);
-                    p.rect_filled(pad, 5, KEY);
-                    p.hline(pad.x_range(), pad.center().y, Stroke::new(1.0, FRAME));
-                    p.vline(pad.center().x, pad.y_range(), Stroke::new(1.0, FRAME));
-                    let at = pad.center() + vec2((pan / pr.max(1.0)) as f32 * pad.width(), -(tilt / tr.max(1.0)) as f32 * pad.height()) / 2.0;
-                    p.circle(at, 7.0, Color32::WHITE, Stroke::new(2.0, FRAME));
-                    if let Some(to) = r.interact_pointer_pos().filter(|_| r.is_pointer_button_down_on()) {
-                        let to = (pad.clamp(to) - pad.center()) / pad.size() * 2.0;
+                    pad.max.y -= if has("move_speed") { 66.0 } else { 24.0 };
+                    let spot = |pan: f64, tilt: f64| vec2((pan / pr.max(1.0)) as f32, -(tilt / tr.max(1.0)) as f32);
+                    let others: Vec<Vec2> = self.live.read(|e| lights.iter().skip(1).filter_map(|f| {
+                        let b = e.resolved().get(&f.id)?.first()?;
+                        let n = |p: Prop| b.get(&p).and_then(Value::num);
+                        Some(spot(n(Prop::Pan)?, n(Prop::Tilt)?))
+                    }).collect());
+                    let light = view::color_of(&now).map_or(Color32::WHITE, |c| hex(&c));
+                    if let Some(to) = crate::wheel::aim(ui, pad, spot(pan, tilt), &others, light) {
                         set.push(("pan", json!(to.x as f64 * pr)));
                         set.push(("tilt", json!(-to.y as f64 * tr)));
                     }
-                    label_in(ui, Rect::from_min_max(pad.left_bottom(), pos2(pad.right(), pad.bottom() + 24.0)),
-                        &format!("Pan {pan:.0}°, tilt {tilt:.0}°"), DIM, Align2::LEFT_CENTER);
+                    let line = Rect::from_min_max(pad.left_bottom(), pos2(pad.right(), pad.bottom() + 24.0));
+                    label_in(ui, line, &format!("Pan {pan:.0}°, tilt {tilt:.0}°"), DIM, Align2::LEFT_CENTER);
                     if has("move_speed") {
                         let mut v = view::move_speed(&now);
-                        let row = Rect::from_min_max(pos2(pad.left(), pad.bottom() + 24.0), pos2(pad.right(), pad.bottom() + 48.0));
-                        ui.spacing_mut().slider_width = 90.0;
-                        if ui.put(row, Slider::new(&mut v, 0.0..=1.0).text("Moving speed").max_decimals(2)).changed() {
+                        let row = Rect::from_min_max(pos2(pad.left(), pad.bottom() + 26.0), pos2(pad.right(), pad.bottom() + 66.0));
+                        if slide(&mut ui.new_child(UiBuilder::new().max_rect(row)), "Moving speed", &mut v, (0.0, 1.0), "", 2).changed() {
                             set.push(("move_speed", json!(v)));
                         }
                     }
                 });
             }
-            if ["zoom", "focus", "iris", "frost", "fog", "strobe_hz", "shutter"].iter().any(|k| has(k)) {
-                card(ui, "Beam", 260.0, &[Feature::Zoom, Feature::Focus, Feature::Iris, Feature::Frost, Feature::Fog, Feature::Shutter], &mut |ui| {
-                    let mut slide = |ui: &mut Ui, key: &'static str, label: &str, v: f64, lo: f64, hi: f64, unit: &str| {
-                        let mut v = v.clamp(lo, hi);
-                        if has(key) && ui.add(Slider::new(&mut v, lo..=hi).text(label).suffix(unit).max_decimals(if hi > 1.0 { 0 } else { 2 })).changed() {
-                            set.push((key, json!(v)));
+            if BEAM.iter().any(|k| has(k)) {
+                let list = |k: &str| -> Vec<&str> { can[k].as_array().into_iter().flatten().filter_map(|s| s.as_str()).collect() };
+                let other = |k: &str| num(Prop::Other(k.into())).unwrap_or(1.0);
+                let hertz = |k: &str| (can[k]["hertz"][0].as_f64().unwrap_or(1.0), can[k]["hertz"][1].as_f64().unwrap_or(10.0));
+                let frost = match now.get(&Prop::Other("frostState".into())) { Some(Value::State(s)) if pulses(s) => s.as_str(), _ => "linear" };
+                let way = match now.get(&Prop::Shutter) { Some(Value::State(s)) => s.as_str(), _ => "closed" };
+                let deg = |i: usize| can["zoom"]["degrees"][i].as_f64().unwrap_or(0.0);
+                let strobe = if way == "strobe" { num(Prop::StrobeSpeed).unwrap_or(0.0) } else { 0.0 };
+                let speed = if pulses(way) { other("shutterPulseSpeed") } else { num(Prop::StrobeSpeed).unwrap_or(1.0) };
+                // Key, name, value, range, unit, digits after the point.
+                let mut rows = vec![
+                    ("zoom", "Zoom", num(Prop::Zoom).unwrap_or(deg(0)), (deg(0), deg(1)), "°", 0),
+                    ("focus", "Focus", num(Prop::Focus).unwrap_or(0.5), (0.0, 1.0), "", 2),
+                    ("iris", "Iris", num(Prop::Iris).unwrap_or(1.0), (0.0, 1.0), "", 2),
+                    ("frost", "Frost", num(Prop::Frost).unwrap_or(0.0), (0.0, 1.0), "", 2),
+                    ("frost_pulse_hz", "Frost pulse speed", other("frostPulseSpeed"), hertz("frost_pulse_hz"), " Hz", 1),
+                    ("fog", "Fog", num(Prop::Fog).unwrap_or(0.0), (0.0, 1.0), "", 2),
+                    ("strobe_hz", "Strobe", strobe, (0.0, 25.0), " Hz", 0),
+                    ("random_speed", "Speed", speed, (0.0, 1.0), "", 2),
+                    ("pulse_hz", "Pulse speed", speed, hertz("pulse_hz"), " Hz", 1),
+                ];
+                rows.retain(|r| has(r.0) && match r.0 {
+                    "frost_pulse_hz" => frost != "linear",
+                    "random_speed" => random_shutter(way),
+                    "pulse_hz" => pulses(way) && !random_shutter(way),
+                    _ => true,
+                });
+                // Pulses and the like have a list; open, closed and strobe do without.
+                let ways = Some(list("shutter")).filter(|l| l.iter().any(|w| !matches!(*w, "open" | "closed" | "strobe")));
+                let lists = [("frost_pulse", "Frost pulse", frost, Some(list("frost_pulse")).filter(|_| has("frost_pulse"))), ("shutter", "Shutter", way, ways)];
+                let cells = rows.len() + lists.iter().filter(|l| l.3.is_some()).count();
+                let cols = if cells > 4 { 2 } else { 1 };
+                card(ui, "Beam", if cols == 2 { 340.0 } else { 180.0 }, &[Feature::Zoom, Feature::Focus, Feature::Iris, Feature::Frost, Feature::Fog, Feature::Shutter], &mut |ui| {
+                    ui.spacing_mut().item_spacing = vec2(20.0, 8.0);
+                    ui.columns(cols, |ui| {
+                        let mut n = 0;
+                        let mut next = || { n += 1; ((n - 1) * cols / cells).min(cols - 1) };
+                        for (key, label, v, (lo, hi), unit, digits) in &rows {
+                            let mut v = v.clamp(*lo, *hi);
+                            if slide(&mut ui[next()], label, &mut v, (*lo, *hi), unit, *digits).changed() {
+                                set.push((key, json!(v)));
+                            }
                         }
-                    };
-                    let deg = |i: usize| can["zoom"]["degrees"][i].as_f64().unwrap_or(0.0);
-                    slide(ui, "zoom", "Zoom", num(Prop::Zoom).unwrap_or(deg(0)), deg(0), deg(1), "°");
-                    slide(ui, "focus", "Focus", num(Prop::Focus).unwrap_or(0.5), 0.0, 1.0, "");
-                    slide(ui, "iris", "Iris", num(Prop::Iris).unwrap_or(1.0), 0.0, 1.0, "");
-                    slide(ui, "frost", "Frost", num(Prop::Frost).unwrap_or(0.0), 0.0, 1.0, "");
-                    slide(ui, "fog", "Fog", num(Prop::Fog).unwrap_or(0.0), 0.0, 1.0, "");
-                    let strobe = matches!(now.get(&Prop::Shutter), Some(Value::State(s)) if s == "strobe");
-                    slide(ui, "strobe_hz", "Strobe", if strobe { num(Prop::StrobeSpeed).unwrap_or(0.0) } else { 0.0 }, 0.0, 25.0, " Hz");
-                    // Pulses and the like have a list; open, closed and strobe do without.
-                    let ways: Vec<&str> = can["shutter"].as_array().into_iter().flatten().filter_map(|s| s.as_str()).collect();
-                    if ways.iter().any(|w| !matches!(*w, "open" | "closed" | "strobe")) {
-                        let on = match now.get(&Prop::Shutter) { Some(Value::State(s)) => s.as_str(), _ => "closed" };
-                        ui.horizontal(|ui| {
-                            ComboBox::from_id_salt("shutter").width(150.0).selected_text(view::shutter_name(on)).show_ui(ui, |ui| {
-                                for (i, w) in ways.iter().enumerate().filter(|(i, w)| !ways[..*i].contains(w) && !w.starts_with("mode")) {
-                                    if ui.push_id(i, |ui| ui.selectable_label(on == *w, view::shutter_name(w))).inner.clicked() {
-                                        set.push(("shutter", json!(w)));
+                        for (key, label, on, ways) in &lists {
+                            let Some(ways) = ways else { continue };
+                            let ui = &mut ui[next()];
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 3.0;
+                                ui.label(RichText::new(*label).size(12.0).color(DIM));
+                                ComboBox::from_id_salt(key).width(ui.available_width()).selected_text(view::shutter_name(on)).show_ui(ui, |ui| {
+                                    for (i, w) in ways.iter().enumerate().filter(|(i, w)| !ways[..*i].contains(w) && !w.starts_with("mode")) {
+                                        if ui.push_id(i, |ui| ui.selectable_label(on == w, view::shutter_name(w))).inner.clicked() {
+                                            set.push((key, json!(w)));
+                                        }
                                     }
-                                }
+                                });
                             });
-                            ui.label("Shutter");
-                        });
-                    }
+                        }
+                    });
                 });
             }
             let extra: Vec<_> = view::EMITTERS.iter().filter(|e| has(e.0)).collect();
             if !extra.is_empty() || ["color_temperature", "green", "white_to_color"].iter().any(|k| has(k)) {
-                card(ui, "White and more", 250.0, &[Feature::Color], &mut |ui| {
-                    ui.spacing_mut().slider_width = 120.0;
+                card(ui, "White and more", 190.0, &[Feature::Color], &mut |ui| {
                     let mut slide = |ui: &mut Ui, key: &'static str, label: &str, v: f64, lo: f64, hi: f64, unit: &str| {
                         let mut v = v.clamp(lo, hi);
-                        if ui.add(Slider::new(&mut v, lo..=hi).text(label).suffix(unit).max_decimals(if hi > 1.0 { 0 } else { 2 })).changed() {
+                        if slide(ui, label, &mut v, (lo, hi), unit, if hi > 1.0 { 0 } else { 2 }).changed() {
                             set.push((key, json!(v)));
                         }
                     };
@@ -1142,7 +1184,7 @@ impl App {
                 }
             }
             for w in view::WHEELS.iter().filter(|w| has(w.keys[0])) {
-                card(ui, w.label, if w.gobo { 268.0 } else { 220.0 }, if w.gobo { &[Feature::Gobo] } else { &[Feature::Prism] }, &mut |ui| wheel_card(ui, w, &all, &w.now(&now), &can, &mut set));
+                card(ui, w.label, (if w.gobo { 236.0 } else { 130.0 }) + if turns(&can, w).iter().any(|t| t.is_some()) { 190.0 } else { 0.0 }, if w.gobo { &[Feature::Gobo] } else { &[Feature::Prism] }, &mut |ui| wheel_card(ui, w, &all, &w.now(&now), &can, &mut set));
             }
             if has("own") {
                 card(ui, "Programs and settings", 230.0, &[Feature::Own], &mut |ui| extra::settings_card(ui, &show, shown, &now, &mut set));
@@ -1150,9 +1192,9 @@ impl App {
             if lights.iter().any(|f| !show.commands(f).is_empty()) {
                 panel(FRAME).show(ui, |ui| {
                     ui.set_width(180.0);
-                    ui.set_height(h - 16.0);
+                    ui.set_height(h - 20.0);
                     ui.vertical(|ui| {
-                        ui.label("Commands");
+                        ui.label(title("Commands"));
                         self.command_card(ui, &lights);
                     });
                 });
@@ -1254,10 +1296,11 @@ impl App {
         let mut act = None;
         if !show.fixtures.is_empty() {
             ui.horizontal(|ui| {
-                if ui.button("New effect").on_hover_text("Rainbows, chases, movements and more").clicked() {
+                let half = vec2((ui.available_width() - ui.spacing().item_spacing.x) / 2.0, 28.0);
+                if ui.add(egui::Button::new("New effect").min_size(half)).on_hover_text("Rainbows, chases, movements and more").clicked() {
                     self.choose_effect(None);
                 }
-                if ui.button("New sequence").on_hover_text("Presets one after the other").clicked() {
+                if ui.add(egui::Button::new("New sequence").min_size(half)).on_hover_text("Presets one after the other").clicked() {
                     self.new_sequence(vec![]);
                 }
             });
@@ -1311,14 +1354,35 @@ impl App {
                         continue;
                     }
                     let to_show = self.seek.fresh().is_some_and(|f| has(&|p| *p == f));
-                    CollapsingHeader::new(name).id_salt((depth, i, name, seen.is_some())).default_open(depth == 0 || seen.is_some()).open(to_show.then_some(true))
-                        .show(ui, |ui| self.nodes(ui, show, children, on, seen, depth + 1, hit, update, button, learn, act));
+                    let id = ui.make_persistent_id((depth, i, name, seen.is_some()));
+                    let mut fold = collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, depth == 0 || seen.is_some());
+                    if to_show {
+                        fold.set_open(true);
+                    }
+                    let (r, k) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
+                    k.widget_info(|| WidgetInfo::selected(Role::Button, true, fold.is_open(), name));
+                    if k.clicked() {
+                        fold.toggle(ui);
+                    }
+                    if k.hovered() || k.has_focus() {
+                        ui.painter().rect_filled(r, 7, mix(PANEL, KEY, 0.6));
+                    }
+                    let turn = emath::Rot2::from_angle(fold.openness(ui.ctx()) * std::f32::consts::TAU / 4.0);
+                    let tip = pos2(r.left() + 9.0, r.center().y);
+                    let corners = [vec2(-2.5, -4.0), vec2(3.0, 0.0), vec2(-2.5, 4.0)].map(|v| tip + turn * v);
+                    ui.painter().add(Shape::convex_polygon(corners.to_vec(), DIM, Stroke::NONE));
+                    icons::paint(ui.painter(), Icon::Folder, pos2(r.left() + 25.0, r.center().y), 14.0, FOLDER);
+                    label_in(ui, r.with_min_x(r.left() + 38.0), name, TEXT, Align2::LEFT_CENTER);
+                    fold.show_body_unindented(ui, |ui| {
+                        egui::Frame::NONE.inner_margin(Margin { left: 16, ..Margin::ZERO })
+                            .show(ui, |ui| self.nodes(ui, show, children, on, seen, depth + 1, hit, update, button, learn, act));
+                    });
                 }
                 PaletteNode::Preset(id) => {
                     let Some(p) = show.presets.get(id).filter(|_| seen.as_ref().is_none_or(|s| s.contains(id))) else { continue };
-                    let (r, k) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click_and_drag());
+                    let (r, k) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click_and_drag());
                     if self.seek.found == Some(*id) {
-                        ui.painter().rect_stroke(r, 4, Stroke::new(1.5, MARK), StrokeKind::Inside);
+                        ui.painter().rect_stroke(r, 7, Stroke::new(1.5, MARK), StrokeKind::Inside);
                         if self.seek.fresh().is_some() {
                             k.scroll_to_me(Some(Align::Center));
                         }
@@ -1327,19 +1391,23 @@ impl App {
                     let active = on.contains(id);
                     k.widget_info(|| WidgetInfo::selected(Role::Button, true, active, &p.name));
                     let fill = if active { Color32::WHITE } else if k.hovered() { KEY } else { Color32::TRANSPARENT };
-                    ui.painter().rect_filled(r, 4, fill);
-                    let dot = pos2(r.left() + 11.0, r.center().y);
-                    let text = if active { Color32::from_rgb(20, 20, 40) } else { TEXT };
-                    if matches!(p.body, PresetBody::Sequence(_)) {
-                        // Sequences get a play mark, looks their colours.
-                        let t = |x: f32, y: f32| dot + vec2(x, y);
-                        ui.painter().add(Shape::convex_polygon(vec![t(-3.5, -5.0), t(5.0, 0.0), t(-3.5, 5.0)], text, Stroke::NONE));
-                    } else {
-                        for (j, c) in self.colors[id].iter().take(3).enumerate().rev() {
-                            ui.painter().circle_filled(dot + vec2(j as f32 * 4.0, 0.0), 5.0, hex(c));
+                    ui.painter().rect_filled(r, 7, fill);
+                    let dot = pos2(r.left() + 13.0, r.center().y);
+                    let text = if active { INK } else { TEXT };
+                    let colors = &self.colors[id];
+                    let soft = if active { INK } else { DIM };
+                    match &p.body {
+                        PresetBody::Sequence(_) => icons::paint(ui.painter(), Icon::Steps, dot + vec2(2.0, 0.0), 14.0, soft),
+                        // Looks show their colours, others what they are.
+                        PresetBody::Look { .. } if !colors.is_empty() => for (j, c) in colors.iter().take(3).enumerate().rev() {
+                            ui.painter().circle(dot + vec2(j as f32 * 4.0 - 2.0, 0.0), 5.5, hex(c), Stroke::new(1.0, if active { Color32::WHITE } else { PANEL }));
+                        },
+                        PresetBody::Look { effects, .. } if !effects.is_empty() => icons::paint(ui.painter(), Icon::Effect, dot + vec2(2.0, 0.0), 14.0, soft),
+                        PresetBody::Look { .. } => {
+                            ui.painter().circle_stroke(dot + vec2(1.0, 0.0), 4.5, Stroke::new(1.5, soft));
                         }
                     }
-                    label_in(ui, Rect::from_min_max(pos2(r.left() + 28.0, r.top()), r.max), &p.name, text, Align2::LEFT_CENTER);
+                    label_in(ui, Rect::from_min_max(pos2(r.left() + 32.0, r.top()), r.max), &p.name, text, Align2::LEFT_CENTER);
                     if k.clicked() {
                         *hit = Some(*id);
                     }
@@ -1417,13 +1485,13 @@ impl App {
     }
 
     fn dmx_inputs(&mut self, ui: &mut Ui) {
-        ui.strong("DMX input");
+        ui.label(crate::theme::title("DMX input"));
         ui.label(RichText::new("Buttons and faders of a lighting desk can control cues, like those of a MIDI controller.").color(DIM));
         let mut all = self.dmx_in.sources();
         let before = all.len();
         for (s, heard) in self.dmx_in.status() {
             ui.horizontal(|ui| {
-                let x = ui.button("Remove");
+                let x = crate::icons::cross(ui);
                 x.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Remove {}", s.name())));
                 if x.clicked() {
                     all.retain(|a| *a != s);
@@ -1541,7 +1609,7 @@ impl App {
     fn connections(&mut self, ctx: &Context) {
         let mut open = self.settings_open;
         egui::Window::new("Connections").open(&mut open).collapsible(false).resizable(false).default_width(380.0).show(ctx, |ui| {
-            ui.strong("DMX output");
+            ui.label(crate::theme::title("DMX output"));
             let outputs = self.live.outputs();
             if outputs.is_empty() {
                 ui.label(RichText::new("Nothing is sent to your lights yet.").color(DIM));
@@ -1570,7 +1638,7 @@ impl App {
             self.lamp_settings(ui);
             ui.separator();
             ui.horizontal(|ui| {
-                ui.strong("Philips Hue");
+                ui.label(crate::theme::title("Philips Hue"));
                 let bridges = self.live.bridges();
                 let bad = bridges.iter().filter(|b| b.1.problem.is_some()).count();
                 let (said, color) = match bridges.len() {
@@ -1588,7 +1656,7 @@ impl App {
             self.dmx_inputs(ui);
             ui.separator();
             ui.horizontal(|ui| {
-                ui.strong("MIDI");
+                ui.label(crate::theme::title("MIDI"));
                 let n = self.midi.status().inputs.len();
                 ui.label(RichText::new(if n == 1 { "1 input".into() } else { format!("{n} inputs") }).color(DIM));
                 if ui.button("Show controls").clicked() {
@@ -1596,7 +1664,7 @@ impl App {
                 }
             });
             ui.separator();
-            ui.strong("Tempo");
+            ui.label(crate::theme::title("Tempo"));
             let mut on = self.show.link;
             if ui.checkbox(&mut on, "Follow Ableton Link").changed() {
                 let r = self.live.set_link(on);
@@ -1610,7 +1678,7 @@ impl App {
             }).color(DIM));
             self.music(ui);
             ui.separator();
-            ui.strong("Remote control");
+            ui.label(crate::theme::title("Remote control"));
             ui.label(RichText::new("Only programs on this computer can connect.").color(DIM));
             for (name, state) in &self.remote {
                 ui.horizontal(|ui| {
@@ -1783,31 +1851,39 @@ impl App {
         self.tidy_leds();
         let lamps = self.live.read(stage::lamps);
         let manual = lamps.iter().filter(|l| l.manual).count();
-        Panel::top("toolbar").exact_size(46.0).frame(egui::Frame::NONE.fill(BAR).inner_margin(Margin::symmetric(12, 0)))
+        backdrop(ui.painter(), ui.max_rect());
+        // Beside the round window buttons of a Mac, which full screen hides.
+        let left = if self.menu.is_some() && !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) { 84 } else { 12 };
+        Panel::top("toolbar").exact_size(50.0).show_separator_line(false).frame(egui::Frame::NONE.fill(Color32::from_black_alpha(70)).inner_margin(Margin { left, right: 10, ..Margin::ZERO }))
             .show(ui, |ui| self.toolbar(ui, manual));
-        if self.palette_open && !self.live_only() {
-            Panel::right("palette").default_size(240.0).frame(egui::Frame::NONE.fill(PANEL).inner_margin(10))
+        // Nothing but the start view while there is nothing to control.
+        let empty = self.show.fixtures.is_empty() && self.show.pages.is_empty() && self.show.presets.is_empty() && self.show.stage.is_empty() && self.tab == Tab::Live && !self.editor.on;
+        if self.palette_open && !self.live_only() && !empty {
+            Panel::right("palette").default_size(268.0).show_separator_line(false).frame(float(Margin { left: 2, right: 8, top: 8, bottom: 8 }))
                 .show(ui, |ui| self.palette(ui));
         }
-        Panel::bottom("control").default_size(350.0).size_range(180.0..=560.0).resizable(true)
-            .frame(egui::Frame::NONE.fill(PANEL).inner_margin(8)).show(ui, |ui| {
+        if !empty {
+        Panel::bottom("control").default_size(366.0).size_range(196.0..=580.0).resizable(true).show_separator_line(false)
+            .frame(float(Margin { left: 8, right: if self.palette_open && !self.live_only() { 6 } else { 8 }, top: 2, bottom: 8 })).show(ui, |ui| {
                 Panel::left("master").exact_size(76.0).show_separator_line(false).frame(egui::Frame::NONE.inner_margin(Margin { right: 10, ..Margin::ZERO }))
                     .show(ui, |ui| self.master(ui));
                 ui.horizontal(|ui| {
-                    if !self.live_only() {
-                        ui.selectable_value(&mut self.tab, Tab::Design, "Design");
-                    }
-                    ui.selectable_value(&mut self.tab, Tab::Live, "Live");
-                    if !self.is_locked() && ui.selectable_label(self.tab == Tab::Patch, "Patch").on_hover_text("Add lights, set addresses, place them").clicked() {
-                        self.act(&ctx, Action::Patch);
-                    }
-                    if let Some(t) = self.studio_title() {
-                        ui.selectable_value(&mut self.tab, Tab::Preset, t);
-                        if self.tab == Tab::Preset && ui.button("Done").clicked() {
-                            self.close_studio();
+                    crate::icons::pill(ui, |ui| {
+                        if !self.live_only() {
+                            ui.selectable_value(&mut self.tab, Tab::Design, "Design");
                         }
+                        ui.selectable_value(&mut self.tab, Tab::Live, "Live");
+                        if !self.is_locked() && ui.selectable_label(self.tab == Tab::Patch, "Patch").on_hover_text("Add lights, set addresses, place them").clicked() {
+                            self.act(&ctx, Action::Patch);
+                        }
+                        if let Some(t) = self.studio_title() {
+                            ui.selectable_value(&mut self.tab, Tab::Preset, t);
+                        }
+                    });
+                    if self.tab == Tab::Preset && ui.button("Done").clicked() {
+                        self.close_studio();
                     }
-                    ui.separator();
+                    ui.add_space(6.0);
                     if self.tab == Tab::Live {
                         let show = self.show.clone();
                         // Side by side, each has a menu of its own.
@@ -1827,6 +1903,7 @@ impl App {
                         self.selection_bar(ui);
                     }
                 });
+                ui.add_space(4.0);
                 if self.tab == Tab::Live && self.editor.on && !self.show.pages.is_empty() {
                     Panel::right("inspector").exact_size(286.0).show_separator_line(false).frame(egui::Frame::NONE.inner_margin(Margin { left: 10, top: 4, ..Margin::ZERO }))
                         .show(ui, |ui| self.inspector(ui));
@@ -1838,6 +1915,7 @@ impl App {
                     Tab::Live => self.live_page(ui),
                 }
             });
+        }
         if let Some(l) = self.live.picked() {
             self.selected = l.into_iter().collect();
         }
@@ -1962,6 +2040,15 @@ impl App {
     }
 }
 
+/// How what is on a wheel can swing, turn, stand at an angle and shake, and
+/// how the wheel turns, each from its lowest to its highest.
+fn turns(can: &serde_json::Value, w: &view::Wheel) -> [Option<(f64, f64)>; 5] {
+    [(5, "turns_per_second"), (1, "turns_per_second"), (2, "degrees"), (3, "shakes_per_second"), (4, "turns_per_second")].map(|(i, k)| {
+        let r = &can[w.keys[i]][k];
+        r[0].as_f64().zip(r[1].as_f64())
+    })
+}
+
 /// The gobos or prisms of a wheel, and how they turn.
 fn wheel_card(ui: &mut Ui, w: &view::Wheel, all: &[serde_json::Value], now: &view::Turned, can: &serde_json::Value, set: &mut Vec<(&str, serde_json::Value)>) {
     // Different lights can have different gobos: show what any of them has.
@@ -1971,12 +2058,12 @@ fn wheel_card(ui: &mut Ui, w: &view::Wheel, all: &[serde_json::Value], now: &vie
             choices.push(s);
         }
     }
-    let [bounce, spin, angle, shake, wheel] = [(5, "turns_per_second"), (1, "turns_per_second"), (2, "degrees"), (3, "shakes_per_second"), (4, "turns_per_second")].map(|(i, k)| {
-        let r = &can[w.keys[i]][k];
-        r[0].as_f64().zip(r[1].as_f64())
-    });
-    let below = 28.0 * [bounce, spin, angle, shake, wheel].iter().flatten().count() as f32;
-    ScrollArea::vertical().id_salt(w.label).max_height((ui.available_height() - below - 6.0).max(48.0)).auto_shrink([false, true]).show(ui, |ui| {
+    let [bounce, spin, angle, shake, wheel] = turns(can, w);
+    // Pictures on the left, how they move on the right.
+    let (whole, any) = (ui.available_rect_before_wrap(), [bounce, spin, angle, shake, wheel].iter().any(|t| t.is_some()));
+    let (left, right) = if any { whole.split_left_right_at_x(whole.right() - 180.0) } else { (whole, whole) };
+    let mut pictures = ui.new_child(UiBuilder::new().id_salt("pictures").max_rect(left.with_max_x(if any { left.right() - 6.0 } else { left.right() })));
+    ScrollArea::vertical().id_salt(w.label).auto_shrink(false).show(&mut pictures, |ui| {
         ui.horizontal_wrapped(|ui| {
             for s in choices {
                 let on = now.what == s;
@@ -1998,13 +2085,10 @@ fn wheel_card(ui: &mut Ui, w: &view::Wheel, all: &[serde_json::Value], now: &vie
         });
     });
     let open = now.what == "open";
-    ui.spacing_mut().slider_width = 100.0;
+    let ui = &mut ui.new_child(UiBuilder::new().id_salt("moves").max_rect(right));
     let mut slide = |ui: &mut Ui, on: bool, key: &'static str, label: &str, mut v: f64, (lo, hi): (f64, f64), unit: &str, digits: usize| {
-        let r = ui.add_enabled_ui(on, |ui| ui.horizontal(|ui| {
-            let r = ui.add(Slider::new(&mut v, lo..=hi).suffix(unit).max_decimals(digits));
-            r.clone().labelled_by(ui.label(label).id);
-            r
-        }).inner).inner.on_disabled_hover_text(format!("Pick a {} first", if w.gobo { "gobo" } else { "prism" }));
+        let r = ui.add_enabled_ui(on, |ui| crate::theme::slide(ui, label, &mut v, (lo, hi), unit, digits)).inner
+            .on_disabled_hover_text(format!("Pick a {} first", if w.gobo { "gobo" } else { "prism" }));
         if r.changed() {
             // Easy to stop: close to the middle is still.
             let v = if digits > 0 && v.abs() < (hi - lo) * 0.02 { 0.0 } else { v };
@@ -2027,6 +2111,9 @@ fn wheel_card(ui: &mut Ui, w: &view::Wheel, all: &[serde_json::Value], now: &vie
         slide(ui, true, w.keys[4], "Whole wheel spin", now.wheel.clamp(r.0, r.1), r, "", 2);
     }
 }
+
+/// What the card for the beam shows.
+const BEAM: [&str; 7] = ["zoom", "focus", "iris", "frost", "fog", "strobe_hz", "shutter"];
 
 /// What to do with the default values of a light.
 #[derive(Clone, Copy, PartialEq)]

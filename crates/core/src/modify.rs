@@ -50,11 +50,12 @@ pub const MODIFIERS: [(Modifier, &str, &str); 16] = [
 
 /// What the speed modifier can act on, with words people read. The keys are
 /// also the names of the speeds a light has.
-pub const SPEEDS: [(&str, &str); 12] = [
+pub const SPEEDS: [(&str, &str); 13] = [
     ("sequenceSpeed", "Sequences"),
     ("effectSpeed", "Effects"),
     ("strobeSpeed", "Strobe"),
     ("shutterPulseSpeed", "Shutter pulses"),
+    ("frostPulseSpeed", "Frost pulses"),
     ("goboRotationSpeed", "Gobo rotation"),
     ("goboShakeSpeed", "Gobo shake"),
     ("goboCycleSpeed", "Gobo wheel"),

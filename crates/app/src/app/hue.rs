@@ -15,7 +15,7 @@ pub struct HueWindow {
 
 fn can(kind: Kind) -> &'static str {
     match kind {
-        Kind::Color => "color",
+        Kind::Color => "colour",
         Kind::White { .. } => "warm to cool white",
         Kind::Dimmer => "dimmable",
         Kind::Plug => "on and off",
@@ -66,7 +66,7 @@ impl App {
         }
         ctx.request_repaint_after(Duration::from_millis(200));
         let mut open = true;
-        egui::Window::new("Philips Hue").open(&mut open).default_pos([330.0, 80.0]).collapsible(false).resizable(false).default_width(440.0).show(ctx, |ui| {
+        egui::Window::new("Philips Hue").open(&mut open).default_pos([330.0, 80.0]).collapsible(false).resizable(false).default_width(560.0).show(ctx, |ui| {
             let bridges = self.live.bridges();
             for (link, state) in &bridges {
                 ui.push_id(&link.id, |ui| self.bridge(ui, link, state));
@@ -85,7 +85,7 @@ impl App {
         let show = self.show.clone();
         let mut remove = false;
         ui.horizontal(|ui| {
-            ui.strong(&link.name);
+            ui.label(crate::theme::title(&link.name));
             ui.label(RichText::new(if state.problem.is_some() { "" } else if state.fast { "connected, fast" } else { "connected" }).color(DIM));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 remove = ui.button("Unlink").on_hover_text("Lichtwerk no longer controls its lights. They stay in the show.").clicked();
@@ -111,17 +111,27 @@ impl App {
             for l in &c.lights {
                 let n = new(&link.id, l);
                 ui.horizontal(|ui| {
-                    match show.hue_light(&n.hue) {
-                        Some(f) => {
-                            let said = if f.name == l.name { "in the show".into() } else { format!("in the show as {}", f.name) };
-                            ui.add_sized([120.0, 20.0], Label::new(RichText::new(said).color(DIM)).truncate());
-                        }
-                        None => {
-                            let r = ui.add_sized([120.0, 20.0], egui::Button::new("Add"));
-                            r.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Add {}", l.name)));
-                            if r.clicked() {
-                                add = vec![n.clone()];
+                    let (r, _) = ui.allocate_exact_size(vec2(240.0, 26.0), Sense::hover());
+                    let mut who = ui.new_child(UiBuilder::new().max_rect(r).layout(Layout::left_to_right(Align::Center)));
+                    who.label(&l.name);
+                    if l.there {
+                        who.label(RichText::new(can(l.kind)).color(DIM));
+                    } else {
+                        who.label(RichText::new("not reachable").color(ALERT)).on_hover_text("The bridge can't reach it. Is it switched on at the wall?");
+                    }
+                    if !c.rooms.is_empty() {
+                        let mut room = c.rooms.iter().find(|r| r.lights.contains(&l.id)).map_or("", |r| &r.id);
+                        let before = room;
+                        let shown = c.rooms.iter().find(|r| r.id == room).map_or("No room", |r| &r.name);
+                        let r = ComboBox::from_id_salt(("room", &l.id)).width(130.0).truncate().selected_text(shown).show_ui(ui, |ui| {
+                            for r in &c.rooms {
+                                ui.selectable_value(&mut room, &r.id, &r.name);
                             }
+                        });
+                        r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, format!("Room of {}", l.name)));
+                        r.response.on_hover_text("Its room on the Hue Bridge. Choosing another changes it in the Hue app too.");
+                        if room != before {
+                            self.live.move_hue(&n.hue, room);
                         }
                     }
                     let r = ui.button("Blink");
@@ -129,11 +139,18 @@ impl App {
                     if r.on_hover_text("See which light it is").clicked() {
                         self.live.blink(&n.hue);
                     }
-                    ui.label(&l.name);
-                    if l.there {
-                        ui.label(RichText::new(can(l.kind)).color(DIM));
-                    } else {
-                        ui.label(RichText::new("not reachable").color(ALERT)).on_hover_text("The bridge can't reach it. Is it switched on at the wall?");
+                    match show.hue_light(&n.hue) {
+                        Some(f) => {
+                            let said = if f.name == l.name { "in the show".into() } else { format!("in the show as {}", f.name) };
+                            ui.add(Label::new(RichText::new(said).color(DIM)).truncate());
+                        }
+                        None => {
+                            let r = ui.button("Add");
+                            r.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Add {}", l.name)));
+                            if r.clicked() {
+                                add = vec![n.clone()];
+                            }
+                        }
                     }
                 });
             }
@@ -177,7 +194,7 @@ impl App {
     }
 
     fn link_bridge(&mut self, ui: &mut Ui, step: Option<Step>, linked: &[&Link]) {
-        ui.strong(if linked.is_empty() { "Link your Hue Bridge" } else { "Another Hue Bridge" });
+        ui.label(crate::theme::title(if linked.is_empty() { "Link your Hue Bridge" } else { "Another Hue Bridge" }));
         let mut link = None;
         match step {
             Some(Step::Looking) => {

@@ -43,19 +43,18 @@ fn number(ui: &mut Ui, label: &str, v: &mut f64, range: std::ops::RangeInclusive
 }
 
 fn slide(ui: &mut Ui, label: &str, v: &mut f64, range: std::ops::RangeInclusive<f64>, percent: bool) -> bool {
-    let s = Slider::new(v, range);
-    let s = if percent { s.custom_formatter(|v, _| format!("{:.0} %", v * 100.0)).custom_parser(|s| s.trim().trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v / 100.0)) } else { s.max_decimals(1) };
-    ui.horizontal(|ui| {
-        ui.spacing_mut().slider_width = 100.0;
-        let r = ui.add(s);
-        let changed = r.changed();
-        r.labelled_by(ui.label(label).id);
-        changed
-    }).inner
+    let k = if percent { 100.0 } else { 1.0 };
+    let mut x = *v * k;
+    let (before, ends) = (x, (range.start() * k, range.end() * k));
+    crate::theme::slide(ui, label, &mut x, ends, if percent { " %" } else { "" }, if percent { 0 } else { 1 });
+    if x != before {
+        *v = x / k;
+    }
+    x != before
 }
 
 fn title(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).strong());
+    ui.label(crate::theme::title(text));
 }
 
 /// Columns side by side, as high as the tab.
@@ -63,7 +62,7 @@ fn column(ui: &mut Ui, id: &str, w: f32, add: impl FnOnce(&mut Ui)) {
     let h = (ui.available_height() - 6.0).max(120.0);
     panel(FRAME).show(ui, |ui| {
         ui.set_width(w);
-        ui.set_height(h - 16.0);
+        ui.set_height(h - 20.0);
         ScrollArea::vertical().id_salt(id).auto_shrink(false).show(ui, |ui| ui.vertical(add));
     });
 }
@@ -200,19 +199,6 @@ impl App {
         let show = self.show.clone();
         let (mut hit, mut own, mut act) = (None, None, None);
         ScrollArea::vertical().id_salt("choose").auto_shrink(false).show(ui, |ui| {
-            for (kind, label) in [(Kind::Brightness, "Brightness"), (Kind::Colour, "Colour"), (Kind::Movement, "Movement")] {
-                let able = show.fixtures.iter().any(|f| (n == 0 || self.selected.contains(&f.id)) && show.can(f, kind));
-                ui.add_space(4.0);
-                ui.label(RichText::new(if able { label.to_string() } else { format!("{label}: these lights can't do this") }).color(DIM));
-                ui.horizontal_wrapped(|ui| {
-                    for r in READY.iter().filter(|r| r.kind == kind) {
-                        let b = egui::Button::new(r.name).min_size(vec2(132.0, 34.0));
-                        if ui.add_enabled(able, b).on_hover_text(r.about).clicked() {
-                            hit = Some(r);
-                        }
-                    }
-                });
-            }
             if !show.templates.is_empty() {
                 ui.add_space(4.0);
                 ui.label(RichText::new("Your own").color(DIM));
@@ -220,8 +206,7 @@ impl App {
                     for t in &show.templates {
                         let able = show.fixtures.iter().any(|f| (n == 0 || self.selected.contains(&f.id)) && show.can_do(f, &t.effect));
                         // Not switched off, so that its menu still opens.
-                        let text = RichText::new(&t.name).color(if able { TEXT } else { DIM });
-                        let k = ui.add(egui::Button::new(text).min_size(vec2(132.0, 34.0)))
+                        let k = crate::icons::effect(ui, "", &t.name, true)
                             .on_hover_text(if able { "Right-click to rename or delete" } else { "These lights can't do this. Right-click to rename or delete" });
                         if k.clicked() && able {
                             own = Some(t.clone());
@@ -234,6 +219,18 @@ impl App {
                                 act = Some((t.id, false));
                             }
                         });
+                    }
+                });
+            }
+            for (kind, label) in [(Kind::Brightness, "Brightness"), (Kind::Colour, "Colour"), (Kind::Movement, "Movement")] {
+                let able = show.fixtures.iter().any(|f| (n == 0 || self.selected.contains(&f.id)) && show.can(f, kind));
+                ui.add_space(4.0);
+                ui.label(RichText::new(if able { label.to_string() } else { format!("{label}: these lights can't do this") }).color(DIM).size(12.0));
+                ui.horizontal_wrapped(|ui| {
+                    for r in READY.iter().filter(|r| r.kind == kind) {
+                        if crate::icons::effect(ui, r.key, r.name, able).on_hover_text(r.about).clicked() {
+                            hit = Some(r);
+                        }
                     }
                 });
             }
@@ -272,7 +269,7 @@ impl App {
         let mut gone = false;
         let before = p.effect_lights();
         ScrollArea::horizontal().id_salt("studio").auto_shrink(false).show(ui, |ui| ui.horizontal_top(|ui| {
-            column(ui, "about", 214.0, |ui| gone = self.about_preset(ui, &show, id, &mut p));
+            column(ui, "about", 180.0, |ui| gone = self.about_preset(ui, &show, id, &mut p));
             match &mut p.body {
                 PresetBody::Sequence(s) => self.sequence_columns(ui, &show, s),
                 PresetBody::Look { effects, .. } => {
@@ -326,7 +323,7 @@ impl App {
                     if ui.selectable_label(self.studio.effect == i && effects.len() > 1, effect_name(e)).clicked() {
                         self.studio.effect = i;
                     }
-                    if effects.len() > 1 && ui.small_button("Remove").clicked() {
+                    if effects.len() > 1 && crate::icons::cross(ui).clicked() {
                         remove = Some(i);
                     }
                 });
@@ -371,7 +368,7 @@ impl App {
     }
 
     fn effect_columns(&mut self, ui: &mut Ui, show: &Show, e: &mut Effect) {
-        column(ui, "timing", 306.0, |ui| {
+        column(ui, "timing", 236.0, |ui| {
             title(ui, "Speed");
             let own_time = matches!(&e.shape, EffectShape::Pattern { pattern: Pattern::Fire { .. } | Pattern::Snakes { .. } | Pattern::Jellyfish { .. }, .. });
             if matches!(e.shape, EffectShape::Gradient { .. }) {
@@ -436,9 +433,9 @@ impl App {
         });
         let drawn = matches!(e.shape, EffectShape::Level { .. } | EffectShape::Path { .. } | EffectShape::Position { .. } | EffectShape::ColorCurve { .. });
         if drawn {
-            column(ui, "shape", 310.0, |ui| drawing(ui, e));
+            column(ui, "shape", 290.0, |ui| drawing(ui, e));
         }
-        column(ui, "look", if drawn { 246.0 } else { 300.0 }, |ui| {
+        column(ui, "look", if drawn { 184.0 } else { 260.0 }, |ui| {
             title(ui, "Look");
             shape_editor(ui, e);
         });
@@ -539,7 +536,7 @@ impl App {
                 self.studio.step = if on { None } else { Some(i) };
             }
             let mut side = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(pos2(name.right(), r.top()), r.max)).layout(Layout::right_to_left(Align::Center)));
-            if side.small_button("Remove").clicked() {
+            if crate::icons::cross(&mut side).clicked() {
                 remove = Some(i);
             }
             // Times equal to the default follow it.
@@ -645,7 +642,7 @@ fn effect_name(e: &Effect) -> &'static str {
 
 fn timing(ui: &mut Ui, l: &mut EffectLength) {
     let mut beat = matches!(l, EffectLength::Beats(_));
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.selectable_value(&mut beat, false, "By time");
         ui.selectable_value(&mut beat, true, "On the beat").on_hover_text("Follows the tempo in beats per minute");
         match (beat, &mut *l) {
@@ -734,7 +731,7 @@ fn drawing(ui: &mut Ui, e: &mut Effect) {
         });
     });
     ui.data_mut(|d| d.insert_temp(which, at));
-    let size = vec2(300.0, (ui.available_height() - 58.0).clamp(90.0, 260.0));
+    let size = vec2(ui.available_width(), (ui.available_height() - 58.0).clamp(90.0, 260.0));
     if let EffectShape::Path { path, .. } = &mut e.shape {
         draw::path(ui, path, size);
         ui.label(RichText::new(draw::PATH_HINT).color(DIM));
@@ -778,7 +775,7 @@ fn shape_editor(ui: &mut Ui, e: &mut Effect) {
             ui.checkbox(mirror_pan, "Mirror left and right").on_hover_text("Lights on the left move the other way round");
             let ways = [(PathKind::Smooth, "Smooth curves"), (PathKind::Line, "Straight lines"), (PathKind::Points, "Jump from point to point")];
             let shown = ways.iter().find(|w| w.0 == path.kind).map_or("", |w| w.1);
-            ComboBox::from_id_salt("way").width(180.0).selected_text(shown).show_ui(ui, |ui| {
+            ComboBox::from_id_salt("way").width(ui.available_width()).selected_text(shown).show_ui(ui, |ui| {
                 for (kind, name) in ways {
                     ui.selectable_value(&mut path.kind, kind, name);
                 }

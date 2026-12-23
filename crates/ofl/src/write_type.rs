@@ -372,7 +372,7 @@ impl Out {
         let mut found: Vec<Run> = vec![];
         for c in list {
             let slider = matches!(c.function, Function::Dimmer | Function::Color(_) | Function::ColorTemperature | Function::GreenSaturation | Function::XfadeToColor
-                | Function::Pan | Function::Tilt | Function::Zoom | Function::Focus | Function::Iris | Function::Frost | Function::Fog);
+                | Function::Pan | Function::Tilt | Function::Zoom | Function::Focus | Function::Iris | Function::Fog);
             let whole = DmxRange { from: 0, to: 255, state: None, physical: None };
             let ranges: Vec<&DmxRange> = if c.ranges.is_empty() { vec![&whole] } else if slider { c.ranges.iter().take(1).collect() } else { c.ranges.iter().collect() };
             for (i, r) in ranges.iter().enumerate() {
@@ -448,7 +448,16 @@ impl Out {
             Function::Zoom => plain("Zoom", r.physical),
             Function::Focus => plain("Focus1", full),
             Function::Iris => plain("Iris", full),
-            Function::Frost => plain("Frost1", full),
+            Function::Frost => {
+                let hertz = r.physical.or((r.from > r.to).then_some((1.0, 10.0)));
+                match state {
+                    Some("pulseIncreasing") => plain("Frost1PulseOpen", hertz),
+                    Some("pulseDecreasing") => plain("Frost1PulseClose", hertz),
+                    Some("off") => plain("Frost1", Some((0.0, 0.0))),
+                    Some("on") => plain("Frost1", Some((1.0, 1.0))),
+                    _ => plain("Frost1", full),
+                }
+            }
             Function::Fog => plain("Fog1", full),
             // As fast as DMX says, or as fast as set here.
             Function::MoveSpeed => match state {
@@ -461,12 +470,24 @@ impl Out {
                 match state {
                     Some("open") => open("Open", 1.0),
                     Some("closed") => open("Closed", 0.0),
-                    Some("strobe") => plain("Shutter1Strobe", hertz),
-                    Some("randomStrobe") => plain("Shutter1StrobeRandom", hertz),
+                    Some("strobe" | "syncStrobe") => plain("Shutter1Strobe", hertz),
+                    Some("randomPulseOpening") => plain("Shutter1StrobeRandomPulseOpen", hertz),
+                    Some("randomPulseClosing") => plain("Shutter1StrobeRandomPulseClose", hertz),
+                    Some("randomPulseAlternating") => plain("Shutter1StrobeRandomPulse", hertz),
+                    Some("randomStrobe" | "randomSyncStrobe") => plain("Shutter1StrobeRandom", hertz),
                     Some("pulseOpening") => plain("Shutter1StrobePulseOpen", hertz),
                     Some("pulseClosing") => plain("Shutter1StrobePulseClose", hertz),
                     Some("pulseAlternating") => plain("Shutter1StrobePulse", hertz),
-                    Some(_) => plain("Shutter1StrobeEffect", hertz),
+                    // The standard has no word for these. Their name says it.
+                    Some(s) => {
+                        let name = match s {
+                            "lightningStrobe" => "Lightning",
+                            "burstPulse" => "Burst",
+                            "randomBurstPulse" => "Random burst",
+                            s => s,
+                        };
+                        Some(("Shutter1StrobeEffect".into(), Some((name.into(), 0)), hertz))
+                    }
                     None => None,
                 }
             }

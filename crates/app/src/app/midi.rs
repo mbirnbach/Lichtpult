@@ -363,9 +363,9 @@ impl App {
             self.learn_key(ctx);
         }
         let mut cancel = false;
-        let r = Modal::new(Id::unique("learn")).show(ctx, |ui| {
+        let r = crate::theme::modal(Id::unique("learn")).show(ctx, |ui| {
             ui.set_width(320.0);
-            ui.strong(format!("Assign a control to \"{}\"", self.job_name(&job)));
+            ui.label(crate::theme::title(format!("Assign a control to \"{}\"", self.job_name(&job))));
             let on = if self.dmx_in.sources().is_empty() { "your MIDI controller" } else { "your MIDI controller or lighting desk" };
             ui.label(if slider { format!("Move a fader or knob on {on}.") } else { format!("Press a key, or press a button or move a fader on {on}.") });
             let inputs = self.midi.status().inputs;
@@ -388,7 +388,7 @@ impl App {
         let mut open = self.midi_open;
         egui::Window::new("MIDI and keys").open(&mut open).resizable(false).default_width(520.0).show(ctx, |ui| {
             let s = self.midi.status();
-            ui.strong("Inputs");
+            ui.label(crate::theme::title("Inputs"));
             if let Some(p) = &s.problem {
                 ui.label(RichText::new(format!("MIDI is not available: {p}")).color(ALERT));
             }
@@ -429,12 +429,12 @@ impl App {
             let show = self.show.clone();
             if !show.keys.is_empty() {
                 ui.separator();
-                ui.strong("Keys");
+                ui.label(crate::theme::title("Keys"));
                 self.key_list(ui);
             }
             ui.separator();
             ui.horizontal(|ui| {
-                ui.strong("Controls");
+                ui.label(crate::theme::title("Controls"));
                 ui.menu_button("Add", |ui| self.more_jobs(ui));
                 self.control_sets(ui);
             });
@@ -567,7 +567,7 @@ impl App {
                     }
                 }
                 options(ui, &mut new, &self.midi.control_set());
-                let x = ui.small_button("Remove");
+                let x = crate::icons::cross(ui);
                 x.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Remove {}", describe(&b.control))));
                 if x.clicked() {
                     self.unbind(b);

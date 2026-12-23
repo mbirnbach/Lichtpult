@@ -111,7 +111,6 @@ impl App {
         let Some(mut picked) = self.leds.take() else { return };
         let (rect, area) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         let p = ui.painter_at(rect);
-        p.rect_filled(rect, 0, STAGE);
         let mut plan = Rect::NOTHING;
         lights.iter().flat_map(|l| &l.leds).for_each(|d| plan.extend_with(d.0.to_pos2()));
         let room = rect.shrink2(vec2(60.0, 60.0));

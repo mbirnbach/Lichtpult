@@ -501,10 +501,14 @@ impl App {
         let marked = self.editor.cues.contains(&cue.id);
         let k = ui.interact(r, ui.scope_id().with(("cue", cue.id)), Sense::click_and_drag());
         k.widget_info(|| WidgetInfo::selected(Role::Button, true, marked, &cue.name));
-        paint_key(ui, r, &cue.name, &self.colors[&cue.id], false, k.hovered());
+        let tall = fader && r.height() > r.width();
+        paint_key(ui, r, if tall { "" } else { &cue.name }, &self.colors[&cue.id], false, k.hovered());
+        if tall {
+            label_in(ui, Rect::from_min_size(r.min, vec2(r.width(), 24.0)), &cue.name, TEXT, Align2::CENTER_CENTER);
+        }
         if fader {
             // A knob tells faders from buttons.
-            let line = if r.height() > r.width() {
+            let line = if tall {
                 Rect::from_center_size(pos2(r.center().x, r.bottom() - 14.0), vec2(r.width() * 0.6, 4.0))
             } else {
                 Rect::from_center_size(pos2(r.right() - 14.0, r.center().y), vec2(4.0, r.height() * 0.6))
@@ -578,7 +582,7 @@ impl App {
         ScrollArea::vertical().id_salt("inspector").auto_shrink(false).show(ui, |ui| match &mut draft {
             None => {
                 let n = self.editor.cues.len();
-                ui.strong(format!("{n} cues selected"));
+                ui.label(crate::theme::title(format!("{n} cues selected")));
                 let list = show.pages.get(self.live.page()).map_or(&[][..], |p| &p.cuelist);
                 if !self.editor.cues.iter().any(|c| list.contains(c)) {
                     if ui.button("Put in a frame").clicked() {
@@ -595,7 +599,7 @@ impl App {
                 }
             }
             Some(Draft::Group { id, name }) => {
-                ui.strong("Group of cues");
+                ui.label(crate::theme::title("Group of cues"));
                 field(ui, "Group name", name);
                 ui.label(RichText::new("Keeps the list tidy. The cues play in the same order as without it.").color(DIM));
                 ui.horizontal(|ui| {
@@ -611,7 +615,7 @@ impl App {
                 });
             }
             Some(Draft::Frame { name, modifiers, .. }) => {
-                ui.strong("Frame");
+                ui.label(crate::theme::title("Frame"));
                 field(ui, "Frame name", name);
                 ui.label(RichText::new("Buttons dropped inside belong to it.").color(DIM));
                 slider_list(ui, "All buttons in this frame follow them.", modifiers);
@@ -620,7 +624,7 @@ impl App {
                 }
             }
             Some(Draft::Page { at, name, fade, loops, modifiers }) => {
-                ui.strong("Page");
+                ui.label(crate::theme::title("Page"));
                 field(ui, "Page name", name);
                 seconds(ui, "Fade when shown", fade);
                 if let Some(loops) = loops {
@@ -665,7 +669,7 @@ impl App {
                 ui.horizontal(|ui| {
                     let name = preset_name(show, p);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let x = ui.small_button("Remove");
+                        let x = crate::icons::cross(ui);
                         x.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Remove {name} from cue")));
                         if x.clicked() {
                             hit = Some(*p);
@@ -797,7 +801,7 @@ fn slider_list(ui: &mut Ui, about: &str, m: &mut Sliders) {
         ui.horizontal(|ui| {
             ui.label(k.label());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.small_button("Remove").clicked() {
+                if crate::icons::cross(ui).clicked() {
                     gone = Some(k);
                 }
                 if k == Modifier::Speed {

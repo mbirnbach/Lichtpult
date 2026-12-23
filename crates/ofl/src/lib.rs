@@ -16,7 +16,7 @@ pub use mvr::stage;
 pub use update::{compare, Change, Update, What};
 pub use write::mvr;
 
-use lichtwerk_core::{render::SHAKES, *};
+use lichtwerk_core::{render::{random_shutter, SHAKES}, *};
 use serde_json::{Map, Value as Json};
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -496,10 +496,6 @@ impl<'a> Reader<'a> {
             return fine.into_iter().find(|(k, _)| f.fine == 1 && whole(k)).map(|(_, f)| (f, vec![range(0, 255, None, None)])).into_iter().collect();
         }
         // Low to high, whichever way round the file has it.
-        let level = |c: &Cap, key: &str| {
-            let (a, b) = span(c.j, key).map_or((0.0, 1.0), |(a, b)| (a.size(), b.size()));
-            if a > b { (c.to, c.from) } else { (c.from, c.to) }
-        };
         // A step of fixed brightness is no fader.
         let fader = |kind: &str| caps.iter().filter(|c| c.kind == kind && c.len() > 1 && span(c.j, "brightness").is_none_or(|(a, b)| a != b)).max_by_key(|c| c.len());
         if let Some(c) = fader("Intensity") {
@@ -559,7 +555,10 @@ impl<'a> Reader<'a> {
             let d = span(c.j, "angle").map_or((lo, hi), |(a, b)| (deg(a), deg(b)));
             return vec![(Function::Zoom, vec![range(c.from, c.to, None, Some(d))])];
         }
-        for (kind, key, function) in [("Focus", "distance", Function::Focus), ("Iris", "openPercent", Function::Iris), ("Frost", "frostIntensity", Function::Frost),
+        if let Some(r) = frost(&caps) {
+            return vec![(Function::Frost, r)];
+        }
+        for (kind, key, function) in [("Focus", "distance", Function::Focus), ("Iris", "openPercent", Function::Iris),
             ("Fog", "fogOutput", Function::Fog), ("FogOutput", "fogOutput", Function::Fog)] {
             if let Some(c) = widest(kind).filter(|c| c.len() > 1) {
                 let (from, to) = level(c, key);
@@ -829,6 +828,47 @@ fn off(c: &Cap) -> bool {
     }
 }
 
+/// Where a slider begins and ends.
+fn level(c: &Cap, key: &str) -> (u8, u8) {
+    let (a, b) = span(c.j, key).map_or((0.0, 1.0), |(a, b)| (a.size(), b.size()));
+    if a > b { (c.to, c.from) } else { (c.from, c.to) }
+}
+
+/// Values that go from slow to fast.
+fn paced(c: &Cap, state: &str) -> DmxRange {
+    let speed = span(c.j, "speed");
+    let hertz = match speed {
+        Some((Amount::Hertz(a), Amount::Hertz(b))) if a != b => Some((a, b)),
+        _ => None,
+    };
+    // Nobody counts what comes at random: there, slow has to come first.
+    let backwards = (hertz.is_none() || random_shutter(state)) && speed.is_some_and(|(a, b)| a.size() > b.size());
+    if backwards { range(c.to, c.from, Some(state.into()), hertz.map(|(a, b)| (b, a))) } else { range(c.from, c.to, Some(state.into()), hertz) }
+}
+
+/// The slider first, for that is where the light rests. Then its pulses.
+fn frost(caps: &[Cap]) -> Option<Vec<DmxRange>> {
+    let slider = caps.iter().filter(|c| c.kind == "Frost" && c.len() > 1).max_by_key(|c| c.len()).map(|c| {
+        let (from, to) = level(c, "frostIntensity");
+        range(from, to, None, None)
+    });
+    let pulses: Vec<DmxRange> = caps.iter().filter(|c| c.kind == "FrostEffect").filter_map(|c| {
+        // The library has free text there.
+        let name = c.j["effectName"].as_str()?.to_lowercase();
+        let has = |words: [&str; 3]| words.iter().any(|w| name.contains(w));
+        let state = match name.contains("random") {
+            true => return None,
+            _ if has(["opening", "ramp up", "rising"]) => "pulseIncreasing",
+            _ if has(["closing", "ramp down", "falling"]) => "pulseDecreasing",
+            _ => return None,
+        };
+        Some(paced(c, state))
+    }).collect();
+    let rest = || caps.iter().find(|c| c.kind == "NoFunction").map(|c| range(c.from, c.to, Some("off".into()), None));
+    let first = slider.or_else(|| rest().filter(|_| !pulses.is_empty()))?;
+    Some(std::iter::once(first).chain(pulses).collect())
+}
+
 fn shutter(caps: &[Cap], default: u8, about: &About) -> Option<Vec<DmxRange>> {
     let (mut open, mut closed, mut more) = (vec![], vec![], vec![]);
     let mut spare = None;
@@ -845,6 +885,7 @@ fn shutter(caps: &[Cap], default: u8, about: &About) -> Option<Vec<DmxRange>> {
         if c.j["soundControlled"] == true {
             continue;
         }
+        let random = (c.j["randomTiming"] == true) as usize;
         let state = match effect {
             "Open" => {
                 open.push(range(c.from, c.to, Some("open".into()), None));
@@ -854,21 +895,15 @@ fn shutter(caps: &[Cap], default: u8, about: &About) -> Option<Vec<DmxRange>> {
                 closed.push(range(c.from, c.to, Some("closed".into()), None));
                 continue;
             }
-            "Strobe" if c.j["randomTiming"] == true => "randomStrobe",
-            "Strobe" => "strobe",
-            "RampUp" => "pulseOpening",
-            "RampDown" => "pulseClosing",
-            "Pulse" | "RampUpDown" => "pulseAlternating",
+            "Strobe" => ["strobe", "randomStrobe"][random],
+            "RampUp" => ["pulseOpening", "randomPulseOpening"][random],
+            "RampDown" => ["pulseClosing", "randomPulseClosing"][random],
+            "Pulse" | "RampUpDown" => ["pulseAlternating", "randomPulseAlternating"][random],
+            "Burst" => ["burstPulse", "randomBurstPulse"][random],
+            "Lightning" => "lightningStrobe",
             _ => continue,
         };
-        let speed = span(c.j, "speed");
-        let hertz = match speed {
-            Some((Amount::Hertz(a), Amount::Hertz(b))) if a != b => Some((a, b)),
-            _ => None,
-        };
-        let backwards = hertz.is_none() && speed.is_some_and(|(a, b)| a.size() > b.size());
-        let (from, to) = if backwards { (c.to, c.from) } else { (c.from, c.to) };
-        more.push(range(from, to, Some(state.into()), hertz));
+        more.push(paced(c, state));
     }
     if open.is_empty() {
         open.extend(spare);

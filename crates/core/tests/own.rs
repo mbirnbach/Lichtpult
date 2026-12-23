@@ -169,3 +169,42 @@ fn ready_made_types_can_be_copied() {
     let o = Own::read(&p, 0).unwrap();
     assert_eq!((o.parts[1].kind.as_str(), &o.build().unwrap().modes[0].channels), (KEPT, &p.modes[0].channels));
 }
+
+#[test]
+fn pulses_of_frost_and_shutter() {
+    let mut o = own("dimmer strobe frost");
+    o.parts[1].slots = vec![
+        Slot::new(0, 9, "open"), Slot::new(10, 19, "closed"), Slot::new(20, 40, "strobe"), Slot::new(50, 60, "randomStrobe"), Slot::new(70, 80, "burstPulse"),
+        Slot { span: Some((0.5, 4.5)), ..Slot::new(90, 130, "pulseOpening") }, Slot { falls: true, ..Slot::new(140, 150, "randomPulseClosing") },
+    ];
+    o.parts[2].slots = vec![Slot::new(0, 100, ""), Slot::new(101, 110, "off"), Slot { falls: true, ..Slot::new(120, 129, "pulseIncreasing") }, Slot::new(130, 220, "pulseDecreasing")];
+    let p = o.build().unwrap();
+    assert_eq!(Own::read(&p, 0).unwrap(), Own { heads: 1, ..o });
+    let mut s = Show::default();
+    let id = put(&mut s, &p, 1)[0];
+    let other = |n: &str| Prop::Other(n.into());
+    let shutter = |to: &str, of: Prop, v: f64| dmx(&s, id, &[(Prop::Shutter, state(to)), (of, Value::Num(v))])[1];
+    let speed = || other("shutterPulseSpeed");
+    assert_eq!([0.0, 0.5, 1.0, 7.0].map(|v| shutter("randomStrobe", Prop::StrobeSpeed, v)), [50, 55, 60, 60], "at random, speed is a share");
+    assert_eq!([0.0, 1.0].map(|v| shutter("randomSyncStrobe", Prop::StrobeSpeed, v)), [50, 60], "the closest there is");
+    assert_eq!([1.0, 10.0].map(|v| shutter("burstPulse", speed(), v)), [70, 80]);
+    assert_eq!([0.5, 2.5, 4.5].map(|v| shutter("pulseOpening", speed(), v)), [90, 110, 130]);
+    assert_eq!([0.0, 1.0].map(|v| shutter("randomPulseClosing", speed(), v)), [150, 140], "fast first");
+
+    let frost = |more: &[(Prop, Value)]| dmx(&s, id, more)[2];
+    let way = |w: &str| (other("frostState"), state(w));
+    let hz = |v: f64| (other("frostPulseSpeed"), Value::Num(v));
+    let half = (Prop::Frost, Value::Num(0.5));
+    assert_eq!((frost(&[]), frost(&[half.clone()]), frost(&[half.clone(), way("linear")])), (0, 50, 50));
+    assert_eq!((frost(&[half.clone(), way("off")]), frost(&[half.clone(), way("on")])), (105, 100));
+    assert_eq!((frost(&[half.clone(), way("pulseDecreasing")]), frost(&[way("pulseDecreasing"), hz(10.0)])), (130, 220));
+    assert_eq!((frost(&[way("pulseIncreasing"), hz(1.0)]), frost(&[way("pulseIncreasing"), hz(10.0)])), (129, 120));
+
+    // A filter that only goes in and out follows the slider too.
+    let mut o = own("dimmer frost");
+    o.parts[1].slots = vec![Slot::new(0, 99, "off"), Slot::new(100, 255, "on")];
+    let id = put(&mut s, &o.build().unwrap(), 1)[0];
+    let first = s.fixtures.iter().find(|f| f.id == id).unwrap().address as usize;
+    let frost = |v: f64| dmx(&s, id, &[(Prop::Frost, Value::Num(v))])[first + 1];
+    assert_eq!((frost(0.2), frost(0.8)), (49, 177));
+}

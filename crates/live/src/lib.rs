@@ -5,6 +5,9 @@ pub mod library;
 pub mod log;
 pub mod mcp;
 pub mod midi;
+// The Mac has this built in.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod announce;
 pub mod os2l;
 pub mod osc;
 pub mod view;
@@ -408,6 +411,11 @@ impl Live {
     /// A Hue light blinks, so that one sees which it is.
     pub fn blink(&self, hue: &smart::Hue) {
         lock(&self.bridges).iter().filter(|b| b.0.id == hue.bridge).for_each(|b| b.1.blink(&hue.light));
+    }
+
+    /// Puts a Hue light into another room of its bridge.
+    pub fn move_hue(&self, hue: &smart::Hue, room: &str) {
+        lock(&self.bridges).iter().filter(|b| b.0.id == hue.bridge).for_each(|b| b.1.move_light(&hue.light, room));
     }
 
     /// Asks the bridges for new lights.
@@ -933,6 +941,12 @@ impl Live {
     }
 
     /// The cuelist of the page in the main window, if it runs.
+    /// Cues that are on, and those that will be once their page is shown.
+    pub fn cues_on(&self) -> BTreeSet<Uuid> {
+        let active = lock(&self.engine).active_cues();
+        active.into_iter().chain(lock(&self.session).waiting.iter().copied()).collect()
+    }
+
     pub fn cuelist(&self) -> Option<CuelistState> {
         self.cuelist_of(self.page())
     }
@@ -1107,8 +1121,17 @@ impl Live {
                 }
             }
             Command::PauseCuelist { page, on } => {
-                let list = &shown_list(&show, &s, page.as_deref())?.cuelist;
-                let r = s.runs.iter_mut().find(|r| list.contains(&r.cue)).ok_or("the cuelist is not running")?;
+                let at = match page.as_deref() {
+                    Some(n) => show.pages.iter().position(|p| p.name.eq_ignore_ascii_case(n.trim())).ok_or_else(|| format!("no page named \"{n}\""))?,
+                    None => s.page,
+                };
+                let list = &show.pages.get(at).filter(|p| !p.cuelist.is_empty()).ok_or("this page has no cuelist")?.cuelist;
+                // Behind other pages it does not move on, but can be told to wait once it is back.
+                let cue = e.active_cues().into_iter().chain(s.waiting.iter().copied()).find(|c| list.contains(c)).ok_or("the cuelist is not running")?;
+                if !s.runs.iter().any(|r| r.cue == cue) {
+                    s.runs.push(Run { cue, from: e.fade_end(cue).unwrap_or(now), paused: None });
+                }
+                let r = s.runs.iter_mut().find(|r| r.cue == cue).ok_or("the cuelist is not running")?;
                 match (on.unwrap_or(r.paused.is_none()), r.paused) {
                     (true, None) => r.paused = Some(now),
                     (false, Some(since)) => {
@@ -1231,7 +1254,7 @@ impl Live {
                 let values: Vec<Value> = values.iter().map(|v| match (v.as_f64(), v.as_str().and_then(view::rgb)) {
                     (Some(n), _) if what != "color" => Ok(Value::Num(n)),
                     (_, Some(c)) if what == "color" => Ok(Value::Rgb(c)),
-                    _ => Err(if what == "color" { "colors must look like #ff8800" } else { "only numbers and colors can be spread" }),
+                    _ => Err(if what == "color" { "colours must look like #ff8800" } else { "only numbers and colours can be spread" }),
                 }).collect::<Result<_, _>>()?;
                 let stops: Vec<_> = at.into_iter().zip(values).collect();
                 let mut set = vec![];
@@ -1244,7 +1267,7 @@ impl Live {
                         Value::Rgb(c) => json!(view::hex(c)),
                         Value::State(s) => json!(s),
                     };
-                    set.push((id, beam, view::parse_values(&show, fx, &[(what.clone(), v)].into())?));
+                    set.push((id, beam, view::parse_values_on(&show, fx, &[(what.clone(), v)].into(), &view::now(&e, fx))?));
                 }
                 if set.is_empty() {
                     return Err(format!("none of these lights has \"{what}\""));
@@ -1363,7 +1386,7 @@ impl Live {
                 let mut set = vec![];
                 for id in &ids {
                     let fx = show.fixtures.iter().find(|f| f.id == *id).ok_or("fixture is gone")?;
-                    set.push((fx, beams_of(&show, fx, &leds)?, view::parse_values(&show, fx, &values)?));
+                    set.push((fx, beams_of(&show, fx, &leds)?, view::parse_values_on(&show, fx, &values, &view::now(&e, fx))?));
                 }
                 let mut shared = BTreeSet::new();
                 for (fx, beams, props) in set {
@@ -1453,7 +1476,8 @@ fn follow_cuelist(e: &mut Engine, s: &mut Session, now: f64) {
     let lists: BTreeMap<usize, Uuid> = s.pages().into_iter()
         .filter_map(|i| Some((i, show.pages.get(i)?.cuelist.iter().copied().find(|c| active.contains(c))?)))
         .collect();
-    s.runs.retain(|r| lists.values().any(|c| *c == r.cue));
+    // One that is paused stays so while another page is shown.
+    s.runs.retain(|r| lists.values().any(|c| *c == r.cue) || (r.paused.is_some() && (active.contains(&r.cue) || s.waiting.contains(&r.cue))));
     for (i, cue) in lists {
         let known = s.runs.iter().position(|r| r.cue == cue);
         // The slider for fading by hand belongs to the main window.

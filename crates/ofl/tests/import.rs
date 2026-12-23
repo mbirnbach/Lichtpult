@@ -334,6 +334,39 @@ fn programs_speeds_and_commands() {
     assert_eq!(s.commands(&s.fixtures[0]), [(LAMP_ON.to_string(), 1.5), (LAMP_OFF.to_string(), 5.0), ("Reset all".to_string(), 5.0)]);
 }
 
+#[test]
+fn pulses_of_frost_and_shutter() {
+    let text = r##"{"name":"Beam","modes":[{"name":"M","channels":["Dimmer","Strobe","Frost","Filter"]}],"availableChannels":{
+        "Dimmer":{"capability":{"type":"Intensity"}},
+        "Strobe":{"capabilities":[{"dmxRange":[0,9],"type":"ShutterStrobe","shutterEffect":"Open"},
+            {"dmxRange":[10,49],"type":"ShutterStrobe","shutterEffect":"RampUp","speedStart":"1Hz","speedEnd":"5Hz"},
+            {"dmxRange":[50,99],"type":"ShutterStrobe","shutterEffect":"RampUp","randomTiming":true,"speedStart":"fast","speedEnd":"slow"},
+            {"dmxRange":[100,149],"type":"ShutterStrobe","shutterEffect":"Burst","speedStart":"slow","speedEnd":"fast"},
+            {"dmxRange":[150,255],"type":"ShutterStrobe","shutterEffect":"Lightning","speedStart":"slow","speedEnd":"fast"}]},
+        "Frost":{"capabilities":[{"dmxRange":[0,99],"type":"Frost","frostIntensityStart":"0%","frostIntensityEnd":"100%"},
+            {"dmxRange":[100,179],"type":"FrostEffect","effectName":"Pulse closing","speedStart":"fast","speedEnd":"slow"},
+            {"dmxRange":[180,255],"type":"FrostEffect","effectName":"Pulse opening","speedStart":"slow","speedEnd":"fast"}]}}}"##;
+    let p = import(text.as_bytes(), None).unwrap();
+    let speed = |way: &str, v: f64| dmx(&p, 0, &[(Prop::Shutter, state(way)), (Prop::Other("shutterPulseSpeed".into()), Value::Num(v)), (Prop::StrobeSpeed, Value::Num(v))])[1];
+    assert_eq!((speed("pulseOpening", 1.0), speed("pulseOpening", 5.0)), (10, 49));
+    assert_eq!((speed("randomPulseOpening", 0.0), speed("randomPulseOpening", 1.0)), (99, 50));
+    assert_eq!((speed("burstPulse", 10.0), speed("lightningStrobe", 0.0), speed("lightningStrobe", 1.0)), (149, 150, 255));
+    let frost = |way: &str, v: f64| dmx(&p, 0, &[(Prop::Frost, Value::Num(1.0)), (Prop::Other("frostState".into()), state(way)), (Prop::Other("frostPulseSpeed".into()), Value::Num(v))])[2];
+    assert_eq!((frost("linear", 1.0), frost("pulseDecreasing", 1.0), frost("pulseDecreasing", 10.0), frost("pulseIncreasing", 10.0)), (99, 179, 100, 255));
+
+    // The same after a GDTF file.
+    let mut s = Show::default();
+    s.add_lights(NewLights { profile: p.clone(), mode: 0, name: "L".into(), count: 1, pixels: 1, universe: 1, address: 0 }).unwrap();
+    let (back, _) = lichtwerk_ofl::stage("S", &lichtwerk_ofl::mvr(&s).unwrap().0).unwrap();
+    let ways = |s: &Show, n: usize| -> Vec<_> {
+        let c = &s.mode(&s.fixtures[0]).unwrap().1.channels;
+        let mut v: Vec<_> = c.iter().filter(|c| c.offset == n as u16).flat_map(|c| &c.ranges).map(|r| (r.from.min(r.to), r.state.clone())).collect();
+        v.sort();
+        v
+    };
+    assert_eq!((ways(&s, 1), ways(&s, 2)), (ways(&back, 1), ways(&back, 2)));
+}
+
 /// Where a program decides what a normal function does, it stays at rest.
 #[test]
 fn programs_that_others_depend_on_stay() {

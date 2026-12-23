@@ -22,6 +22,14 @@ pub struct Group {
     pub lights: Vec<String>,
 }
 
+/// A room of the home. Each light is in one at most.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Room {
+    pub id: String,
+    pub name: String,
+    pub lights: Vec<String>,
+}
+
 /// Lights that take a fast stream, as set up in the Hue app.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Area {
@@ -35,6 +43,7 @@ pub struct Area {
 pub struct Contents {
     pub lights: Vec<Light>,
     pub groups: Vec<Group>,
+    pub rooms: Vec<Room>,
     pub areas: Vec<Area>,
 }
 
@@ -156,6 +165,21 @@ impl Bridge {
         self.call("PUT", &format!("/clip/v2/resource/grouped_light/{id}"), Some(order(look, kind, fade_ms))).map(drop)
     }
 
+    /// Puts a light into another room, together with others in the same lamp.
+    pub fn move_light(&self, light: &str, room: &str) -> Result<(), Problem> {
+        let gone = || Problem::Other("This light or room is no longer on the Hue Bridge.".into());
+        let steps = moves(&self.call("GET", "/clip/v2/resource", None)?, light, room).ok_or_else(gone)?;
+        let put = |id: &str, children: &J| self.call("PUT", &format!("/clip/v2/resource/room/{id}"), Some(json!({ "children": children }))).map(drop);
+        for (i, (id, _, new)) in steps.iter().enumerate() {
+            if let Err(p) = put(id, new) {
+                // Better in the old room than in none.
+                steps[..i].iter().rev().for_each(|(id, old, _)| drop(put(id, old)));
+                return Err(p);
+            }
+        }
+        Ok(())
+    }
+
     /// The light blinks once.
     pub fn identify(&self, id: &str) -> Result<(), Problem> {
         self.call("PUT", &format!("/clip/v2/resource/light/{id}"), Some(json!({ "identify": { "action": "identify" } }))).map(drop)
@@ -185,6 +209,28 @@ fn order(look: &Look, kind: Kind, fade_ms: u64) -> J {
         }
     }
     j
+}
+
+/// Rooms with what is in them before and after a light moved, first those it leaves.
+fn moves(all: &J, light: &str, to: &str) -> Option<Vec<(String, J, J)>> {
+    let items = || all["data"].as_array().into_iter().flatten();
+    let device = items().find(|i| i["type"] == "light" && i["id"] == light)?["owner"]["rid"].as_str()?;
+    let is = |c: &J| c["rid"] == device;
+    let mut out = vec![];
+    for r in items().filter(|r| r["type"] == "room") {
+        let (id, old) = (r["id"].as_str()?, r["children"].as_array().cloned().unwrap_or_default());
+        let mut new = old.clone();
+        if id == to {
+            if !old.iter().any(is) {
+                new.push(json!({ "rid": device, "rtype": "device" }));
+            }
+            out.push((id.to_string(), json!(old), json!(new)));
+        } else if old.iter().any(is) {
+            new.retain(|c| !is(c));
+            out.insert(0, (id.to_string(), json!(old), json!(new)));
+        }
+    }
+    out.iter().any(|r| r.0 == to).then(|| { out.retain(|r| r.1 != r.2); out })
 }
 
 fn contents(all: &J) -> Contents {
@@ -225,6 +271,12 @@ fn contents(all: &J) -> Contents {
         lights.dedup();
         Some(Group { id: refs(&g["services"], "grouped_light").into_iter().next()?, lights }).filter(|g| !g.lights.is_empty())
     }).collect();
+    let mut rooms: Vec<Room> = items("room").map(|r| Room {
+        id: id(r),
+        name: name(r),
+        lights: refs(&r["children"], "device").iter().filter_map(|d| by_device.get(d)).flatten().cloned().collect(),
+    }).collect();
+    rooms.sort_by_key(|r| r.name.to_lowercase());
     let taker: HashMap<String, String> = items("entertainment").filter_map(|e| Some((id(e), by_device.get(&owner(e))?.first()?.clone()))).collect();
     let areas = items("entertainment_configuration").map(|a| Area {
         id: id(a),
@@ -234,7 +286,7 @@ fn contents(all: &J) -> Contents {
             Some((u8::try_from(c["channel_id"].as_u64()?).ok()?, taker.get(member)?.clone()))
         }).collect(),
     }).collect();
-    Contents { lights, groups, areas }
+    Contents { lights, groups, rooms, areas }
 }
 
 #[cfg(test)]
@@ -273,6 +325,24 @@ pub(crate) mod tests {
         assert_eq!(c.groups, [group("g1", &["l1", "l2"]), group("g0", &["l1", "l2", "l3"])]);
         assert_eq!((c.areas.len(), &c.areas[0].name[..], &c.areas[0].channels), (1, "TV", &vec![(0, "l1".to_string())]));
         assert_eq!(contents(&json!({ "odd": 1 })), Contents::default());
+    }
+
+    #[test]
+    fn moves_between_rooms() {
+        let mut h = home();
+        let room = json!({ "type": "room", "id": "r2", "metadata": { "name": "Attic" }, "children": [], "services": [] });
+        h["data"].as_array_mut().unwrap().push(room);
+        let c = contents(&h);
+        let names: Vec<_> = c.rooms.iter().map(|r| (&r.name[..], r.lights.len())).collect();
+        assert_eq!(names, [("Attic", 0), ("Unnamed", 2)]);
+        let device = |d: &str| json!({ "rid": d, "rtype": "device" });
+        // It leaves before it arrives, and the others stay.
+        let m = moves(&h, "l1", "r2").unwrap();
+        assert_eq!(m.iter().map(|m| (&m.0[..], &m.2)).collect::<Vec<_>>(), [("r1", &json!([device("d2")])), ("r2", &json!([device("d1")]))]);
+        // One without a room so far, one that is there already, and nonsense.
+        assert_eq!(moves(&h, "l3", "r2").unwrap().len(), 1);
+        assert!(moves(&h, "l1", "r1").unwrap().is_empty());
+        assert!(moves(&h, "l1", "gone").is_none() && moves(&h, "gone", "r2").is_none());
     }
 
     #[test]

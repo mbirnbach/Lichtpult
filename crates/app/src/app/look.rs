@@ -212,11 +212,11 @@ fn chosen(ui: &mut Ui, show: &Show, selected: &BTreeSet<Uuid>, out: &lichtwerk_c
     ScrollArea::vertical().max_height(480.0).auto_shrink([false, true]).show(ui, |ui| {
         for f in lights {
             if f.hue.is_some() {
-                ui.strong(&f.name);
+                ui.label(crate::theme::title(&f.name));
                 ui.label(RichText::new("A Hue light, which has no DMX").color(DIM));
                 continue;
             }
-            ui.strong(format!("{}, universe {}", f.name, f.universe));
+            ui.label(crate::theme::title(format!("{}, universe {}", f.name, f.universe)));
             let Some(dmx) = out.get(&f.universe) else { continue };
             Grid::new(f.id).num_columns(3).spacing([16.0, 2.0]).show(ui, |ui| {
                 for i in 0..show.footprint(f) {

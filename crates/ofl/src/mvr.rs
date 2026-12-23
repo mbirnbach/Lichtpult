@@ -386,7 +386,7 @@ fn thing(n: Node, id: Uuid, at: &Matrix, corners: &[[f64; 3]], scale: f64) -> Op
         size: ((wide * unit).clamp(1.0, 5000.0), (deep * unit).clamp(1.0, 5000.0)),
         rotation_deg: degrees,
         height_m: Some((height / 10.0).round() / 100.0).map(|h| h.clamp(0.0, 100.0)),
-        line: vec![], thick: 0.0, picture: None,
+        line: vec![], thick: 0.0, picture: None, color: None, fill: None,
     })
 }
 

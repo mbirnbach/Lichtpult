@@ -50,6 +50,7 @@ impl Feature {
             Prop::Other(s) if s.starts_with("prism") => Feature::Prism,
             Prop::Other(s) if s.starts_with("rainbow") => Feature::Color,
             Prop::Other(s) if s.starts_with("shutter") => Feature::Shutter,
+            Prop::Other(s) if s.starts_with("frost") => Feature::Frost,
             Prop::Other(s) if s.starts_with("infinite") || s == "speedMode" || s == "vectorSpeed" => Feature::Position,
             p if crate::extra::setting_of(p).is_some() => Feature::Own,
             Prop::Other(_) => return None,

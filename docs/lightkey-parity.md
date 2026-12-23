@@ -15,7 +15,7 @@ real show first.
 - [x] Operating buttons, faders and the list of the Live page with the keyboard
 - [x] Moving the sliders of cues and typing exact values with the keyboard
 - [x] Locking with a password, also down to the Live page only; buttons that need unlocking
-- [ ] Unlocking with Touch ID or Apple Watch
+- [x] Unlocking with Touch ID or Apple Watch (not yet tried with a real finger)
 - [x] Full screen
 - [x] Live pages and the preview in windows of their own, several pages playing at once; the
   windows come back with the show
@@ -34,9 +34,9 @@ real show first.
 - [x] Selecting lights by typing their name, or one after the other in the order of names
 - [x] Default values per light: set, take over, go back to the original
 - [x] Movement speed, and every way a shutter can flash
-- [ ] Frost pulses, and how fast shutter pulses and random strobe go
+- [x] Frost pulses, and how fast shutter pulses and random strobe go; all 13 ways to flash or pulse are imported
 - [x] Gobos and prisms that swing to and fro, on every light that turns them both ways
-- [ ] 11 of the 14 built-in movement paths (we have ten of our own)
+- [x] All 14 built-in movement paths (and 14 of our own)
 - [x] Fade curves of sequences and steps, and for single lights or properties
 - [x] Importing the fade curves of sequences, and gobos and prisms that swing or hold an angle
 - [x] Effect templates; searching the palette, finding the cues that use a preset and presets in no cue
@@ -47,14 +47,14 @@ real show first.
 
 - [x] Effect programs and other settings of a light's own, from the library, GDTF files or by hand
 - [x] Lamps on and off, by hand, at the start and when quitting; resets and other commands
-- [ ] Checking the import of Lightkey's own custom properties and commands (no project at hand has
-  any, so the names of a setting's values are guesses)
+- [x] Importing Lightkey's own custom properties, also from presets (checked with two lasers of its
+  library; resets and other commands have not been seen in a file)
 - [x] Taking lights out of use without deleting them; printing the patch
 - [x] Importing which lights are out of use
 - [x] Gobo and colour wheels, prisms and several heads in hand-made types; changing and copying types
 - [x] Philips Hue: linking bridges, adding lights, replacing one by another, whole rooms at once, and
   entertainment areas for fast changes, which Lightkey does not have (only tried with a simulated bridge)
-- [ ] Making and changing Hue rooms from here; the Hue app does that
+- [x] Moving Hue lights to another room of the bridge (only tried with a simulated bridge)
 
 ## Connections
 
@@ -63,15 +63,15 @@ real show first.
 - [ ] The original Eurolite USB-DMX512-PRO where it does not show up as a serial port; Stage-Profi
 - [x] DMX input over Art-Net, sACN, ESP Net and USB, as buttons and faders of a lighting desk; its
   assignments are imported (not yet tried with a real desk)
-- [ ] Announcing OS2L on Windows and Linux (VirtualDJ needs the address there)
+- [x] Announcing OS2L on Windows and Linux too (own mDNS; tested on this computer only, not with VirtualDJ)
 - [x] MIDI: shift button, new Live Triggers, imported bindings for faders, wheels and sliders
 - [x] MIDI: several sets of controls to switch between, faders and buttons for hue, colour wheels and gobos, feedback with chosen notes and colours, leaving a cue out of the clips
 - [x] MIDI: saving a set of controls as a file for other shows
 - [x] Control log: all MIDI, OSC, OS2L and DMX input with what came of it and a button that shows
-  the assignment (not yet for what Lichtwerk sends back to controllers)
+  the assignment, also for what Lichtwerk sends back to controllers
 - [x] DMX monitor: a universe that goes out or comes in, or the selected lights by name
 - [x] OSC over TCP, `skip`, lamps, commands and custom properties
-- [ ] OSC: `pause` for lists on hidden pages
+- [x] OSC: `pause`, `resume` and `togglePaused` for lists on hidden pages
 
 ## Beyond Lightkey
 

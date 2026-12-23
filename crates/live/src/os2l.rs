@@ -306,11 +306,13 @@ mod announce {
 
 #[cfg(not(target_os = "macos"))]
 mod announce {
-    /// Not yet: programs there need the address.
-    pub struct Announced;
+    pub use crate::announce::Announced;
 
-    pub fn announce(_: u16, _: bool) -> Option<Announced> {
-        None
+    pub fn announce(port: u16, network: bool) -> Option<Announced> {
+        // Several computers can run Lichtwerk.
+        let mark = uuid::Uuid::new_v4().simple().to_string()[..4].to_string();
+        let s = crate::announce::Service { name: format!("Lichtwerk {mark}"), kind: "_os2l._tcp".into(), host: format!("lichtwerk-{mark}"), port };
+        crate::announce::announce(s, network).ok()
     }
 }
 

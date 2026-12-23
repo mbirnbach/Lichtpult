@@ -48,7 +48,7 @@ impl App {
             return None;
         }
         ui.horizontal(|ui| {
-            let r = ui.add(TextEdit::singleline(&mut self.seek.text).hint_text("Find a preset").desired_width(130.0));
+            let r = ui.add(TextEdit::singleline(&mut self.seek.text).hint_text("Find a preset").desired_width(ui.available_width() - 84.0));
             r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Find a preset"));
             ui.toggle_value(&mut self.seek.unused, "Unused").on_hover_text("Only presets that are in no cue and no sequence");
         });

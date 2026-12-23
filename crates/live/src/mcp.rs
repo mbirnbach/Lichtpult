@@ -140,7 +140,7 @@ fn tools() -> Json {
     });
     let ready = READY.iter().map(|r| format!("{} ({})", r.key, r.about)).collect::<Vec<_>>().join("; ");
     let meanings = format!("Colour wheels: \"#rrggbb\", or \"#rrggbb/#rrggbb\" for two halves. Gobos and prisms: a name, \"shake:NAME\" for a shaking gobo. Or one of these: {}",
-        ["strobe", "move_speed", "color_wheel", "gobo", "gobo_turn", "prism", "command"].map(|k| format!("{k} {}", own::meanings(k).iter().map(|m| m.0).collect::<Vec<_>>().join(", "))).join("; "));
+        ["strobe", "frost", "move_speed", "color_wheel", "gobo", "gobo_turn", "prism", "command"].map(|k| format!("{k} {}", own::meanings(k).iter().map(|m| if m.0.is_empty() { "\"\" (a slider)" } else { m.0 }).collect::<Vec<_>>().join(", "))).join("; "));
     let section = json!({ "type": "object", "properties": {
         "from": { "type": "integer", "minimum": 0, "maximum": 255 },
         "to": { "type": "integer", "minimum": 0, "maximum": 255 },
@@ -306,7 +306,7 @@ fn tools() -> Json {
                 "name": { "type": "string", "description": "For own: what the manual calls the program or setting" },
                 "every_head": { "type": "boolean", "description": "Comes once per head, one head after the other" },
                 "head": { "type": "integer", "minimum": 1, "description": "Only for this head, for manuals that list red 1, red 2 and so on" },
-                "does": { "type": "array", "description": "For strobe, wheels, gobos, prisms, what turns them, move_speed, own and command: which values do what. The usual layout if left out.", "items": section },
+                "does": { "type": "array", "description": "For strobe, frost, wheels, gobos, prisms, what turns them, move_speed, own and command: which values do what. The usual layout if left out.", "items": section },
             }, "required": ["kind"] } },
             "heads": { "type": "integer", "minimum": 1, "maximum": 512, "description": "Heads or LEDs with channels of their own; default 1" },
             "side_by_side": { "type": "integer", "minimum": 1, "description": "Heads per row, if they form several rows" },

@@ -72,6 +72,8 @@ struct Inner {
     stop: bool,
     /// Lights that should blink.
     blink: Vec<String>,
+    /// Lights and the rooms they should go to.
+    moves: Vec<(String, String)>,
     /// Ask again which lights there are.
     look: bool,
 }
@@ -115,6 +117,12 @@ impl Sender {
 
     pub fn blink(&self, light: &str) {
         lock(&self.shared).blink.push(light.into());
+        self.shared.1.notify_all();
+    }
+
+    /// Puts a light into another room of the bridge.
+    pub fn move_light(&self, light: &str, room: &str) {
+        lock(&self.shared).moves.push((light.into(), room.into()));
         self.shared.1.notify_all();
     }
 
@@ -170,7 +178,7 @@ impl Work {
                 let s = lock(&self.shared);
                 let left = pace.saturating_sub(turn.elapsed());
                 let s = if ends.is_some() { drop(s); std::thread::sleep(left); lock(&self.shared) } else {
-                    self.shared.1.wait_timeout_while(s, left, |s| !s.stop && s.blink.is_empty()).unwrap_or_else(PoisonError::into_inner).0
+                    self.shared.1.wait_timeout_while(s, left, |s| !s.stop && s.blink.is_empty() && s.moves.is_empty()).unwrap_or_else(PoisonError::into_inner).0
                 };
                 s.stop
             };
@@ -193,7 +201,13 @@ impl Work {
                     }
                 }
             }
-            if std::mem::take(&mut lock(&self.shared).look) {
+            let moves = std::mem::take(&mut lock(&self.shared).moves);
+            for (light, room) in &moves {
+                if let Err(p) = self.bridge.move_light(light, room) {
+                    self.note(|s| s.problem = Some(p.to_string()));
+                }
+            }
+            if std::mem::take(&mut lock(&self.shared).look) || !moves.is_empty() {
                 if let Ok(c) = self.bridge.contents() {
                     self.note(|s| s.contents = c);
                 }

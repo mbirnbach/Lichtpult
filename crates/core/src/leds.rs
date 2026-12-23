@@ -18,6 +18,7 @@ fn drives(f: &Function, p: &Prop, has_dimmer: bool) -> bool {
         (Function::Color(c), p) => EXTRA.iter().any(|e| e.0 == c && e.1 == *p),
         (Function::ColorWheel(a), Prop::ColorWheel(b)) => a == b,
         (Function::Shutter, Prop::Shutter | Prop::StrobeSpeed) => true,
+        (Function::Shutter, Prop::Other(s)) => s == "shutterPulseSpeed",
         (Function::Pan, Prop::Pan) | (Function::Tilt, Prop::Tilt) => true,
         (Function::Extra(n), p) => crate::extra::setting_of(p) == Some(n),
         _ => false,

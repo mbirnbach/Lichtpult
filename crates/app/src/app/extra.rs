@@ -6,23 +6,19 @@ use lichtwerk_core::extra::{amount, choice, command_name, Lamps, LAMP_OFF, LAMP_
 
 /// The programs and settings of a light. Changes go to `set`.
 pub fn settings_card(ui: &mut Ui, show: &Show, f: &Fixture, now: &Props, set: &mut Vec<(&str, serde_json::Value)>) {
-    ui.spacing_mut().slider_width = 110.0;
     ScrollArea::vertical().id_salt("own").auto_shrink(false).show(ui, |ui| {
         for s in show.own_settings(f) {
             ui.push_id(&s.name, |ui| {
                 let is = now.get(&choice(&s.name));
                 if s.choices.is_empty() {
                     let mut v = is.and_then(Value::num).unwrap_or(s.rest);
-                    ui.label(&s.name);
-                    let r = ui.add(Slider::new(&mut v, 0.0..=1.0).max_decimals(2));
-                    r.widget_info(|| WidgetInfo::labeled(Role::Slider, true, &s.name));
-                    if r.changed() {
+                    if slide(ui, &s.name, &mut v, (0.0, 1.0), "", 2).changed() {
                         set.push(("own", json!({ &s.name: v })));
                     }
                 } else {
                     let on = match is { Some(Value::State(c)) if c != OFF => Some(c.as_str()), _ => None };
                     ui.label(&s.name);
-                    let r = ComboBox::from_id_salt("choice").width(210.0).truncate().selected_text(on.unwrap_or("Off")).show_ui(ui, |ui| {
+                    let r = ComboBox::from_id_salt("choice").width(ui.available_width()).truncate().selected_text(on.unwrap_or("Off")).show_ui(ui, |ui| {
                         if ui.selectable_label(on.is_none(), "Off").clicked() {
                             set.push(("own", json!({ &s.name: OFF })));
                         }
@@ -35,9 +31,7 @@ pub fn settings_card(ui: &mut Ui, show: &Show, f: &Fixture, now: &Props, set: &m
                     r.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, &s.name));
                     if s.choices.iter().any(|c| c.1 && on == Some(&c.0)) {
                         let mut v = now.get(&amount(&s.name)).and_then(Value::num).unwrap_or(0.5);
-                        let r = ui.add(Slider::new(&mut v, 0.0..=1.0).max_decimals(2));
-                        r.widget_info(|| WidgetInfo::labeled(Role::Slider, true, format!("{}: how much", s.name)));
-                        if r.changed() {
+                        if slide(ui, &format!("{}: how much", s.name), &mut v, (0.0, 1.0), "", 2).changed() {
                             set.push(("own", json!({ &s.name: { "level": v } })));
                         }
                     }
@@ -106,7 +100,7 @@ impl App {
             return;
         }
         ui.separator();
-        ui.strong("Lamps");
+        ui.label(crate::theme::title("Lamps"));
         let Lamps { mut on_at_start, mut off_at_end } = self.show.lamps;
         let a = ui.checkbox(&mut on_at_start, "On when the lights are connected").changed();
         let b = ui.checkbox(&mut off_at_end, "Off when Lichtwerk quits").on_hover_text("Quitting takes a few seconds longer then").changed();

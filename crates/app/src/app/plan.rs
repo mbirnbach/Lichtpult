@@ -55,9 +55,9 @@ impl App {
     pub fn plan_window(&mut self, ctx: &Context) {
         if let Some((done, more)) = self.said.take() {
             let mut ok = false;
-            let r = Modal::new(Id::unique("about the plan")).show(ctx, |ui| {
+            let r = crate::theme::modal(Id::unique("about the plan")).show(ctx, |ui| {
                 ui.set_width(420.0);
-                ui.strong(&done);
+                ui.label(crate::theme::title(&done));
                 ScrollArea::vertical().max_height(300.0).show(ui, |ui| more.iter().for_each(|m| drop(ui.label(m))));
                 ui.add_space(4.0);
                 ok = ui.button("OK").clicked();
@@ -68,9 +68,9 @@ impl App {
         }
         let Some(mut n) = self.newer.take() else { return };
         let (mut go, mut cancel) = (false, false);
-        let r = Modal::new(Id::unique("newer plan")).show(ctx, |ui| {
+        let r = crate::theme::modal(Id::unique("newer plan")).show(ctx, |ui| {
             ui.set_width(560.0);
-            ui.strong(format!("Update your show from {}", n.file));
+            ui.label(crate::theme::title(format!("Update your show from {}", n.file)));
             ui.label(RichText::new("Presets, cues and everything else you made stay as they are.").color(DIM));
             ui.add_space(4.0);
             ScrollArea::vertical().id_salt("plan changes").max_height(380.0).show(ui, |ui| {

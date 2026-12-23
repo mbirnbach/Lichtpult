@@ -60,6 +60,20 @@ fn wheel_slot<'a>(ranges: &'a [DmxRange], want: &str) -> Option<&'a DmxRange> {
         .map(|(_, r)| r)
 }
 
+/// Ways to flash at random. Their speed is a share, 0..1; that of all others
+/// is in flashes or pulses per second.
+pub fn random_shutter(state: &str) -> bool {
+    state.starts_with("random") || state == "lightningStrobe"
+}
+
+/// Pulses of the shutter or the frost, which have a speed of their own.
+pub fn pulses(state: &str) -> bool {
+    state.starts_with("pulse") || state == "burstPulse" || state.starts_with("random") && state.contains("Pulse")
+}
+
+/// Hertz of slow and fast where a light type says nothing about pulses.
+pub const PULSES: (f64, f64) = (1.0, 10.0);
+
 /// Writes a fixture into `dmx`. `value(beam, prop)` returns the resolved value.
 pub fn render_fixture<'a>(
     show: &Show,
@@ -133,7 +147,20 @@ pub fn render_fixture<'a>(
                 Function::FocusFine => Some(low(num(Prop::Focus, 0.5))),
                 Function::Iris => wide(num(Prop::Iris, 1.0), Function::IrisFine),
                 Function::IrisFine => Some(low(num(Prop::Iris, 1.0))),
-                Function::Frost => whole(num(Prop::Frost, 0.0)),
+                Function::Frost => {
+                    let now = state(Prop::Other("frostState".into()));
+                    let amount = match now {
+                        Some("off") => 0.0,
+                        Some("on") => 1.0,
+                        _ => num(Prop::Frost, 0.0),
+                    };
+                    let speed = num(Prop::Other("frostPulseSpeed".into()), 1.0);
+                    now.filter(|s| pulses(s)).and_then(named).map(|r| scaled(r, speed, PULSES))
+                        .or_else(|| now.filter(|s| matches!(*s, "on" | "off")).and_then(named).map(centre))
+                        .or_else(|| ch.ranges.iter().find(|r| r.state.is_none()).map(|r| in_range(r, amount)))
+                        .or_else(|| named(if amount >= 0.5 { "on" } else { "off" }).map(centre))
+                        .or_else(|| whole(0.0))
+                }
                 Function::Fog => whole(num(Prop::Fog, 0.0)),
                 // Unset, white is daylight and colours are full.
                 Function::ColorTemperature => first.map(|r| scaled(r, num(Prop::ColorTemperature, 5600.0), (2700.0, 6500.0))),
@@ -167,10 +194,11 @@ pub fn render_fixture<'a>(
                     Some(s @ ("strobe" | "syncStrobe")) => named(s)
                         .or_else(|| named("strobe"))
                         .map(|r| scaled(r, num(Prop::StrobeSpeed, 0.0), (0.0, 20.0))),
-                    Some("randomStrobe") => named("randomStrobe")
-                        .map(|r| in_range(r, num(Prop::StrobeSpeed, 0.0))),
-                    Some(s) if s.starts_with("pulse") => named(s)
-                        .map(|r| scaled(r, num(Prop::Other("shutterPulseSpeed".into()), 1.0), (1.0, 10.0))),
+                    Some(s) if random_shutter(s) => {
+                        let speed = if pulses(s) { Prop::Other("shutterPulseSpeed".into()) } else { Prop::StrobeSpeed };
+                        named(s).or_else(|| named("randomStrobe").filter(|_| s == "randomSyncStrobe")).map(|r| in_range(r, num(speed, 1.0)))
+                    }
+                    Some(s) if pulses(s) => named(s).map(|r| scaled(r, num(Prop::Other("shutterPulseSpeed".into()), 1.0), PULSES)),
                     Some(s @ ("open" | "closed")) => named(s).map(centre),
                     Some(s) => named(s).map(|r| in_range(r, 0.0)),
                     None => None,

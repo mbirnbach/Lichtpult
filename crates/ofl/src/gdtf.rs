@@ -427,6 +427,8 @@ impl<'a, 'd> File<'a, 'd> {
                 cap(s, json!({ "type": kind, "wheel": wheel, "speedStart": a, "speedEnd": b }))
             }).collect()
         };
+        let a_name = a;
+        let pace = || f.physical.map_or(("1%".to_string(), "100%".to_string()), |(a, b)| (format!("{a:.3}Hz"), format!("{b:.3}Hz")));
         match split(a) {
             ("Dimmer", ..) => slider("Intensity", "brightness"),
             ("Pan", _, "") => degrees("Pan", 540.0),
@@ -438,6 +440,11 @@ impl<'a, 'd> File<'a, 'd> {
             ("Focus", 1, "") => slider("Focus", "distance"),
             ("Iris", 1, "") => slider("Iris", "openPercent"),
             ("Frost", 1, "") => slider("Frost", "frostIntensity"),
+            ("Frost", 1, "PulseOpen" | "PulseClose") => {
+                let (a, b) = pace();
+                let name = if a_name.ends_with("Open") { "Pulse opening" } else { "Pulse closing" };
+                vec![cap(f, json!({ "type": "FrostEffect", "effectName": name, "speedStart": a, "speedEnd": b }))]
+            }
             // Kelvin, if the file says so.
             ("CTC" | "CTO" | "CTB", ..) if f.physical.is_some_and(|(a, b)| a.min(b) >= 1000.0) => {
                 let (a, b) = f.physical.unwrap_or_default();
@@ -467,6 +474,11 @@ impl<'a, 'd> File<'a, 'd> {
                 let end = |at: u8, open: bool| json!({ "dmxRange": [at, at], "type": "ShutterStrobe", "shutterEffect": if open { "Open" } else { "Closed" } });
                 vec![end(f.from, lo > hi), end(f.to, hi > lo)]
             }
+            ("Shutter", 1, "StrobeEffect") if !sets.is_empty() && sets.iter().all(|s| flash(&title(s)).is_some()) => sets.iter().filter_map(|s| {
+                let (effect, random) = flash(&title(s))?;
+                let (a, b) = s.physical.map_or(("1%".into(), "100%".into()), |(a, b)| (format!("{a:.3}Hz"), format!("{b:.3}Hz")));
+                Some(cap(s, json!({ "type": "ShutterStrobe", "shutterEffect": effect, "speedStart": a, "speedEnd": b, "randomTiming": random })))
+            }).collect(),
             ("Shutter", 1, kind) if kind.starts_with("Strobe") && !kind.contains("Effect") => {
                 let effect = match kind.replace("Random", "").as_str() {
                     "StrobePulse" => "Pulse",
@@ -474,7 +486,7 @@ impl<'a, 'd> File<'a, 'd> {
                     "StrobePulseClose" => "RampDown",
                     _ => "Strobe",
                 };
-                let (a, b) = f.physical.map_or(("1%".into(), "100%".into()), |(a, b)| (format!("{a:.3}Hz"), format!("{b:.3}Hz")));
+                let (a, b) = pace();
                 let sound = title(f).to_lowercase().contains("sound");
                 vec![cap(f, json!({ "type": "ShutterStrobe", "shutterEffect": effect, "speedStart": a, "speedEnd": b, "randomTiming": kind.contains("Random"), "soundControlled": sound }))]
             }
@@ -569,6 +581,13 @@ impl<'a, 'd> File<'a, 'd> {
 
 fn attribute<'a>(f: Node<'a, '_>) -> &'a str {
     f.attribute("Attribute").unwrap_or("NoFeature").trim()
+}
+
+/// Ways to flash that only have a name, and whether they come at random.
+fn flash(name: &str) -> Option<(&'static str, bool)> {
+    let name = name.to_lowercase();
+    let effect = if name.contains("lightning") { "Lightning" } else if name.contains("burst") { "Burst" } else { return None };
+    Some((effect, name.contains("random")))
 }
 
 /// "Gobo1PosRotate" to ("Gobo", 1, "PosRotate").

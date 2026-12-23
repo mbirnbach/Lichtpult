@@ -117,7 +117,7 @@ impl App {
 
     /// The list of what is sent, in the MIDI window.
     pub fn sendings(&mut self, ui: &mut Ui) {
-        ui.strong("Send to other programs and devices");
+        ui.label(crate::theme::title("Send to other programs and devices"));
         let show = self.show.clone();
         if show.midi_out.is_empty() {
             ui.label(RichText::new("Right-click a cue, preset or page and choose \"Send MIDI with this\". Other programs then hear when it goes on and off.").color(DIM));
@@ -146,7 +146,7 @@ impl App {
                         if o.to.as_ref().is_some_and(|t| !outputs.contains(t)) {
                             ui.label(RichText::new("not connected").color(ALERT));
                         }
-                        let x = ui.small_button("Remove");
+                        let x = crate::icons::cross(ui);
                         x.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Stop sending with {name}")));
                         if x.clicked() {
                             remove = Some(i);
@@ -209,7 +209,7 @@ impl App {
     pub fn music(&mut self, ui: &mut Ui) {
         self.when_music_starts(ui);
         ui.separator();
-        ui.strong("VirtualDJ");
+        ui.label(crate::theme::title("VirtualDJ"));
         let from = self.show.os2l;
         let (mut on, mut network) = (from != Os2lFrom::Nobody, from == Os2lFrom::Network);
         ui.checkbox(&mut on, "Let VirtualDJ set the beat and switch cues");

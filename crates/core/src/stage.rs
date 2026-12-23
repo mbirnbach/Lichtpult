@@ -112,6 +112,12 @@ pub struct StageObject {
     pub thick: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<Picture>,
+    /// Its lines or words as red, green, blue and strength; the usual ones if
+    /// missing. Of a picture only the strength counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<[u8; 4]>,
 }
 
 impl StageObject {
@@ -209,7 +215,7 @@ impl Show {
                 size.1 = grid(y1 - y0 + 60.0).clamp(80.0, 5000.0);
             }
         }
-        let mut o = StageObject { id: Uuid::new_v4(), kind, name, x, y, size, rotation_deg: 0.0, height_m: None, line: vec![], thick: 0.0, picture: None };
+        let mut o = StageObject { id: Uuid::new_v4(), kind, name, x, y, size, rotation_deg: 0.0, height_m: None, line: vec![], thick: 0.0, picture: None, color: None, fill: None };
         o.fit_text();
         o.check()?;
         let id = o.id;

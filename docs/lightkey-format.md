@@ -29,16 +29,23 @@ blinders. 13 cues of the demo project were compared.
 - A 16-bit value is `value * 65535`, truncated. Without a fine channel the high byte is sent.
 - Selectable ranges (wheels, open, closed) use the middle of the range, truncated.
 - `LXLampCapability` has one range for on and one for off; a sample has 0 to 127 on, 128 to 255 off.
-- A capability with a `customName` is taken as a setting of the light's own. No project at hand has one.
+- A capability with a `customName` (class `LXCustomCapability`) is a setting of the light's own.
+  Each of its ranges has a `name`; `continuous` makes it a slider. We take `default` for the range
+  it rests in (only ever seen as false).
+- Presets store such a value as `custom--<profile>--<mode>--<channel>`: the number of the range
+  and, from 0 to 1, how much of it. The mode counts from 0; the channel is its place in the light.
 - Pan and tilt: `0.5 + angle / range`. Unset, pan is 0° and tilt is 90°. After a cue
   ends, the head stays where it was.
 - Idle defaults: dimmer 0, shutter closed, colour and gobo open, focus 50 %, iris open,
   zoom at the top of its range.
 - Shutter modes: 0 closed, 1 open, 2 strobe, 3 pulse opening, 4 pulse closing,
-  5 pulse alternating, 10 random strobe, 20 lightning.
+  5 pulse alternating, 6 burst, 9 synchronized strobe, 10 random strobe, 19 random synchronized,
+  20 lightning, 23 to 26 random pulses in the order of 3 to 6. Other numbers up to 30 have no button.
+- Frost modes: 0 linear, 1 pulse increasing, 2 pulse decreasing, 10 off, 11 on; others up to 9 have
+  no button. We take the numbers of `frostState` in presets to be the same; no project at hand has one.
 - Scales when the profile gives none: strobe 0-20 Hz, pulse 1-10 Hz, gobo and prism
-  rotation 0-2 rev/s, endless pan 0-1 rev/s, gobo and prism angle 0-360°. Random strobe
-  takes 0-1.
+  rotation 0-2 rev/s, endless pan 0-1 rev/s, gobo and prism angle 0-360°. Random strobe,
+  lightning and random pulses take 0-1. Frost pulses are taken as 1-10 Hz too, which is a guess.
 - Not measured yet: gobo shake and turning wheels. A gobo channel lists each gobo again with
   `shaking` true; `mode` 3 turns the whole wheel. Without a speed in the profile we take
   0-10 shakes and 0-1 turns per second. How a preset stores `goboShakeMode` is a guess.
@@ -106,8 +113,10 @@ frame by frame, except where noted.
   its shift, turns the scanner, launches a streak or runs one yo-yo. Colours count beats of the grid,
   not from the start of the cue. Rain stays dark until the first beat.
 
-Built-in paths are only named in a project. We know 042, 070 and 080, the ones in the demo
-files; Lightkey has 14. Others are reported on import.
+Built-in paths are only named in a project. Copies made in Lightkey hold their points, so we
+know all 14: 010, 011, 020, 022, 040, 042, 044, 060, 065, 070, 080, 085, 086 and 300 (see
+`built_in_paths`). The first is the default; an effect that uses it has no
+`movementPathIdentifier`. That it is called 010 is our guess.
 
 ## MIDI bindings
 
@@ -217,10 +226,14 @@ light's channel is one full turn. In profiles, the ranges of `LXGoboRotationCapa
 `angleCCW` (read as degrees, always 0 so far).
 
 - `SplineCanvasItem`: `splineKnots` are the points of a line.
-- `ArcCanvasItem`: `startAngle` and `endAngle` in degrees, counter-clockwise from the right.
+- `ArcCanvasItem`: `startAngle` and `endAngle` in degrees, counter-clockwise from the right. The size
+  holds only the quarters of the ellipse the arc touches, so an arch is as high as half of it.
+- `strokeColor` and `fillColor` are `NSColor`s: `NSWhite` or `NSRGB` hold the numbers as text. They have
+  an opacity each (`strokeOpacity`, `fillOpacity`), and `opacity` is for the whole.
 - `strokeType` 1 is a truss, 0 a plain line; `strokeWidth` is its width.
 - `LXTextCanvasItem`: the words are in `contents.NSString`.
-- `ImageCanvasItem`: `imageData` is a PNG or a JPEG 2000 file.
+- `ImageCanvasItem`: `imageData` is a PNG or a JPEG 2000 file. The import asks macOS to turn the
+  latter into PNG; elsewhere such a picture is left out with a warning.
 - Rectangles and ovals have not been seen in a file yet; the import goes by the class name.
 
 ## Inferred, still to be checked against real output
@@ -234,8 +247,9 @@ light's channel is one full turn. In profiles, the ranges of `LXGoboRotationCapa
 
 ## Not decoded yet
 
-JPEG 2000 images on the stage and the colours of its shapes. The settings of
-custom properties and commands: the import looks for a few likely names.
+Commands such as resets: none has been seen in a file, so the import looks for a few likely names.
+What a colour filter channel (`LXColorFilterCapability`, only seen with `mode` 0 over its whole range)
+means; the import makes it a slider that rests at 0.
 
 ## Modifiers
 

@@ -60,7 +60,10 @@ const TURNS: &[(&str, &str)] = &[("angle", "Angle"), ("rotatingCW", "Turns right
 pub fn meanings(kind: &str) -> &'static [(&'static str, &'static str)] {
     match kind {
         "strobe" => &[("open", "Open"), ("closed", "Closed"), ("strobe", "Strobe"), ("randomStrobe", "Random strobe"), ("lightningStrobe", "Lightning"),
-            ("pulseOpening", "Pulse, opening"), ("pulseClosing", "Pulse, closing"), ("pulseAlternating", "Pulse, both ways")],
+            ("pulseOpening", "Pulse, opening"), ("pulseClosing", "Pulse, closing"), ("pulseAlternating", "Pulse, both ways"), ("burstPulse", "Pulse, bursts"),
+            ("randomPulseOpening", "Random pulse, opening"), ("randomPulseClosing", "Random pulse, closing"), ("randomPulseAlternating", "Random pulse, both ways"), ("randomBurstPulse", "Random bursts"),
+            ("syncStrobe", "Strobe, all heads together"), ("randomSyncStrobe", "Random strobe, all heads together")],
+        "frost" => &[("", "Slider"), ("pulseIncreasing", "Pulse, rising"), ("pulseDecreasing", "Pulse, falling"), ("off", "Off"), ("on", "On")],
         "move_speed" => &[("tracking", "As fast as it can"), ("vector", "Speed")],
         "color_wheel" | "color_wheel2" => &[("rainbowCW", "Wheel turns right"), ("rainbowCCW", "Wheel turns left")],
         "gobo" | "gobo2" => &[("open", "Open"), ("cycleCW", "Wheel turns right"), ("cycleCCW", "Wheel turns left")],
@@ -76,7 +79,7 @@ pub fn meanings(kind: &str) -> &'static [(&'static str, &'static str)] {
 pub fn gradual(what: &str) -> bool {
     !matches!(what, "open" | "closed" | "stopped" | "tracking" | "bouncing")
         && (what.starts_with("rainbow") || what.starts_with("cycle") || what.starts_with("rotating") || what.starts_with("shake:")
-            || matches!(what, "angle" | "vector") || what.ends_with("trobe") || what.starts_with("pulse"))
+            || matches!(what, "angle" | "vector") || what.ends_with("trobe") || crate::render::pulses(what))
 }
 
 /// Values of a channel and what they do.

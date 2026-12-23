@@ -159,6 +159,8 @@ impl Show {
                 Prop::Iris | Prop::XfadeToColor | Prop::Pan | Prop::Tilt => Value::Num(0.0),
                 Prop::WarmWhite | Prop::CoolWhite | Prop::Amber | Prop::Lime | Prop::Ultraviolet | Prop::Frost | Prop::Fog | Prop::GreenSaturation => Value::Num(1.0),
                 Prop::StrobeSpeed => return has(Function::Shutter),
+                Prop::Other(s) if s == "shutterPulseSpeed" => return has(Function::Shutter),
+                Prop::Other(s) if s == "frostPulseSpeed" => return has(Function::Frost),
                 _ => v.clone(),
             };
             missing(profile, mode, p, &probe).is_none()

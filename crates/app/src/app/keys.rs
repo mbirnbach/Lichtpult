@@ -99,7 +99,7 @@ impl App {
                     Job::Cue { how, .. } | Job::Preset { how, .. } => midi::how_box(ui, ("key", i), how),
                     _ => drop(ui.label("")),
                 }
-                let x = ui.small_button("Remove");
+                let x = crate::icons::cross(ui);
                 x.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Remove key {}", k.key)));
                 if x.clicked() {
                     self.remove_key(k);

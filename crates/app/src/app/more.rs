@@ -80,7 +80,7 @@ impl App {
         let (mut start, mut close, mut forget, mut patch) = (false, false, false, false);
         let welcome = self.more.welcome;
         let again = !self.live.library().types().is_empty();
-        let r = Modal::new(Id::unique("more")).frame(egui::Frame::popup(&ctx.global_style()).inner_margin(20)).show(ctx, |ui| {
+        let r = crate::theme::modal(Id::unique("more")).frame(egui::Frame::popup(&ctx.global_style()).inner_margin(20)).show(ctx, |ui| {
             ui.set_width(400.0);
             ui.spacing_mut().item_spacing.y = 10.0;
             ui.spacing_mut().button_padding = vec2(14.0, 7.0);

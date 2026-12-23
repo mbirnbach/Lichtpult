@@ -1,7 +1,7 @@
 //! JSON views of the show for the UI and for AI clients.
 
 use std::sync::Arc;
-use lichtwerk_core::{feature::{FadePart, FEATURES}, render::SHAKES, effect::Kind, modify::MODIFIERS, motion::{Curve, FADES}, stage::Thing, *};
+use lichtwerk_core::{feature::{FadePart, FEATURES}, render::{pulses, random_shutter, PULSES, SHAKES}, effect::Kind, modify::MODIFIERS, motion::{Curve, FADES}, stage::Thing, *};
 use serde_json::{json, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
@@ -256,8 +256,19 @@ pub fn controls(show: &Show, f: &Fixture) -> Json {
             put(name, level.clone());
         }
     }
+    let frost = frost_ways(show, f);
+    if frost.len() > 1 {
+        put("frost_pulse", json!(frost));
+        put("frost_pulse_hz", json!({ "hertz": beats(show, f, Function::Frost) }));
+    }
     let shutter = states(show, f, Function::Shutter);
     if !shutter.is_empty() {
+        if shutter.iter().any(|s| steady_pulse(s)) {
+            put("pulse_hz", json!({ "hertz": beats(show, f, Function::Shutter) }));
+        }
+        if shutter.iter().any(|s| random_shutter(s)) {
+            put("random_speed", level.clone());
+        }
         if shutter.iter().any(|s| s == "strobe") {
             put("strobe_hz", json!("0 is off"));
         }
@@ -326,9 +337,38 @@ pub fn color_of(p: &Props) -> Option<String> {
     })
 }
 
+fn steady_pulse(state: &str) -> bool {
+    pulses(state) && !random_shutter(state)
+}
+
+/// How the frost of a light can move: standing still first. One or none if it cannot.
+fn frost_ways(show: &Show, f: &Fixture) -> Vec<String> {
+    let mut out = vec!["linear".to_string()];
+    out.extend(states(show, f, Function::Frost).into_iter().filter(|s| pulses(s)));
+    out
+}
+
+/// Pulses per second a light can do, from slow to fast.
+fn beats(show: &Show, f: &Fixture, func: Function) -> (f64, f64) {
+    let ranges = show.mode(f).into_iter().flat_map(|(_, m)| &m.channels).filter(|c| c.function == func).flat_map(|c| &c.ranges);
+    ranges.filter(|r| r.state.as_deref().is_some_and(steady_pulse)).map(|r| r.physical.unwrap_or(PULSES))
+        .map(|(a, b)| (a.min(b), a.max(b))).reduce(|x, y| (x.0.min(y.0), x.1.max(y.1))).unwrap_or(PULSES)
+}
+
 /// Checks and converts values from a client. `color` works on every fixture
 /// that has colours: wheels take the nearest one they have.
 pub fn parse_values(show: &Show, f: &Fixture, values: &BTreeMap<String, Json>) -> Result<Props, String> {
+    parse_values_on(show, f, values, &Props::new())
+}
+
+/// The same for a light that shows `now`: a new speed goes to the way it
+/// flashes already, or else to the first one that has such a speed.
+pub fn parse_values_on(show: &Show, f: &Fixture, values: &BTreeMap<String, Json>, now: &Props) -> Result<Props, String> {
+    let keep = |key: &str, prop: &Prop, all: &[String], fits: &dyn Fn(&str) -> bool| -> Option<String> {
+        let now = match now.get(prop) { Some(Value::State(s)) => Some(s.as_str()), _ => None };
+        [values.get(key).and_then(|v| v.as_str()), now].into_iter().flatten().find(|s| fits(s) && all.iter().any(|a| a == s))
+            .or_else(|| all.iter().map(String::as_str).find(|s| fits(s))).map(String::from)
+    };
     let mut out = Props::new();
     let allowed = controls(show, f);
     for (key, v) in values {
@@ -352,7 +392,9 @@ pub fn parse_values(show: &Show, f: &Fixture, values: &BTreeMap<String, Json>) -
                 if has(show, f, colored) {
                     out.insert(Prop::Color, Value::Rgb(c));
                 } else {
-                    out.insert(Prop::ColorWheel(0), Value::State(hex(c)));
+                    // Between two slots there are two colours at once.
+                    let whole = v.as_str().filter(|s| states(show, f, Function::ColorWheel(0)).iter().any(|w| w == s));
+                    out.insert(Prop::ColorWheel(0), Value::State(whole.map_or(hex(c), String::from)));
                 }
             }
             "color_temperature" => {
@@ -389,7 +431,38 @@ pub fn parse_values(show: &Show, f: &Fixture, values: &BTreeMap<String, Json>) -
             }
             "focus" => drop(out.insert(Prop::Focus, num(0.0, 1.0)?)),
             "iris" => drop(out.insert(Prop::Iris, num(0.0, 1.0)?)),
-            "frost" => drop(out.insert(Prop::Frost, num(0.0, 1.0)?)),
+            "frost" => {
+                out.insert(Prop::Frost, num(0.0, 1.0)?);
+                // A slider ends a pulse, and an "on" from elsewhere.
+                if !states(show, f, Function::Frost).is_empty() {
+                    out.entry(frost_state()).or_insert(Value::State("linear".into()));
+                }
+            }
+            "frost_pulse" => {
+                let can = frost_ways(show, f);
+                let s = v.as_str().filter(|s| can.iter().any(|c| c == s)).ok_or_else(|| format!("{key} of {} must be one of: {}", f.name, can.join(", ")))?;
+                out.insert(frost_state(), Value::State(s.into()));
+            }
+            "frost_pulse_hz" => {
+                let (lo, hi) = beats(show, f, Function::Frost);
+                out.insert(Prop::Other("frostPulseSpeed".into()), num(lo, hi)?);
+                if let Some(s) = keep("frost_pulse", &frost_state(), &frost_ways(show, f), &pulses).filter(|_| !values.contains_key("frost_pulse")) {
+                    out.insert(frost_state(), Value::State(s));
+                }
+            }
+            "pulse_hz" => {
+                let (lo, hi) = beats(show, f, Function::Shutter);
+                out.insert(Prop::Other("shutterPulseSpeed".into()), num(lo, hi)?);
+                if let Some(s) = keep("shutter", &Prop::Shutter, &states(show, f, Function::Shutter), &steady_pulse) {
+                    out.insert(Prop::Shutter, Value::State(s));
+                }
+            }
+            "random_speed" => {
+                if let Some(s) = keep("shutter", &Prop::Shutter, &states(show, f, Function::Shutter), &random_shutter) {
+                    out.insert(if pulses(&s) { Prop::Other("shutterPulseSpeed".into()) } else { Prop::StrobeSpeed }, num(0.0, 1.0)?);
+                    out.insert(Prop::Shutter, Value::State(s));
+                }
+            }
             "fog" => drop(out.insert(Prop::Fog, num(0.0, 1.0)?)),
             "shutter" => drop(out.insert(Prop::Shutter, state(Function::Shutter)?)),
             "strobe_hz" => {
@@ -508,18 +581,31 @@ pub fn move_speed(p: &Props) -> f64 {
     }
 }
 
-/// A shutter's way to flash in words people read.
+fn frost_state() -> Prop {
+    Prop::Other("frostState".into())
+}
+
+/// What a shutter or a frost does, in words people read.
 pub fn shutter_name(state: &str) -> &str {
     match state {
         "closed" => "Closed",
         "open" => "Open",
         "strobe" => "Strobe",
         "syncStrobe" => "Strobe together",
+        "randomSyncStrobe" => "Random strobe together",
         "randomStrobe" => "Random strobe",
         "lightningStrobe" => "Lightning",
         "pulseOpening" => "Pulse, opening",
         "pulseClosing" => "Pulse, closing",
         "pulseAlternating" => "Pulse, both ways",
+        "burstPulse" => "Pulse, bursts",
+        "randomPulseOpening" => "Random pulse, opening",
+        "randomPulseClosing" => "Random pulse, closing",
+        "randomPulseAlternating" => "Random pulse, both ways",
+        "randomBurstPulse" => "Random bursts",
+        "linear" => "No pulse",
+        "pulseIncreasing" => "Pulse, rising",
+        "pulseDecreasing" => "Pulse, falling",
         s => s,
     }
 }
@@ -559,7 +645,7 @@ pub fn within(can: &Json, n: f64) -> f64 {
 
 /// Both ends of a number, by its entry in [`controls`].
 pub fn range(can: &Json) -> Option<(f64, f64)> {
-    let range = ["degrees", "turns_per_second", "shakes_per_second", "kelvin"].iter().map(|u| &can[*u]).find(|r| r.is_array());
+    let range = ["degrees", "turns_per_second", "shakes_per_second", "kelvin", "hertz"].iter().map(|u| &can[*u]).find(|r| r.is_array());
     Some(match (range, can.as_str()) {
         (Some(r), _) => (r[0].as_f64()?, r[1].as_f64()?),
         (None, Some("-1..1")) => (-1.0, 1.0),
@@ -579,16 +665,17 @@ pub const SPREADS: [(&str, &str, Prop); 17] = [
 
 /// What a fader can move beside [`SPREADS`]: parts of the colour, speeds, and
 /// what has choices, where the way of the fader is shared out among them.
-pub const FADERS: [(&str, &str); 23] = [
+pub const FADERS: [(&str, &str); 27] = [
     ("hue", "Hue"), ("saturation", "Saturation"), ("brightness", "Colour brightness"), ("color_wheel", "Colour wheel"), ("color_spin", "Colour wheel spin"),
-    ("shutter", "Shutter"), ("strobe_hz", "Strobe"), ("move_speed", "Movement speed"),
+    ("shutter", "Shutter"), ("strobe_hz", "Strobe"), ("pulse_hz", "Shutter pulses"), ("random_speed", "Random strobe speed"),
+    ("frost_pulse", "Frost pulse"), ("frost_pulse_hz", "Frost pulse speed"), ("move_speed", "Movement speed"),
     ("gobo", "Gobo"), ("gobo_spin", "Gobo spin"), ("gobo_angle", "Gobo angle"), ("gobo_shake", "Gobo shake"), ("gobo2", "Second gobo"), ("gobo2_spin", "Second gobo spin"), ("gobo2_angle", "Second gobo angle"), ("gobo3", "Third gobo"),
     ("prism", "Prism"), ("prism_spin", "Prism spin"), ("prism_angle", "Prism angle"), ("prism2", "Second prism"), ("prism2_spin", "Second prism spin"), ("prism2_angle", "Second prism angle"),
     ("gobo_wheel_spin", "Gobo wheel spin"),
 ];
 
 /// Properties with choices: a button can take the next one.
-pub const CHOICES: [&str; 7] = ["color_wheel", "gobo", "gobo2", "gobo3", "prism", "prism2", "shutter"];
+pub const CHOICES: [&str; 8] = ["frost_pulse", "color_wheel", "gobo", "gobo2", "gobo3", "prism", "prism2", "shutter"];
 
 /// Which of [`SPREADS`] and [`FADERS`] a fader can move on some of these
 /// lights, or on any light if there are none.
@@ -607,7 +694,8 @@ pub fn fader_keys(show: &Show, lights: &BTreeSet<Uuid>) -> Vec<&'static str> {
 /// The names of what a button can choose, by the first light that has it.
 pub fn choice_names(show: &Show, lights: &BTreeSet<Uuid>, property: &str) -> Vec<String> {
     let all = show.fixtures.iter().filter(|f| lights.is_empty() || lights.contains(&f.id)).map(|f| choices(show, f, property)).find(|c| c.len() > 1);
-    all.unwrap_or_default().iter().map(|c| wheel_name(c)).collect()
+    let name = |c: &String| if matches!(property, "shutter" | "frost_pulse") { shutter_name(c).to_string() } else { wheel_name(c) };
+    all.unwrap_or_default().iter().map(name).collect()
 }
 
 pub fn property_name(key: &str) -> &str {
@@ -623,6 +711,7 @@ fn choice_slot(property: &str) -> Option<Prop> {
     match property {
         "color_wheel" => Some(Prop::ColorWheel(0)),
         "shutter" => Some(Prop::Shutter),
+        "frost_pulse" => Some(frost_state()),
         _ => WHEELS.iter().find(|w| w.keys[0] == property).map(Wheel::slot),
     }
 }
@@ -632,6 +721,7 @@ pub(crate) fn choices(show: &Show, f: &Fixture, property: &str) -> Vec<String> {
     let all = match property {
         "color_wheel" => states(show, f, Function::ColorWheel(0)),
         "shutter" => states(show, f, Function::Shutter),
+        "frost_pulse" => frost_ways(show, f),
         _ => return WHEELS.iter().find(|w| w.keys[0] == property).map_or(vec![], |w| w.choices(show, f)),
     };
     let mut out: Vec<String> = vec![];
@@ -684,6 +774,11 @@ fn beams_now(e: &Engine, f: &Fixture) -> Vec<Props> {
     beams
 }
 
+/// What the first LED of a light has now.
+pub(crate) fn now(e: &Engine, f: &Fixture) -> Props {
+    beams_now(e, f).swap_remove(0)
+}
+
 /// The colour a light has now.
 pub(crate) fn color_now(e: &Engine, f: &Fixture) -> Option<[f64; 3]> {
     rgb(&color_of(beams_now(e, f).first()?)?)
@@ -722,6 +817,16 @@ fn values_of(e: &Engine, f: &Fixture, beams: &[Props]) -> Json {
     }
     if state(Prop::Shutter) == Some("strobe") {
         v["strobe_hz"] = json!(p.get(&Prop::StrobeSpeed).and_then(Value::num).unwrap_or(0.0));
+    }
+    let speed = |k: Prop| json!(round(p.get(&k).and_then(Value::num).unwrap_or(1.0)));
+    if let Some(s) = state(Prop::Shutter).filter(|s| (pulses(s) || random_shutter(s)) && states(e.show(), f, Function::Shutter).iter().any(|x| x == s)) {
+        v["shutter"] = json!(s);
+        let of = if pulses(s) { Prop::Other("shutterPulseSpeed".into()) } else { Prop::StrobeSpeed };
+        v[if random_shutter(s) { "random_speed" } else { "pulse_hz" }] = speed(of);
+    }
+    if let Some(s) = state(frost_state()).filter(|s| pulses(s) && states(e.show(), f, Function::Frost).iter().any(|x| x == s)) {
+        v["frost_pulse"] = json!(s);
+        v["frost_pulse_hz"] = speed(Prop::Other("frostPulseSpeed".into()));
     }
     if color_spin(p) != 0.0 && has(e.show(), f, |x| *x == Function::ColorWheel(0)) {
         v["color_spin"] = json!(round(color_spin(p)));
@@ -790,9 +895,9 @@ pub fn channel_name(show: &Show, f: &Fixture, offset: u16) -> String {
         Dimmer => "Brightness".into(),
         DimmerFine => "Brightness, fine".into(),
         Color(c) => c.chars().enumerate().flat_map(|(i, c)| (i > 0 && c.is_uppercase()).then_some(' ').into_iter().chain([if i > 0 { c.to_ascii_lowercase() } else { c }])).collect(),
-        ColorTemperature => "Color temperature".into(),
+        ColorTemperature => "Colour temperature".into(),
         GreenSaturation => "Green".into(),
-        XfadeToColor => "White to color".into(),
+        XfadeToColor => "White to colour".into(),
         Pan => "Pan".into(),
         PanFine => "Pan, fine".into(),
         Tilt => "Tilt".into(),
@@ -806,7 +911,7 @@ pub fn channel_name(show: &Show, f: &Fixture, offset: u16) -> String {
         Frost => "Frost".into(),
         Fog => "Fog".into(),
         Shutter => "Shutter".into(),
-        ColorWheel(n) => nth("Color wheel", *n),
+        ColorWheel(n) => nth("Colour wheel", *n),
         Gobo(n) => nth("Gobo wheel", *n),
         GoboRotation(n) => nth("Gobo rotation", *n),
         GoboAngle(n) => nth("Gobo angle", *n),

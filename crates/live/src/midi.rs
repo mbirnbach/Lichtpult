@@ -208,12 +208,12 @@ impl Midi {
                     ports.scan(&m);
                 }
                 turn = turn.wrapping_add(1);
-                m.feedback(|port, bytes| {
-                    m.told(port, bytes);
+                m.feedback(|port, bytes, by| {
+                    m.told(port, bytes, by);
                     ports.send(port, bytes);
                 });
                 m.announce(|port, bytes| {
-                    m.told(Some(port), bytes);
+                    m.told(Some(port), bytes, None);
                     ports.send(Some(port), bytes);
                 });
                 std::thread::sleep(Duration::from_millis(25));
@@ -329,8 +329,8 @@ impl Midi {
     }
 
     /// What was sent back or to others.
-    fn told(&self, to: Option<&str>, bytes: &[u8]) {
-        self.live.log.add(Kind::Midi, || (to.unwrap_or("all controllers").into(), written(bytes), Came::Sent));
+    fn told(&self, to: Option<&str>, bytes: &[u8], by: Option<&Binding>) {
+        self.live.log.add_by(Kind::Midi, by.cloned(), || (to.unwrap_or("all controllers").into(), written(bytes), Came::Sent));
     }
 
     /// The values that came in last, by universe.
@@ -857,7 +857,7 @@ impl Midi {
     }
 
     /// Lights buttons and moves motor faders. Sends changes only.
-    fn feedback(&self, mut send: impl FnMut(Option<&str>, &[u8])) {
+    fn feedback(&self, mut send: impl FnMut(Option<&str>, &[u8], Option<&Binding>)) {
         let (show, pages) = (self.live.show(), self.live.pages());
         let set = self.set_of(&show);
         let mut want: BTreeMap<(Option<String>, String), (&Binding, bool, f64)> = BTreeMap::new();
@@ -891,19 +891,19 @@ impl Midi {
                 .filter(|((i, c), _)| !want.contains_key(&(i.clone(), describe(c)))).collect();
             for ((input, control), m) in gone {
                 s.shown.remove(&(input.clone().unwrap_or_default(), control));
-                out.extend(m.into_iter().map(|m| (input.clone(), m)));
+                out.extend(m.into_iter().map(|m| (input.clone(), m, None)));
             }
             for ((input, _), (b, visible, level)) in want {
                 let m = if visible || b.action.is_level() { b.show(level) } else { b.dark() };
                 let key = (input.clone().unwrap_or_default(), b.control);
                 if s.shown.get(&key) != Some(&m) {
                     s.shown.insert(key, m.clone());
-                    out.extend(m.into_iter().map(|m| (input.clone(), m)));
+                    out.extend(m.into_iter().map(|m| (input.clone(), m, Some(b))));
                 }
             }
         }
-        for (input, m) in out {
-            send(input.as_deref(), &m);
+        for (input, m, by) in out {
+            send(input.as_deref(), &m, by);
         }
     }
 
@@ -1258,10 +1258,16 @@ mod tests {
         let press = |n: u8, v: u8| m.receive("Pad", &[0x90, n, v]);
         let sent = |n: u8| {
             let mut out = vec![];
-            m.feedback(|_, b| out.push(b.to_vec()));
+            m.feedback(|_, b, _| out.push(b.to_vec()));
             out.retain(|b| b[1] == n);
             out
         };
+        live.log.set_on(true);
+        m.feedback(|to, b, by| m.told(to, b, by));
+        let told: Vec<_> = live.log.since(0).unwrap().1.into_iter().filter(|e| e.what.contains('5') || e.by.is_some()).collect();
+        assert!(!told.is_empty() && told.iter().all(|e| e.by.is_some()), "the log leads to the assignment");
+        live.log.set_on(false);
+        crate::lock(&m.state).shown.clear();
         assert_eq!(sent(5), [[0x90, 5, 7]]);
         press(5, 100);
         assert_eq!((on(), sent(5)), (vec![a], vec![vec![0x90, 5, 21]]));

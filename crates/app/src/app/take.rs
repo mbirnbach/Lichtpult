@@ -62,9 +62,9 @@ impl App {
         let Some(mut t) = self.take.take() else { return };
         let (mut go, mut cancel) = (false, false);
         let show = self.show.clone();
-        let r = Modal::new(Id::unique("take")).show(ctx, |ui| {
+        let r = crate::theme::modal(Id::unique("take")).show(ctx, |ui| {
             ui.set_width(700.0);
-            ui.strong(format!("Take presets from {}", t.file));
+            ui.label(crate::theme::title(format!("Take presets from {}", t.file)));
             ui.add_space(4.0);
             ui.horizontal_top(|ui| {
                 ui.allocate_ui(vec2(270.0, HIGH), |ui| ui.vertical(|ui| {

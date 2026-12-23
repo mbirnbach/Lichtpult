@@ -178,3 +178,60 @@ fn lamps_go_off_at_the_very_end() {
     assert_eq!(seen.last(), Some(&[0; 8]));
     assert!(other.join().unwrap().iter().all(|d| d[3] == 0));
 }
+
+#[test]
+fn pulses_have_a_speed() {
+    let mut p = Own { name: "Beam".into(), parts: ["dimmer", "strobe", "frost"].map(Part::new).into(), ..Own::default() };
+    p.parts[1].slots = vec![
+        Slot::new(0, 9, "open"), Slot::new(10, 49, "strobe"), Slot::new(50, 99, "pulseOpening"), Slot::new(100, 149, "burstPulse"),
+        Slot::new(150, 199, "randomStrobe"), Slot::new(200, 255, "randomPulseOpening"),
+    ];
+    p.parts[2].slots = vec![Slot::new(0, 99, ""), Slot { span: Some((0.5, 5.0)), ..Slot::new(100, 199, "pulseIncreasing") }, Slot::new(200, 255, "pulseDecreasing")];
+    let mut s = show(5.0);
+    s.add_lights(NewLights { profile: p.build().unwrap(), mode: 0, name: "Beam".into(), count: 1, pixels: 1, universe: 1, address: 20 }).unwrap();
+    let (live, _) = Live::start(Arc::new(s));
+    let set = |v: Json| live.apply(Command::SetFixtures { fixtures: vec!["Beam".into()], values: serde_json::from_value(v).unwrap(), leds: vec![] });
+    let now = || {
+        std::thread::sleep(Duration::from_millis(60));
+        let r = mcp::rpc(&live, true, &json!({ "id": 1, "method": "tools/call", "params": { "name": "list_fixtures", "arguments": {} } })).unwrap();
+        let all: Json = serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        all[2]["now"].clone()
+    };
+    set(json!({ "pulse_hz": 3 })).unwrap();
+    let v = now();
+    assert_eq!((v["shutter"].as_str(), v["pulse_hz"].as_f64()), (Some("pulseOpening"), Some(3.0)), "the first one that pulses {v}");
+    set(json!({ "shutter": "burstPulse" })).unwrap();
+    set(json!({ "pulse_hz": 8 })).unwrap();
+    let v = now();
+    assert_eq!((v["shutter"].as_str(), v["pulse_hz"].as_f64()), (Some("burstPulse"), Some(8.0)), "it stays what it is {v}");
+    set(json!({ "random_speed": 0.25 })).unwrap();
+    let v = now();
+    assert_eq!((v["shutter"].as_str(), v["random_speed"].as_f64()), (Some("randomStrobe"), Some(0.25)), "{v}");
+    set(json!({ "random_speed": 0.75, "shutter": "randomPulseOpening" })).unwrap();
+    let v = now();
+    assert_eq!((v["shutter"].as_str(), v["random_speed"].as_f64()), (Some("randomPulseOpening"), Some(0.75)), "{v}");
+    set(json!({ "shutter": "open", "pulse_hz": 4 })).unwrap();
+    assert!(now()["shutter"].is_null(), "what is asked for wins");
+
+    set(json!({ "frost_pulse_hz": 0.5 })).unwrap();
+    let v = now();
+    assert_eq!((v["frost_pulse"].as_str(), v["frost_pulse_hz"].as_f64()), (Some("pulseIncreasing"), Some(0.5)), "{v}");
+    set(json!({ "frost_pulse": "pulseDecreasing" })).unwrap();
+    assert_eq!(now()["frost_pulse"], "pulseDecreasing");
+    set(json!({ "frost": 0.4 })).unwrap();
+    assert!(now()["frost_pulse"].is_null(), "the slider ends it");
+    for bad in [json!({ "frost_pulse_hz": 11 }), json!({ "pulse_hz": 0 }), json!({ "random_speed": 2 }), json!({ "frost_pulse": "up" })] {
+        assert!(set(bad).is_err());
+    }
+
+    let run = |a: &str, v: OscType| osc::handle(&live, a, &[v]).unwrap();
+    run("/fixture/Beam/overrides/frostState", OscType::String("pulseDecreasing".into()));
+    run("/fixture/Beam/overrides/frostPulseSpeed", OscType::Float(2.0));
+    run("/fixture/Beam/overrides/shutterState", OscType::String("randomPulseOpening".into()));
+    run("/fixture/Beam/overrides/shutterPulseSpeed", OscType::Float(0.5));
+    let v = now();
+    assert_eq!((v["frost_pulse"].as_str(), v["frost_pulse_hz"].as_f64(), v["random_speed"].as_f64()), (Some("pulseDecreasing"), Some(2.0), Some(0.5)), "{v}");
+    osc::handle(&live, "/fixture/Beam/overrides/frost/clear", &[]).unwrap();
+    assert!(now()["frost_pulse"].is_null());
+    live.stop();
+}
